@@ -1,38 +1,64 @@
+
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from app.models.session import Session
 from app.repositories.session_repository import SessionRepository
 from app.repositories.user_repository import UserRepository
 
 
-async def test_get_and_revoke_session(db_session):
+async def test_create_and_lookup_session(db_session):
     user = await UserRepository.create(
         db_session,
         username="session_test_user",
         phone_number="+237699999992",
     )
 
-    test_session = Session(
+    token_hash = uuid4().hex + uuid4().hex
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+
+    # Create a session.
+    session = await SessionRepository.create(
+        db_session,
+        user_id=user.id,
+        token_hash=token_hash,
+        expires_at=expires_at,
+    )
+
+    assert session.id is not None
+    assert session.user_id == user.id
+    assert session.token_hash == token_hash
+
+    # Find the session using its token hash.
+    found = await SessionRepository.get_by_token_hash(
+        db_session,
+        token_hash,
+    )
+
+    assert found is not None
+    assert found.id == session.id
+
+
+async def test_revoke_session(db_session):
+    user = await UserRepository.create(
+        db_session,
+        username="session_revoke_test",
+        phone_number="+237699999993",
+    )
+
+    session = await SessionRepository.create(
+        db_session,
         user_id=user.id,
         token_hash=uuid4().hex + uuid4().hex,
         expires_at=datetime.now(timezone.utc) + timedelta(days=7),
     )
 
-    db_session.add(test_session)
-    await db_session.flush()
-
-    # Retrieve the user's active session.
     found = await SessionRepository.get_unrevoked_by_user_id(
         db_session,
         user.id,
     )
 
     assert found is not None
-    assert found.id == test_session.id
-    assert found.revoked_at is None
 
-    # Revoke the session.
     await SessionRepository.revoke(db_session, found)
 
     await db_session.refresh(
@@ -42,10 +68,9 @@ async def test_get_and_revoke_session(db_session):
 
     assert found.revoked_at is not None
 
-    # A revoked session should no longer be returned.
-    result = await SessionRepository.get_unrevoked_by_user_id(
+    remaining = await SessionRepository.get_unrevoked_by_user_id(
         db_session,
         user.id,
     )
 
-    assert result is None
+    assert remaining is None

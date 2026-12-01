@@ -1,11 +1,14 @@
-
-import asyncio
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from app.db.database import AsyncSessionLocal
+import pytest
+
+from app.core.security import hash_session_token
 from app.repositories.phone_verification_repository import (
     PhoneVerificationRepository,
 )
+from app.repositories.session_repository import SessionRepository
+from app.repositories.user_repository import UserRepository
 from app.services.auth_service import AuthService, MAX_OTP_ATTEMPTS
 
 
@@ -158,9 +161,188 @@ async def test_successful_registration(db_session):
             "A valid, unused registration verification is required."
         )
 
+async def test_successful_login(db_session):
+    phone_number = "+237688888881"
 
-if __name__ == "__main__":
-    asyncio.run(test_successful_confirmation())
-    asyncio.run(test_failed_attempt_limit())
-    asyncio.run(test_registration_requires_verified_phone())
-    asyncio.run(test_successful_registration())
+    # 1. Create an existing user.
+    user = await UserRepository.create(
+        db_session,
+        username="login_test_user",
+        phone_number=phone_number,
+    )
+
+    # 2. Create a login verification.
+    response = await AuthService.request_otp(
+        db_session,
+        phone_number,
+        "login",
+    )
+
+    verification_id = UUID(response["verification_id"])
+    code = response["development_code"]
+
+    # 3. Confirm the OTP.
+    confirmation = await AuthService.confirm_otp(
+        db_session,
+        verification_id,
+        code,
+    )
+
+    assert confirmation["verified"] is True
+
+    # 4. Complete login.
+    result = await AuthService.login(
+        db_session,
+        verification_id,
+    )
+
+    assert result["access_token"]
+    assert result["token_type"] == "bearer"
+    assert result["user"].id == user.id
+
+    # 5. Confirm that the raw token was not stored.
+    session = await SessionRepository.get_by_token_hash(
+        db_session,
+        hash_session_token(result["access_token"]),
+    )
+
+    assert session is not None
+    assert session.user_id == user.id
+    assert session.token_hash != result["access_token"]
+
+    # 6. Confirm that login was marked completed.
+    verification = await PhoneVerificationRepository.get_by_id(
+        db_session,
+        verification_id,
+    )
+
+    assert verification.login_completed_at is not None
+
+    # 7. The same verification must not create another session.
+    with pytest.raises(ValueError):
+        await AuthService.login(db_session, verification_id)
+
+
+async def test_login_requires_confirmed_otp(db_session):
+    phone_number = "+237688888882"
+
+    await UserRepository.create(
+        db_session,
+        username="unconfirmed_login_user",
+        phone_number=phone_number,
+    )
+
+    response = await AuthService.request_otp(
+        db_session,
+        phone_number,
+        "login",
+    )
+
+    verification_id = UUID(response["verification_id"])
+
+    with pytest.raises(ValueError):
+        await AuthService.login(
+            db_session,
+            verification_id,
+        )
+
+async def test_login_revokes_previous_session(db_session):
+    phone_number = "+237688888883"
+
+    # 1. Create an existing user.
+    user = await UserRepository.create(
+        db_session,
+        username="session_replacement_user",
+        phone_number=phone_number,
+    )
+
+    # 2. Simulate an existing active session.
+    old_session = await SessionRepository.create(
+        db_session,
+        user_id=user.id,
+        token_hash=hash_session_token("old-session-token"),
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+
+    # 3. Request and confirm a new login OTP.
+    response = await AuthService.request_otp(
+        db_session,
+        phone_number,
+        "login",
+    )
+
+    verification_id = UUID(response["verification_id"])
+
+    confirmation = await AuthService.confirm_otp(
+        db_session,
+        verification_id,
+        response["development_code"],
+    )
+
+    assert confirmation["verified"] is True
+
+    # 4. Complete login.
+    result = await AuthService.login(
+        db_session,
+        verification_id,
+    )
+
+    # 5. Verify the old session was revoked.
+    await db_session.refresh(old_session)
+
+    assert old_session.revoked_at is not None
+
+    # 6. Verify the new session is active.
+    new_session = await SessionRepository.get_unrevoked_by_user_id(
+        db_session,
+        user.id,
+    )
+
+    assert new_session is not None
+    assert new_session.token_hash == hash_session_token(
+        result["access_token"]
+    )
+    assert new_session.id != old_session.id
+    
+async def test_login_rejects_inactive_user(db_session):
+    phone_number = "+237688888884"
+
+    user = await UserRepository.create(
+        db_session,
+        username="inactive_login_user",
+        phone_number=phone_number,
+    )
+
+    response = await AuthService.request_otp(
+        db_session,
+        phone_number,
+        "login",
+    )
+
+    verification_id = UUID(response["verification_id"])
+
+    confirmation = await AuthService.confirm_otp(
+        db_session,
+        verification_id,
+        response["development_code"],
+    )
+
+    assert confirmation["verified"] is True
+
+    # Deactivate the account after OTP confirmation.
+    user.is_active = False
+    await db_session.flush()
+
+    with pytest.raises(ValueError, match="Unable to complete login"):
+        await AuthService.login(
+            db_session,
+            verification_id,
+        )
+
+    # No session should have been created.
+    session = await SessionRepository.get_unrevoked_by_user_id(
+        db_session,
+        user.id,
+    )
+
+    assert session is None

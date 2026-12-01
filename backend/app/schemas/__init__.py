@@ -1,3 +1,8 @@
+from app.schemas.auth import (
+    AuthResponse,
+    LoginRequest,
+    RegisterRequest,
+)
 from app.schemas.broadcast_list import (
     BroadcastListCreate,
     BroadcastListResponse,
@@ -99,4 +104,7 @@ __all__ = [
     "BroadcastRecipientCreate",
     "BroadcastRecipientResponse",
     "BroadcastMessageResponse",
+    "AuthResponse",
+    "LoginRequest",
+    "RegisterRequest",
 ]

@@ -71,6 +71,11 @@ class PhoneVerification(Base):
     nullable=True,
     )
     
+    login_completed_at: Mapped[datetime | None] = mapped_column(
+    DateTime(timezone=True),
+    nullable=True,
+    )
+    
     __table_args__ = (
     CheckConstraint(
         "purpose IN ('registration', 'login')",

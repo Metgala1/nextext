@@ -1,23 +1,30 @@
+import re
 
 from datetime import datetime, timedelta, timezone
 from typing import Literal
-import re
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import generate_otp, hash_otp
+from app.core.config import settings
+from app.core.security import (
+    generate_otp,
+    hash_otp,
+    verify_otp,
+    generate_session_token,
+    hash_session_token,
+)
 from app.repositories.phone_verification_repository import (
     PhoneVerificationRepository,
 )
-from app.core.config import settings
+from app.repositories.session_repository import SessionRepository
 from app.repositories.user_repository import UserRepository
-from app.core.security import generate_otp, hash_otp, verify_otp
-from uuid import UUID
 from app.services.user_service import UserService
 
 
 OTP_EXPIRY_MINUTES = 5
 MAX_OTP_ATTEMPTS = 5
+SESSION_EXPIRY_DAYS = 30
 
 VerificationPurpose = Literal["registration", "login"]
 
@@ -219,3 +226,80 @@ class AuthService:
         )
 
         return user
+    
+    @staticmethod
+    async def login(
+        db: AsyncSession,
+        verification_id: UUID,
+    ) -> dict:
+        # 1. Lock the verification so it cannot be used twice.
+        verification = (
+            await PhoneVerificationRepository.get_by_id_for_update(
+                db,
+                verification_id,
+            )
+        )
+
+        if verification is None:
+            raise ValueError("Invalid login verification.")
+
+        # 2. Ensure this is a confirmed, unused login verification.
+        now = datetime.now(timezone.utc)
+
+        if (
+            verification.purpose != "login"
+            or verification.consumed_at is None
+            or verification.invalidated_at is not None
+            or verification.login_completed_at is not None
+            or verification.expires_at <= now
+        ):
+            raise ValueError("A valid, unused login verification is required.")
+
+        # 3. Lock the user to serialize simultaneous login requests.
+        user = await UserRepository.get_by_phone_number_for_update(
+            db,
+            verification.phone_number,
+        )
+
+        if user is None or not user.is_active:
+            raise ValueError("Unable to complete login.")
+
+        # 4. Revoke the user's previous unrevoked session, if one exists.
+        previous_session = await SessionRepository.get_unrevoked_by_user_id(
+            db,
+            user.id,
+        )
+
+        if previous_session is not None:
+            await SessionRepository.revoke(
+                db,
+                previous_session,
+            )
+
+        # 5. Generate a new secure session token.
+        token = generate_session_token()
+        token_hash = hash_session_token(token)
+
+        expires_at = now + timedelta(days=SESSION_EXPIRY_DAYS)
+
+        # 6. Store only the hash of the token.
+        await SessionRepository.create(
+            db,
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+        )
+
+        # 7. Mark this login verification as completed.
+        await PhoneVerificationRepository.complete_login(
+            db,
+            verification,
+        )
+
+        # 8. Return the raw token once, to be delivered to the client.
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "expires_at": expires_at,
+            "user": user,
+        }

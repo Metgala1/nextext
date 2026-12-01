@@ -141,3 +141,11 @@ class PhoneVerificationRepository:
     ) -> None:
         verification.registered_at = datetime.now(timezone.utc)
         await db.flush()
+        
+    @staticmethod
+    async def complete_login(
+        db: AsyncSession,
+        verification: PhoneVerification,
+    ) -> None:
+        verification.login_completed_at = datetime.now(timezone.utc)
+        await db.flush()

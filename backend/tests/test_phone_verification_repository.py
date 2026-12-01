@@ -126,3 +126,33 @@ async def test_phone_verification_repository(db_session):
     )
 
     assert another.invalidated_at is not None
+    
+async def test_complete_login(db_session):
+    verification = await PhoneVerificationRepository.create(
+        db_session,
+        phone_number="+237688888888",
+        code_hash="e" * 64,
+        purpose="login",
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+    )
+
+    # Complete the OTP verification first.
+    await PhoneVerificationRepository.consume(
+        db_session,
+        verification,
+    )
+
+    # Mark the login process as completed.
+    await PhoneVerificationRepository.complete_login(
+        db_session,
+        verification,
+    )
+
+    # Reload the value from the database.
+    await db_session.refresh(
+        verification,
+        attribute_names=["login_completed_at"],
+    )
+
+    assert verification.login_completed_at is not None
+    assert verification.consumed_at is not None
