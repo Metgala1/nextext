@@ -186,3 +186,180 @@ async def test_login_flow(api_client):
     assert login_data["user"]["username"] == "login_test_user"
     assert login_data["user"]["phone_number"] == phone_number
     assert "expires_at" in login_data
+    
+async def test_me_rejects_missing_token(api_client):
+    response = await api_client.get("/api/v1/auth/me")
+
+    assert response.status_code == 401
+
+
+async def test_me_returns_authenticated_user(api_client):
+    phone_number = "+237699000003"
+
+    # Register a user
+    otp_response = await api_client.post(
+        "/api/v1/auth/request-otp",
+        json={
+            "phone_number": phone_number,
+            "purpose": "registration",
+        },
+    )
+
+    otp_data = otp_response.json()
+
+    await api_client.post(
+        "/api/v1/auth/confirm-otp",
+        json={
+            "verification_id": otp_data["verification_id"],
+            "code": otp_data["development_code"],
+        },
+    )
+
+    register_response = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "verification_id": otp_data["verification_id"],
+            "username": "me_endpoint_user",
+        },
+    )
+
+    assert register_response.status_code == 201
+
+    # Log in
+    login_otp_response = await api_client.post(
+        "/api/v1/auth/request-otp",
+        json={
+            "phone_number": phone_number,
+            "purpose": "login",
+        },
+    )
+
+    login_otp_data = login_otp_response.json()
+
+    await api_client.post(
+        "/api/v1/auth/confirm-otp",
+        json={
+            "verification_id": login_otp_data["verification_id"],
+            "code": login_otp_data["development_code"],
+        },
+    )
+
+    login_response = await api_client.post(
+        "/api/v1/auth/login",
+        json={
+            "verification_id": login_otp_data["verification_id"],
+        },
+    )
+
+    assert login_response.status_code == 200
+
+    token = login_response.json()["access_token"]
+
+    # Access the protected endpoint
+    me_response = await api_client.get(
+        "/api/v1/auth/me",
+        headers={
+            "Authorization": f"Bearer {token}",
+        },
+    )
+
+    assert me_response.status_code == 200
+
+    user_data = me_response.json()
+
+    assert user_data["username"] == "me_endpoint_user"
+    assert user_data["phone_number"] == phone_number
+    assert user_data["is_active"] is True
+    assert "password_hash" not in user_data
+    assert "token_hash" not in user_data
+    
+async def test_logout_revokes_session(api_client):
+    phone_number = "+237699000004"
+
+    # 1. Register a user
+    otp_response = await api_client.post(
+        "/api/v1/auth/request-otp",
+        json={
+            "phone_number": phone_number,
+            "purpose": "registration",
+        },
+    )
+
+    otp_data = otp_response.json()
+
+    await api_client.post(
+        "/api/v1/auth/confirm-otp",
+        json={
+            "verification_id": otp_data["verification_id"],
+            "code": otp_data["development_code"],
+        },
+    )
+
+    register_response = await api_client.post(
+        "/api/v1/auth/register",
+        json={
+            "verification_id": otp_data["verification_id"],
+            "username": "logout_test_user",
+        },
+    )
+
+    assert register_response.status_code == 201
+
+    # 2. Request login OTP
+    login_otp_response = await api_client.post(
+        "/api/v1/auth/request-otp",
+        json={
+            "phone_number": phone_number,
+            "purpose": "login",
+        },
+    )
+
+    login_otp_data = login_otp_response.json()
+
+    await api_client.post(
+        "/api/v1/auth/confirm-otp",
+        json={
+            "verification_id": login_otp_data["verification_id"],
+            "code": login_otp_data["development_code"],
+        },
+    )
+
+    # 3. Login
+    login_response = await api_client.post(
+        "/api/v1/auth/login",
+        json={
+            "verification_id": login_otp_data["verification_id"],
+        },
+    )
+
+    assert login_response.status_code == 200
+
+    token = login_response.json()["access_token"]
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+    }
+
+    # 4. Verify token works before logout
+    me_response = await api_client.get(
+        "/api/v1/auth/me",
+        headers=headers,
+    )
+
+    assert me_response.status_code == 200
+
+    # 5. Logout
+    logout_response = await api_client.post(
+        "/api/v1/auth/logout",
+        headers=headers,
+    )
+
+    assert logout_response.status_code == 204
+
+    # 6. Verify the same token no longer works
+    me_after_logout = await api_client.get(
+        "/api/v1/auth/me",
+        headers=headers,
+    )
+
+    assert me_after_logout.status_code == 401

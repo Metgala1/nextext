@@ -22,7 +22,12 @@ from app.services.user_service import (
     PhoneNumberAlreadyRegisteredError,
     UsernameAlreadyTakenError,
 )
+from app.dependencies.auth import get_current_user
+from app.models.user import User
 
+from app.dependencies.auth import get_current_session
+from app.models.session import Session
+from app.repositories.session_repository import SessionRepository
 
 router = APIRouter(
     prefix="/auth",
@@ -141,3 +146,21 @@ async def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Unable to complete login. Please verify your phone number again.",
         ) from error
+        
+@router.get(
+    "/me",
+    response_model=UserResponse,
+)
+async def get_me(
+    current_user: User = Depends(get_current_user),
+):
+    return current_user
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(
+    current_session: Session = Depends(get_current_session),
+    db: AsyncSession = Depends(get_db),
+):
+    await SessionRepository.revoke(db, current_session)
+    await db.commit()
