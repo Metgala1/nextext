@@ -24,6 +24,8 @@ from app.models import (
     UserBlock
 )
 
+import os
+
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config
@@ -34,9 +36,14 @@ from alembic import context
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
+database_url = os.getenv(
+    "ALEMBIC_DATABASE_URL",
+    settings.DATABASE_URL,
+)
+
 config.set_main_option(
     "sqlalchemy.url",
-    settings.DATABASE_URL.replace("%", "%%"),
+    database_url.replace("%", "%%"),
 )
 
 # Interpret the config file for Python logging.

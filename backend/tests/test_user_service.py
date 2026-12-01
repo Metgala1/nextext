@@ -1,32 +1,22 @@
-import asyncio
-
-from app.db.database import AsyncSessionLocal
-import uuid
-
-from app.services.user_service import (
-    UserService,
-    UserNotFoundError,
-)
-
-async def test_deactivate_user():
-    import uuid
-
-    async with AsyncSessionLocal() as db:
-        async with db.begin():
-            user = await UserService.deactivate_user(
-                db,
-                uuid.UUID(
-                    "77556a7d-7153-4ceb-83ae-5a9d8bf5aa98"
-                ),
-            )
-
-            print("Username:", user.username)
-            print("Active:", user.is_active)
+from app.repositories.user_repository import UserRepository
+from app.services.user_service import UserService
 
 
-async def main():
-    await test_deactivate_user()
+async def test_deactivate_user(db_session):
+    # Arrange: create a user specifically for this test.
+    user = await UserRepository.create(
+        db_session,
+        username="deactivation_test_user",
+        phone_number="+237699999991",
+        display_name="Deactivation Test",
+    )
 
+    # Act: deactivate the user.
+    deactivated_user = await UserService.deactivate_user(
+        db_session,
+        user.id,
+    )
 
-if __name__ == "__main__":
-    asyncio.run(main())
+    # Assert: the user is now inactive.
+    assert deactivated_user.id == user.id
+    assert deactivated_user.is_active is False

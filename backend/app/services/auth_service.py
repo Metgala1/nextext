@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.repositories.user_repository import UserRepository
 from app.core.security import generate_otp, hash_otp, verify_otp
 from uuid import UUID
+from app.services.user_service import UserService
 
 
 OTP_EXPIRY_MINUTES = 5
@@ -172,3 +173,49 @@ class AuthService:
             "message": "Phone number verified successfully.",
             "attempts_remaining": MAX_OTP_ATTEMPTS - verification.attempts,
         }
+    
+    
+    @staticmethod
+    async def register_user(
+        db: AsyncSession,
+        verification_id: UUID,
+        username: str,
+        display_name: str | None = None,
+    ):
+        # 1. Lock the verification record.
+        verification = (
+            await PhoneVerificationRepository.get_by_id_for_update(
+                db,
+                verification_id,
+            )
+        )
+
+        if verification is None:
+            raise ValueError("Phone verification not found.")
+
+        # 2. Validate the verification lifecycle.
+        if (
+            verification.purpose != "registration"
+            or verification.consumed_at is None
+            or verification.invalidated_at is not None
+            or verification.registered_at is not None
+        ):
+            raise ValueError(
+                "A valid, unused registration verification is required."
+            )
+
+        # 3. Create the account through UserService.
+        user = await UserService.register_user(
+            db,
+            username=username,
+            phone_number=verification.phone_number,
+            display_name=display_name,
+        )
+
+        # 4. Mark this verification as used for registration.
+        await PhoneVerificationRepository.complete_registration(
+            db,
+            verification,
+        )
+
+        return user

@@ -6,6 +6,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DATABASE_URL: str
     OTP_SECRET_KEY: str
+    TEST_DATABASE_URL: str
     
     model_config = SettingsConfigDict(
         env_file=".env",

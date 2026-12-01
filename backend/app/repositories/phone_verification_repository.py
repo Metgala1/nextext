@@ -133,3 +133,11 @@ class PhoneVerificationRepository:
         )
 
         return result.scalar_one_or_none()
+    
+    @staticmethod
+    async def complete_registration(
+        db: AsyncSession,
+        verification: PhoneVerification,
+    ) -> None:
+        verification.registered_at = datetime.now(timezone.utc)
+        await db.flush()

@@ -1,62 +1,51 @@
-
-import asyncio
-import uuid
-
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
-from app.db.database import AsyncSessionLocal
 from app.models.session import Session
 from app.repositories.session_repository import SessionRepository
+from app.repositories.user_repository import UserRepository
 
 
-async def main():
-    # Use an existing user from your database.
-    user_id = uuid.UUID("77556a7d-7153-4ceb-83ae-5a9d8bf5aa98")
+async def test_get_and_revoke_session(db_session):
+    user = await UserRepository.create(
+        db_session,
+        username="session_test_user",
+        phone_number="+237699999992",
+    )
 
-    async with AsyncSessionLocal() as db:
-        async with db.begin():
-            test_session = Session(
-                user_id=user_id,
-                token_hash=uuid.uuid4().hex + uuid.uuid4().hex,
-                expires_at=datetime.now(timezone.utc) + timedelta(days=7),
-            )
+    test_session = Session(
+        user_id=user.id,
+        token_hash=uuid4().hex + uuid4().hex,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+    )
 
-            db.add(test_session)
-            await db.flush()
+    db_session.add(test_session)
+    await db_session.flush()
 
-            # Test retrieval.
-            found = await SessionRepository.get_unrevoked_by_user_id(
-                db,
-                user_id,
-            )
+    # Retrieve the user's active session.
+    found = await SessionRepository.get_unrevoked_by_user_id(
+        db_session,
+        user.id,
+    )
 
-            assert found is not None
-            assert found.id == test_session.id
-            assert found.revoked_at is None
+    assert found is not None
+    assert found.id == test_session.id
+    assert found.revoked_at is None
 
-            # Test revocation.
-            await SessionRepository.revoke(db, found)
+    # Revoke the session.
+    await SessionRepository.revoke(db_session, found)
 
-            # Refresh explicitly so SQLAlchemy does not attempt
-            # implicit database I/O when reading the attribute.
-            await db.refresh(found, attribute_names=["revoked_at"])
+    await db_session.refresh(
+        found,
+        attribute_names=["revoked_at"],
+    )
 
-            assert found.revoked_at is not None
+    assert found.revoked_at is not None
 
-            # Verify it is no longer returned as unrevoked.
-            result = await SessionRepository.get_unrevoked_by_user_id(
-                db,
-                user_id,
-            )
+    # A revoked session should no longer be returned.
+    result = await SessionRepository.get_unrevoked_by_user_id(
+        db_session,
+        user.id,
+    )
 
-            assert result is None
-
-            # Remove the temporary session.
-            await db.delete(test_session)
-            await db.flush()
-
-    print("SessionRepository tests passed!")
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+    assert result is None
