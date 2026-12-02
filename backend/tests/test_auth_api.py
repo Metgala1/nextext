@@ -1,3 +1,4 @@
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -21,7 +22,8 @@ async def api_client(db_session):
         yield client
 
     app.dependency_overrides.clear()
-    
+
+
 async def test_request_otp_rejects_invalid_phone(api_client):
     response = await api_client.post(
         "/api/v1/auth/request-otp",
@@ -59,7 +61,8 @@ async def test_confirm_otp_rejects_unknown_verification(api_client):
     )
 
     assert response.status_code == 400
-    
+
+
 async def test_registration_flow(api_client):
     phone_number = "+237699000001"
 
@@ -110,7 +113,8 @@ async def test_registration_flow(api_client):
     assert user_data["display_name"] == "Integration User"
     assert user_data["is_active"] is True
     assert "id" in user_data
-    
+
+
 async def test_login_flow(api_client):
     phone_number = "+237699000002"
 
@@ -181,12 +185,23 @@ async def test_login_flow(api_client):
 
     login_data = login_response.json()
 
-    assert login_data["access_token"]
-    assert login_data["token_type"] == "bearer"
     assert login_data["user"]["username"] == "login_test_user"
     assert login_data["user"]["phone_number"] == phone_number
     assert "expires_at" in login_data
-    
+
+    # The session token must be issued as an HttpOnly cookie,
+    # not exposed in the response body.
+    assert "access_token" not in login_data
+    assert "token_type" not in login_data
+
+    set_cookie = login_response.headers.get("set-cookie", "")
+
+    assert "nextext_session=" in set_cookie
+    assert "httponly" in set_cookie.lower()
+    assert "samesite=lax" in set_cookie.lower()
+    assert "path=/api/v1" in set_cookie.lower()
+
+
 async def test_me_rejects_missing_token(api_client):
     response = await api_client.get("/api/v1/auth/me")
 
@@ -196,7 +211,7 @@ async def test_me_rejects_missing_token(api_client):
 async def test_me_returns_authenticated_user(api_client):
     phone_number = "+237699000003"
 
-    # Register a user
+    # 1. Register a user
     otp_response = await api_client.post(
         "/api/v1/auth/request-otp",
         json={
@@ -225,7 +240,7 @@ async def test_me_returns_authenticated_user(api_client):
 
     assert register_response.status_code == 201
 
-    # Log in
+    # 2. Request login OTP
     login_otp_response = await api_client.post(
         "/api/v1/auth/request-otp",
         json={
@@ -244,6 +259,7 @@ async def test_me_returns_authenticated_user(api_client):
         },
     )
 
+    # 3. Login. HTTPX automatically stores the session cookie.
     login_response = await api_client.post(
         "/api/v1/auth/login",
         json={
@@ -253,15 +269,8 @@ async def test_me_returns_authenticated_user(api_client):
 
     assert login_response.status_code == 200
 
-    token = login_response.json()["access_token"]
-
-    # Access the protected endpoint
-    me_response = await api_client.get(
-        "/api/v1/auth/me",
-        headers={
-            "Authorization": f"Bearer {token}",
-        },
-    )
+    # 4. Access the protected endpoint using the stored cookie.
+    me_response = await api_client.get("/api/v1/auth/me")
 
     assert me_response.status_code == 200
 
@@ -272,7 +281,8 @@ async def test_me_returns_authenticated_user(api_client):
     assert user_data["is_active"] is True
     assert "password_hash" not in user_data
     assert "token_hash" not in user_data
-    
+
+
 async def test_logout_revokes_session(api_client):
     phone_number = "+237699000004"
 
@@ -324,7 +334,7 @@ async def test_logout_revokes_session(api_client):
         },
     )
 
-    # 3. Login
+    # 3. Login. HTTPX stores the session cookie automatically.
     login_response = await api_client.post(
         "/api/v1/auth/login",
         json={
@@ -334,32 +344,17 @@ async def test_logout_revokes_session(api_client):
 
     assert login_response.status_code == 200
 
-    token = login_response.json()["access_token"]
-
-    headers = {
-        "Authorization": f"Bearer {token}",
-    }
-
-    # 4. Verify token works before logout
-    me_response = await api_client.get(
-        "/api/v1/auth/me",
-        headers=headers,
-    )
+    # 4. Verify the cookie authenticates the user.
+    me_response = await api_client.get("/api/v1/auth/me")
 
     assert me_response.status_code == 200
 
     # 5. Logout
-    logout_response = await api_client.post(
-        "/api/v1/auth/logout",
-        headers=headers,
-    )
+    logout_response = await api_client.post("/api/v1/auth/logout")
 
     assert logout_response.status_code == 204
 
-    # 6. Verify the same token no longer works
-    me_after_logout = await api_client.get(
-        "/api/v1/auth/me",
-        headers=headers,
-    )
+    # 6. Verify the session can no longer authenticate requests.
+    me_after_logout = await api_client.get("/api/v1/auth/me")
 
     assert me_after_logout.status_code == 401

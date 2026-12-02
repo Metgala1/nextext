@@ -19,8 +19,7 @@ class LoginRequest(BaseModel):
     verification_id: uuid.UUID
 
 
+
 class AuthResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
     expires_at: datetime
     user: UserResponse

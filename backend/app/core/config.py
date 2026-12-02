@@ -7,6 +7,10 @@ class Settings(BaseSettings):
     DATABASE_URL: str
     OTP_SECRET_KEY: str
     TEST_DATABASE_URL: str
+    FRONTEND_ORIGINS: list[str] = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    ]
     
     model_config = SettingsConfigDict(
         env_file=".env",

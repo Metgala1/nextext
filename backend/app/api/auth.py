@@ -29,6 +29,10 @@ from app.dependencies.auth import get_current_session
 from app.models.session import Session
 from app.repositories.session_repository import SessionRepository
 
+from fastapi import Response
+from app.core.config import settings
+
+
 router = APIRouter(
     prefix="/auth",
     tags=["Authentication"],
@@ -124,12 +128,14 @@ async def register(
             detail=str(error),
         ) from error
         
+
 @router.post(
     "/login",
     response_model=AuthResponse,
 )
 async def login(
     request: LoginRequest,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
     try:
@@ -139,13 +145,27 @@ async def login(
                 verification_id=request.verification_id,
             )
 
-        return result
+        response.set_cookie(
+            key="nextext_session",
+            value=result["access_token"],
+            httponly=True,
+            secure=settings.ENVIRONMENT == "production",
+            samesite="lax",
+            max_age=30 * 24 * 60 * 60,
+            path="/api/v1",
+        )
+
+        return {
+            "expires_at": result["expires_at"],
+            "user": result["user"],
+        }
 
     except ValueError as error:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Unable to complete login. Please verify your phone number again.",
         ) from error
+
         
 @router.get(
     "/me",
@@ -157,10 +177,20 @@ async def get_me(
     return current_user
 
 
+
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
+    response: Response,
     current_session: Session = Depends(get_current_session),
     db: AsyncSession = Depends(get_db),
 ):
     await SessionRepository.revoke(db, current_session)
     await db.commit()
+
+    response.delete_cookie(
+        key="nextext_session",
+        path="/api/v1",
+        httponly=True,
+        secure=settings.ENVIRONMENT == "production",
+        samesite="lax",
+    )

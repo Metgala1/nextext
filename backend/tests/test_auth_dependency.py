@@ -1,11 +1,11 @@
+
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
-from fastapi.security import HTTPAuthorizationCredentials
 
 from app.core.security import hash_session_token
-from app.dependencies.auth import get_current_user
+from app.dependencies.auth import get_current_session, get_current_user
 from app.models.session import Session
 from app.models.user import User
 
@@ -39,32 +39,30 @@ async def create_session(db_session, user, token, expires_at, revoked_at=None):
     return session
 
 
-async def test_missing_token_is_rejected(db_session):
+async def test_missing_cookie_is_rejected(db_session):
     with pytest.raises(HTTPException) as error:
-        await get_current_user(
-            credentials=None,
+        await get_current_session(
+            nextext_session=None,
             db=db_session,
         )
 
     assert error.value.status_code == 401
 
 
-async def test_invalid_token_is_rejected(db_session):
-    credentials = HTTPAuthorizationCredentials(
-        scheme="Bearer",
-        credentials="invalid-token",
-    )
-
+async def test_invalid_cookie_is_rejected(db_session):
     with pytest.raises(HTTPException) as error:
-        await get_current_user(
-            credentials=credentials,
+        await get_current_session(
+            nextext_session="invalid-token",
             db=db_session,
         )
 
     assert error.value.status_code == 401
 
 
-async def test_valid_token_returns_authenticated_user(db_session, test_user):
+async def test_valid_cookie_returns_authenticated_user(
+    db_session,
+    test_user,
+):
     token = "valid-test-session-token"
 
     await create_session(
@@ -74,13 +72,13 @@ async def test_valid_token_returns_authenticated_user(db_session, test_user):
         datetime.now(timezone.utc) + timedelta(days=1),
     )
 
-    credentials = HTTPAuthorizationCredentials(
-        scheme="Bearer",
-        credentials=token,
+    authenticated_session = await get_current_session(
+        nextext_session=token,
+        db=db_session,
     )
 
     authenticated_user = await get_current_user(
-        credentials=credentials,
+        session=authenticated_session,
         db=db_session,
     )
 
@@ -99,14 +97,9 @@ async def test_revoked_session_is_rejected(db_session, test_user):
         revoked_at=datetime.now(timezone.utc),
     )
 
-    credentials = HTTPAuthorizationCredentials(
-        scheme="Bearer",
-        credentials=token,
-    )
-
     with pytest.raises(HTTPException) as error:
-        await get_current_user(
-            credentials=credentials,
+        await get_current_session(
+            nextext_session=token,
             db=db_session,
         )
 
@@ -123,14 +116,9 @@ async def test_expired_session_is_rejected(db_session, test_user):
         datetime.now(timezone.utc) - timedelta(days=1),
     )
 
-    credentials = HTTPAuthorizationCredentials(
-        scheme="Bearer",
-        credentials=token,
-    )
-
     with pytest.raises(HTTPException) as error:
-        await get_current_user(
-            credentials=credentials,
+        await get_current_session(
+            nextext_session=token,
             db=db_session,
         )
 
@@ -142,21 +130,16 @@ async def test_inactive_user_is_rejected(db_session, test_user):
 
     token = "inactive-user-session-token"
 
-    await create_session(
+    session = await create_session(
         db_session,
         test_user,
         token,
         datetime.now(timezone.utc) + timedelta(days=1),
     )
 
-    credentials = HTTPAuthorizationCredentials(
-        scheme="Bearer",
-        credentials=token,
-    )
-
     with pytest.raises(HTTPException) as error:
         await get_current_user(
-            credentials=credentials,
+            session=session,
             db=db_session,
         )
 

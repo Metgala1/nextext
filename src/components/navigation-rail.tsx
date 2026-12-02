@@ -13,6 +13,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { useAuth } from "@/contexts/auth-context";
+
 type NavigationRailProps = {
   activeItem: string;
   onNavigate: (label: string) => void;
@@ -43,6 +45,7 @@ export default function NavigationRail({
   onOpenStarredMessages,
   onCreateGroup,
 }: NavigationRailProps) {
+  const {user} = useAuth()
 
   return (
     <aside className="flex h-full min-h-screen w-60 shrink-0 flex-col border-r border-border bg-surface p-4">
@@ -96,7 +99,7 @@ export default function NavigationRail({
 
       <div className="mt-auto border-t border-border pt-4">
         <div className="rounded-default bg-surface-elevated p-3">
-          <p className="text-sm font-medium">Connected as Roger</p>
+          <p className="text-sm font-medium">Connected as {user?.name ?? "Not signed in"}</p>
           <p className="mt-1 text-xs text-text-secondary">
             Stay connected.
           </p>

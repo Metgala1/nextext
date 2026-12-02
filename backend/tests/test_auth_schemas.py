@@ -100,10 +100,9 @@ def test_otp_responses():
     assert confirmation.verified is True
 
 
+
 def test_auth_response():
     response = AuthResponse(
-        access_token="example-session-token",
-        token_type="bearer",
         expires_at=datetime.now(timezone.utc),
         user={
             "id": uuid.uuid4(),
@@ -116,5 +115,12 @@ def test_auth_response():
         },
     )
 
-    assert response.token_type == "bearer"
     assert response.user.username == "roger"
+    assert response.user.phone_number == "+237600000000"
+    assert response.expires_at is not None
+
+    # Session credentials must not be exposed in the response body.
+    response_data = response.model_dump()
+
+    assert "access_token" not in response_data
+    assert "token_type" not in response_data
