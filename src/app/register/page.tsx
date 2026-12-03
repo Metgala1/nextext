@@ -1,7 +1,9 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/contexts/auth-context";
 import Link from "next/link";
 
 import AuthLayout from "@/components/auth/auth-layout";
@@ -18,6 +20,9 @@ import {
 type RegistrationStep = "phone" | "otp" | "details" | "complete";
 
 export default function RegisterPage() {
+  const router = useRouter();
+  const { isAuthenticated, isLoading } = useAuth();
+
   const [step, setStep] = useState<RegistrationStep>("phone");
   const [verificationId, setVerificationId] = useState<string | null>(null);
   const [phoneNumber, setPhoneNumber] = useState("");
@@ -66,6 +71,25 @@ export default function RegisterPage() {
     setMessage("Your account has been created. You can now sign in.");
     setStep("complete");
   }
+
+  useEffect(() => {
+  if (!isLoading && isAuthenticated) {
+    router.replace("/");
+  }
+}, [isLoading, isAuthenticated, router]);
+
+if (isLoading || isAuthenticated) {
+  return (
+    <AuthLayout
+      title="Checking your session"
+      description="Please wait while we verify your account."
+    >
+      <p className="text-center text-sm text-text-secondary">
+        Redirecting to your conversations...
+      </p>
+    </AuthLayout>
+  );
+}
 
   return (
     <AuthLayout

@@ -4,7 +4,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.user import User
-
+from app.core.sentinels import UNSET
 
 class UserRepository:
 
@@ -100,18 +100,18 @@ class UserRepository:
         user: User,
         *,
         username: str | None = None,
-        display_name: str | None = None,
+        display_name: str | None | object = UNSET,
     ) -> User:
         if username is not None:
             user.username = username
 
-        if display_name is not None:
+        if display_name is not UNSET:
             user.display_name = display_name
 
         await db.flush()
 
         return user
-    
+        
     @staticmethod
     async def delete(
         db: AsyncSession,

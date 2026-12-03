@@ -10,6 +10,7 @@ from app.models.user import User
 
 from app.repositories.session_repository import SessionRepository
 
+from app.core.sentinels import UNSET
 
 class UsernameAlreadyTakenError(Exception):
     pass
@@ -151,7 +152,7 @@ class UserService:
         user_id: uuid.UUID,
         *,
         username: str | None = None,
-        display_name: str | None = None,
+        display_name: str | None | object = UNSET,
     ) -> User:
         user = await UserService.get_user_by_id(db, user_id)
 
@@ -168,11 +169,18 @@ class UserService:
 
         try:
             async with db.begin_nested():
+                update_data = {}
+
+                if username is not None:
+                    update_data["username"] = username
+
+                if display_name is not UNSET:
+                    update_data["display_name"] = display_name
+
                 updated_user = await UserRepository.update(
                     db,
                     user,
-                    username=username,
-                    display_name=display_name,
+                    **update_data,
                 )
 
             return updated_user
@@ -190,7 +198,7 @@ class UserService:
                 ) from error
 
             raise
-    
+        
     @staticmethod
     async def deactivate_user(
         db: AsyncSession,

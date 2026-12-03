@@ -32,6 +32,11 @@ export type AuthResponse = {
   user: UserResponse;
 };
 
+export type UserProfileUpdate = {
+  username?: string;
+  display_name?: string | null;
+};
+
 export async function requestOtp(
   phoneNumber: string,
   purpose: VerificationPurpose,
@@ -88,5 +93,12 @@ export async function getCurrentUser() {
 export async function logoutUser() {
   return apiRequest<void>("/api/v1/auth/logout", {
     method: "POST",
+  });
+}
+
+export async function updateMyProfile(data: UserProfileUpdate) {
+  return apiRequest<UserResponse>("/api/v1/users/me", {
+    method: "PATCH",
+    body: JSON.stringify(data),
   });
 }

@@ -2,6 +2,9 @@ export type User = {
   id: string;
   name: string;
   initials: string;
+  username?: string;
+  phoneNumber?: string;
+  displayName?: string | null;
   avatarUrl?: string;
 };
 

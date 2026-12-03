@@ -6,6 +6,8 @@ import NavigationRail from "@/components/navigation-rail";
 import ConversationList from "@/components/conversation-list";
 import { MessageSquareText, Pin, X } from "lucide-react";
 import { useCallback, useEffect, useState, useRef } from "react";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/contexts/auth-context";
 import {
   sampleConversations,
   getDirectParticipants,
@@ -78,8 +80,8 @@ import IncomingCallScreen from "@/components/incoming-call-screen";
 import CallDetailsScreen from "@/components/call-details-screen";
 import ContactsScreen from "@/components/contacts-screen";
 import SettingsScreen from "@/components/settings-screen";
+import WorkSpaceLoader from "../components/loaders/workspace-loader"
 
-import { CURRENT_USER, CURRENT_USER_ID } from "@/data/users";
 
 import {
   getSampleMessages,
@@ -97,6 +99,18 @@ type MessageToForward = {
 const MAX_PINNED_MESSAGES = 3;
 
 export default function Home() {
+const router = useRouter()
+const { user, isAuthenticated, isLoading } = useAuth();
+
+const currentUser = user ?? {
+  id: "",
+  name: "",
+  initials: "",
+};
+
+const currentUserId = currentUser.id;
+
+
   const [conversations, setConversations] =
     useState<Conversation[]>(sampleConversations);
 
@@ -123,7 +137,7 @@ export default function Home() {
       return;
     }
 
-    if (selectedConversation.createdBy !== CURRENT_USER_ID) {
+    if (selectedConversation.createdBy !== currentUserId) {
       return;
     }
 
@@ -215,7 +229,7 @@ export default function Home() {
       getSampleMessages(conversation.id, conversation.name);
 
     return messages
-      .filter((message) => message.starredBy?.includes(CURRENT_USER_ID))
+      .filter((message) => message.starredBy?.includes(currentUserId))
       .map((message) => ({
         ...message,
         conversationId: conversation.id,
@@ -310,7 +324,7 @@ const statusGroups =
     ? []
     : groupStatusUpdates(
         statusUpdates,
-        CURRENT_USER_ID,
+        currentUserId,
         currentTime
       );
 
@@ -500,9 +514,9 @@ const handlePublishTextStatus = useCallback(
 
     const newStatus: StatusUpdate = {
       id: crypto.randomUUID(),
-      authorId: CURRENT_USER_ID,
-      authorName: CURRENT_USER.name,
-      authorInitials: CURRENT_USER.initials,
+      authorId: currentUserId,
+      authorName: currentUser.name,
+      authorInitials: currentUser.initials,
       type: media
         ? media.type.startsWith("video/")
           ? "video"
@@ -536,7 +550,7 @@ const handleViewStatus = useCallback((statusId: string) => {
     // Nothing to update if it doesn't exist or was already viewed.
     if (
       !status ||
-      status.viewedBy.includes(CURRENT_USER_ID)
+      status.viewedBy.includes(currentUserId)
     ) {
       return previous;
     }
@@ -547,7 +561,7 @@ const handleViewStatus = useCallback((statusId: string) => {
             ...update,
             viewedBy: [
               ...update.viewedBy,
-              CURRENT_USER_ID,
+              currentUserId,
             ],
           }
         : update
@@ -558,7 +572,7 @@ const handleViewStatus = useCallback((statusId: string) => {
 const getVisibleMyStatuses = useCallback(
   (viewerId: string) => {
     return statusUpdates.filter((status) => {
-      if (status.authorId !== CURRENT_USER_ID) {
+      if (status.authorId !== currentUserId) {
         return false;
       }
 
@@ -585,7 +599,7 @@ const handleStatusReaction = useCallback(
         }
 
         const existingReaction = status.reactions?.find(
-          (reaction) => reaction.userId === CURRENT_USER_ID
+          (reaction) => reaction.userId === currentUserId
         );
 
         // Selecting the same emoji removes the reaction.
@@ -593,21 +607,21 @@ const handleStatusReaction = useCallback(
           return {
             ...status,
             reactions: status.reactions?.filter(
-              (reaction) => reaction.userId !== CURRENT_USER_ID
+              (reaction) => reaction.userId !== currentUserId
             ),
           };
         }
 
         // Otherwise, add or replace the current user's reaction.
         const otherReactions = (status.reactions ?? []).filter(
-          (reaction) => reaction.userId !== CURRENT_USER_ID
+          (reaction) => reaction.userId !== currentUserId
         );
 
         return {
           ...status,
           reactions: [
             ...otherReactions,
-            { userId: CURRENT_USER_ID, emoji },
+            { userId: currentUserId, emoji },
           ],
         };
       })
@@ -699,7 +713,7 @@ const handleStatusReaction = useCallback(
           id: crypto.randomUUID(),
           text: messageText,
           sender: "me",
-          senderId: CURRENT_USER_ID,
+          senderId: currentUserId,
           timestamp: messageTimestamp,
           status: "sent",
         };
@@ -750,7 +764,7 @@ const handleStatusReaction = useCallback(
       return;
     }
 
-    if (selectedConversation.createdBy !== CURRENT_USER_ID) {
+    if (selectedConversation.createdBy !== currentUserId) {
       return;
     }
 
@@ -793,7 +807,7 @@ const handleStatusReaction = useCallback(
       return;
     }
 
-    if (selectedConversation.createdBy !== CURRENT_USER_ID) {
+    if (selectedConversation.createdBy !== currentUserId) {
       return;
     }
 
@@ -822,7 +836,7 @@ const handleStatusReaction = useCallback(
       return;
     }
 
-    if (selectedConversation.createdBy === CURRENT_USER_ID) {
+    if (selectedConversation.createdBy === currentUserId) {
       return;
     }
 
@@ -833,7 +847,7 @@ const handleStatusReaction = useCallback(
           ? {
               ...conversation,
               participants: conversation.participants.filter(
-                (participant) => participant.id !== CURRENT_USER_ID,
+                (participant) => participant.id !== currentUserId,
               ),
             }
           : conversation,
@@ -864,7 +878,7 @@ const handleStatusReaction = useCallback(
 
     if (
       participant.id === selectedConversation.createdBy ||
-      participant.id === CURRENT_USER_ID
+      participant.id === currentUserId
     ) {
       return;
     }
@@ -946,7 +960,7 @@ const handleStatusReaction = useCallback(
 
     const participants: ConversationParticipant[] = [
       {
-        ...CURRENT_USER,
+        ...currentUser,
         role: "admin",
       },
       ...selectedContacts,
@@ -956,7 +970,7 @@ const handleStatusReaction = useCallback(
       name: data.name,
       description: data.description || undefined,
       participants,
-      createdBy: CURRENT_USER_ID,
+      createdBy: currentUserId,
     });
     setConversations((previous) => [newGroup, ...previous]);
 
@@ -990,7 +1004,7 @@ const handleStatusReaction = useCallback(
     if (!selectedConversation) return;
 
     const isOwnMessage = message.senderId
-      ? message.senderId === CURRENT_USER_ID
+      ? message.senderId === currentUserId
       : message.sender === "me";
 
     if (!isOwnMessage) return;
@@ -1166,7 +1180,7 @@ const handleStatusReaction = useCallback(
             messageId: message.id,
             conversationId: sourceConversationId,
           },
-          senderId: CURRENT_USER_ID,
+          senderId: currentUserId,
         };
 
         updatedMessages[recipientId] = [...existingMessages, forwardedMessage];
@@ -1233,7 +1247,7 @@ const handleStatusReaction = useCallback(
           const reactions = message.reactions ?? [];
 
           const existingUserReaction = reactions.find(
-            (reaction) => reaction.userId === CURRENT_USER_ID,
+            (reaction) => reaction.userId === currentUserId,
           );
 
           // Clicking the same emoji removes the user's reaction.
@@ -1241,7 +1255,7 @@ const handleStatusReaction = useCallback(
             return {
               ...message,
               reactions: reactions.filter(
-                (reaction) => reaction.userId !== CURRENT_USER_ID,
+                (reaction) => reaction.userId !== currentUserId,
               ),
             };
           }
@@ -1251,9 +1265,9 @@ const handleStatusReaction = useCallback(
             ...message,
             reactions: [
               ...reactions.filter(
-                (reaction) => reaction.userId !== CURRENT_USER_ID,
+                (reaction) => reaction.userId !== currentUserId,
               ),
-              { emoji, userId: CURRENT_USER_ID },
+              { emoji, userId:currentUserId },
             ],
           };
         }),
@@ -1279,13 +1293,13 @@ const handleStatusReaction = useCallback(
 
           const starredBy = message.starredBy ?? [];
 
-          const isStarred = starredBy.includes(CURRENT_USER_ID);
+          const isStarred = starredBy.includes(currentUserId);
 
           return {
             ...message,
             starredBy: isStarred
-              ? starredBy.filter((userId) => userId !== CURRENT_USER_ID)
-              : [...starredBy, CURRENT_USER_ID],
+              ? starredBy.filter((userId) => userId !== currentUserId)
+              : [...starredBy, currentUserId],
           };
         }),
       };
@@ -1305,7 +1319,7 @@ const handleStatusReaction = useCallback(
       return;
     }
 
-    if (selectedConversation.createdBy !== CURRENT_USER_ID) {
+    if (selectedConversation.createdBy !== currentUserId) {
       return;
     }
 
@@ -1430,7 +1444,7 @@ const handleStatusReaction = useCallback(
       id: crypto.randomUUID(),
       text,
       sender: "me",
-      senderId: CURRENT_USER_ID,
+      senderId: currentUserId,
       timestamp: new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -1444,7 +1458,7 @@ const handleStatusReaction = useCallback(
             replyToSenderId:
               replyingToMessage.senderId ??
               (replyingToMessage.sender === "me"
-                ? CURRENT_USER_ID
+                ?currentUserId
                 : `${selectedConversation.id}-contact`),
           }
         : {}),
@@ -1505,7 +1519,7 @@ const handleStatusReaction = useCallback(
       id: crypto.randomUUID(),
       text: message,
       sender: "me",
-      senderId: CURRENT_USER_ID,
+      senderId: currentUserId,
       timestamp: new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -1572,7 +1586,7 @@ const handleStatusReaction = useCallback(
           if (
             message.id !== messageId ||
             (message.senderId
-              ? message.senderId !== CURRENT_USER_ID
+              ? message.senderId !== currentUserId
               : message.sender !== "me")
           ) {
             return message;
@@ -1596,7 +1610,7 @@ const handleStatusReaction = useCallback(
         .reverse()
         .find((message) =>
           message.senderId
-            ? message.senderId === CURRENT_USER_ID
+            ? message.senderId === currentUserId
             : message.sender === "me",
         ) ?? null
     );
@@ -1712,6 +1726,32 @@ useEffect(() => {
   };
 }, [incomingCall]);
 
+useEffect(() => {
+  if (!isLoading && !isAuthenticated) {
+    router.replace("/login");
+  }
+}, [isLoading, isAuthenticated, router]);
+
+const [minDelayDone, setMinDelayDone] = useState(false);
+
+useEffect(() => {
+  const timer = setTimeout(() => setMinDelayDone(true), 2000);
+  return () => clearTimeout(timer);
+}, []);
+
+if (isLoading || !isAuthenticated || !minDelayDone) {
+  return (
+    <AppShell>
+      <main className="flex h-screen items-center justify-center">
+        {isLoading || !minDelayDone ? (
+          <WorkSpaceLoader />
+        ) : (
+          <p className="text-sm text-text-secondary">Redirecting to login...</p>
+        )}
+      </main>
+    </AppShell>
+  );
+}
   return (
     <AppShell>
       <main className="flex h-screen overflow-hidden">
@@ -1934,7 +1974,7 @@ useEffect(() => {
               ) : (
                 <StatusListScreen
                   statusGroups={statusGroups}
-                  currentUserId={CURRENT_USER_ID}
+                  currentUserId={currentUserId}
                   onCreateStatus={() => setIsCreatingTextStatus(true)}
                   onSelectStatus={setSelectedStatusGroup}
                   onOpenPrivacy={() => setIsStatusPrivacyOpen(true)}
@@ -2006,7 +2046,7 @@ useEffect(() => {
                     onToggleGroupMute={handleToggleGroupMute}
                     isGroupCreator={
                       selectedConversation?.type === "group" &&
-                      selectedConversation.createdBy === CURRENT_USER_ID
+                      selectedConversation.createdBy === currentUserId
                     }
                     photoUrl={
                       selectedConversation?.type === "group"

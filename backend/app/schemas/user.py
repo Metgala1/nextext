@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class UserCreate(BaseModel):
@@ -23,6 +23,15 @@ class UserUpdate(BaseModel):
         default=None,
         max_length=80,
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_username(cls, data):
+        if isinstance(data, dict) and "username" in data:
+            if data["username"] is None:
+                raise ValueError("Username cannot be null.")
+
+        return data
 
 
 class UserResponse(BaseModel):

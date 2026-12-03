@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -16,7 +16,7 @@ type LoginStep = "phone" | "otp";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login } = useAuth();
+  const { login, isAuthenticated, isLoading } = useAuth();
 
   const [step, setStep] = useState<LoginStep>("phone");
   const [verificationId, setVerificationId] = useState<string | null>(null);
@@ -49,9 +49,41 @@ export default function LoginPage() {
     }
 
     await login(verificationId);
+    setStep("phone");
+    setVerificationId(null);
+    setPhoneNumber("");
+    setMessage("");
 
     router.replace("/");
   }
+
+  useEffect(() => {
+  if (!isAuthenticated) {
+    setStep("phone");
+    setVerificationId(null);
+    setPhoneNumber("");
+    setMessage("");
+  }
+}, [isAuthenticated]);
+
+useEffect(() => {
+  if (!isLoading && isAuthenticated) {
+    router.replace("/");
+  }
+}, [isLoading, isAuthenticated, router]);
+
+if (isLoading || isAuthenticated) {
+  return (
+    <AuthLayout
+      title="Checking your session"
+      description="Please wait while we verify your account."
+    >
+      <p className="text-center text-sm text-text-secondary">
+        Redirecting to your conversations...
+      </p>
+    </AuthLayout>
+  );
+}
 
   return (
     <AuthLayout

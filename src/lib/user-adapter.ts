@@ -15,5 +15,8 @@ export function adaptUser(user: UserResponse): User {
     id: user.id,
     name,
     initials,
+    username: user.username,
+    phoneNumber: user.phone_number,
+    displayName: user.display_name,
   };
 }

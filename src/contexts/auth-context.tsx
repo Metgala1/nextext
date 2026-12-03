@@ -14,6 +14,8 @@ import {
   getCurrentUser,
   loginUser,
   logoutUser,
+  updateMyProfile,
+  type UserProfileUpdate,
   type UserResponse,
 } from "@/lib/auth-api";
 
@@ -26,6 +28,7 @@ type AuthContextTypes = {
   isLoading: boolean;
   login: (verificationId: string) => Promise<UserResponse>;
   logout: () => Promise<void>;
+  updateProfile: (data: UserProfileUpdate) => Promise<UserResponse>;
 };
 
 const AuthContext = createContext<AuthContextTypes | undefined>(undefined);
@@ -80,6 +83,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const updateProfile = useCallback(
+  async (data: UserProfileUpdate) => {
+    const updatedUser = await updateMyProfile(data);
+
+    setUser(adaptUser(updatedUser));
+
+        return updatedUser;
+    },
+    [],
+    );
+
   return (
     <AuthContext.Provider
       value={{
@@ -88,6 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         login,
         logout,
+        updateProfile
       }}
     >
       {children}
