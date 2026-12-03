@@ -1,5 +1,3 @@
-import re
-
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import UUID
@@ -7,6 +5,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.phone_numbers import normalize_phone_number
 from app.core.security import (
     generate_otp,
     hash_otp,
@@ -33,15 +32,7 @@ class AuthService:
 
     @staticmethod
     def validate_phone_number(phone_number: str) -> str:
-        phone_number = phone_number.strip()
-
-        if not re.fullmatch(r"\+[1-9]\d{7,14}", phone_number):
-            raise ValueError(
-                "Phone number must use international format, "
-                "for example +237XXXXXXXXX."
-            )
-
-        return phone_number
+        return normalize_phone_number(phone_number)
 
     
     @staticmethod

@@ -1,0 +1,2521 @@
+"use client";
+
+import AppShell from "@/components/app-shell";
+import ThemeToggle from "@/components/theme-toggle";
+import NavigationRail from "@/components/navigation-rail";
+import ConversationList from "@/components/conversation-list";
+import { MessageSquareText, Pin, X } from "lucide-react";
+import { useCallback, useEffect, useState, useRef } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useAuth } from "@/contexts/auth-context";
+
+import type { ContactResponse } from "@/lib/contacts-api";
+import { removeContact } from "@/lib/contacts-api";
+
+
+import {
+  sampleConversations,
+  getDirectParticipants,
+  createGroupConversation,
+  type Conversation,
+  type ConversationParticipant,
+} from "@/data/conversation";
+
+import BroadcastListScreen from "@/components/broadcast-list-screen";
+import CreateBroadcastDialog from "@/components/create-broadcast-dialog";
+
+import {
+  createBroadcastList,
+  type BroadcastList,
+  type BroadcastMessage,
+} from "@/data/broadcast";
+
+import type { DirectConversation } from "@/data/conversation";
+
+import ActiveCallScreen from "@/components/active-call-screen";
+import type { CallRecord } from "@/data/call";
+import CallHistoryScreen from "@/components/call-history-screen"
+import { sampleCalls } from "@/data/call-samples";
+
+
+
+import StatusListScreen from "@/components/status-list-screen";
+import { sampleStatusUpdates } from "@/data/status-samples";
+import { groupStatusUpdates } from "@/lib/status-utils";
+import CreateTextStatus from "@/components/create-text-status";
+import type { 
+  StatusUpdate,
+  StatusBackground ,
+  StatusReaction,
+  UserStatusGroup,
+  StatusPrivacySettings
+} from "@/data/status";
+
+import { sampleUsers } from "@/data/users";
+
+import { canViewStatus } from "@/lib/status-privacy";
+import StatusViewer from "@/components/status-viewer";
+
+
+
+
+import ChatHeader from "@/components/chat-header";
+import MessageList from "@/components/message-list";
+import MessageComposer from "@/components/message-composer";
+import ContactDetails from "@/components/contactDetails";
+import ConfirmationModal from "@/components/confirmation-modal";
+import MessageSearch from "@/components/message-search";
+import ForwardMessageDialog from "@/components/forward-message-dialog";
+import PinnedMessagesPanel from "@/components/pinned-message-panel";
+import CreateGroupDialog from "@/components/create-group-dialog";
+import NewConversationDialog from "@/components/new-conversation-dialog";
+import NewDirectConversationDialog from "@/components/new-direct-conversation";
+import GroupDetails from "@/components/group-details";
+import AddGroupMembersDialog from "@/components/add-group-members-dialog";
+import EditGroupDescriptionDialog from "@/components/edit-group-description-dialog";
+import EditGroupPhotoDialog from "@/components/edit-photo-dialog";
+import EditGroupNameDialog from "@/components/edit-group-name-dialog";
+import BroadcastDetailScreen from "@/components/broadcast-detail-screen";
+import RenameBroadcastDialog from "@/components/rename-broadcast-dialog";
+import EditBroadcastRecipientsDialog from "@/components/edit-broadcast-recipients-dialog";
+import DeleteBroadcastDialog from "@/components/delete-broadcast-dialog";
+import StatusPrivacyScreen from "@/components/status-privacy-screen";
+import { removeExpiredStatuses } from "@/lib/status-utils";
+import IncomingCallScreen from "@/components/incoming-call-screen";
+import CallDetailsScreen from "@/components/call-details-screen";
+import ContactsScreen from "@/components/contacts-screen";
+import SettingsScreen from "@/components/settings-screen";
+import WorkSpaceLoader from "../loaders/workspace-loader";
+
+
+import {
+  getSampleMessages,
+  type Message,
+  type MessageStatus,
+} from "@/data/messages";
+import StarredMessages from "@/components/starred-messages";
+
+type ConfirmationAction = "clear" | "block" | "unblock";
+type MessageToForward = {
+  message: Message;
+  conversationId: string;
+};
+
+const MAX_PINNED_MESSAGES = 3;
+
+export default function Workspace() {
+const router = useRouter();
+const pathname = usePathname();
+
+const routeToNavigationItem: Record<string, string> = {
+  "/messages": "Messages",
+  "/contacts": "Contacts",
+  "/calls": "Calls",
+  "/status": "Status",
+  "/broadcast": "Broadcast",
+  "/starred": "Starred Messages",
+  "/settings": "Settings",
+};
+
+const activeNavigationItem =
+  routeToNavigationItem[pathname] ?? "Messages";
+
+function navigateToSection(label: string) {
+  const routes: Record<string, string> = {
+    Messages: "/messages",
+    Contacts: "/contacts",
+    Calls: "/calls",
+    Status: "/status",
+    Broadcast: "/broadcast",
+    "Starred Messages": "/starred",
+    Settings: "/settings",
+  };
+
+  const path = routes[label];
+
+  if (path) {
+    router.push(path);
+  }
+}
+
+const { user, isAuthenticated, isLoading } = useAuth();
+
+const currentUser = user ?? {
+  id: "",
+  name: "",
+  initials: "",
+};
+
+const currentUserId = currentUser.id;
+
+
+  const [conversations, setConversations] =
+    useState<Conversation[]>(sampleConversations);
+
+  const [selectedConversationId, setSelectedConversationId] = useState<
+    string | null
+  >(null);
+
+  const selectedConversation = conversations.find(
+    (chat) => chat.id === selectedConversationId,
+  );
+
+  const [isEditGroupNameOpen, setIsEditGroupNameOpen] = useState(false);
+  const selectedConversationParticipants = selectedConversation
+    ? selectedConversation.type === "group"
+      ? (selectedConversation.participants ?? [])
+      : getDirectParticipants(selectedConversation)
+    : [];
+
+  const [isEditGroupDescriptionOpen, setIsEditGroupDescriptionOpen] =
+    useState(false);
+
+  function handleSaveGroupDescription(description: string) {
+    if (!selectedConversation || selectedConversation.type !== "group") {
+      return;
+    }
+
+    if (selectedConversation.createdBy !== currentUserId) {
+      return;
+    }
+
+    setConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === selectedConversation.id &&
+        conversation.type === "group"
+          ? {
+              ...conversation,
+              description,
+            }
+          : conversation,
+      ),
+    );
+
+    setIsEditGroupDescriptionOpen(false);
+  }
+
+  const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
+  const availableContacts: ConversationParticipant[] = sampleConversations.map(
+    (conversation) => getDirectParticipants(conversation)[1],
+  );
+
+  const [isNewConversationOpen, setIsNewConversationOpen] = useState(false);
+
+  const [isEditGroupPhotoOpen, setIsEditGroupPhotoOpen] = useState(false);
+
+  const [isContactDetailsOpen, setIsContactDetailsOpen] = useState(false);
+
+  const [replyingToMessage, setReplyingToMessage] = useState<Message | null>(
+    null,
+  );
+
+  const [mutedConversationIds, setMutedConversationIds] = useState<string[]>(
+    [],
+  );
+  const [clearedConversationIds, setClearedConversationIds] = useState<
+    string[]
+  >([]);
+  const [blockedConversationIds, setBlockedConversationIds] = useState<
+    string[]
+  >([]);
+
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const [confirmationAction, setConfirmationAction] =
+    useState<ConfirmationAction | null>(null);
+
+  const [currentSearchResultIndex, setCurrentSearchResultIndex] = useState(0);
+
+  const [conversationMessages, setConversationMessages] = useState<
+    Record<string, Message[]>
+  >({});
+
+  // Starred messages screen state
+  const [isStarredMessagesOpen, setIsStarredMessagesOpen] = useState(false);
+
+  const messages =
+    selectedConversation &&
+    !clearedConversationIds.includes(selectedConversation.id)
+      ? (
+          conversationMessages[selectedConversation.id] ??
+          getSampleMessages(selectedConversation.id, selectedConversation.name)
+        ).map((message) => ({
+          ...message,
+          status: message.status ?? "sent",
+        }))
+      : [];
+
+  const matchingMessages = messages.filter((message) =>
+    message.text.toLowerCase().includes(searchQuery.trim().toLowerCase()),
+  );
+
+  const [isPinnedMessagesOpen, setIsPinnedMessagesOpen] = useState(false);
+
+  const pinnedMessages = messages
+    .filter((message) => Boolean(message.pinnedAt))
+    .sort(
+      (a, b) =>
+        new Date(b.pinnedAt!).getTime() - new Date(a.pinnedAt!).getTime(),
+    );
+
+  const [pinLimitNotice, setPinLimitNotice] = useState<string | null>(null);
+
+  const starredMessages = conversations.flatMap((conversation) => {
+    const messages =
+      conversationMessages[conversation.id] ??
+      getSampleMessages(conversation.id, conversation.name);
+
+    return messages
+      .filter((message) => message.starredBy?.includes(currentUserId))
+      .map((message) => ({
+        ...message,
+        conversationId: conversation.id,
+        conversationName: conversation.name,
+      }));
+  });
+
+
+  const [isLeaveGroupConfirmationOpen, setIsLeaveGroupConfirmationOpen] =
+    useState(false);
+
+  const [pendingMessageId, setPendingMessageId] = useState<string | null>(null);
+
+  const [messageToForward, setMessageToForward] =
+    useState<MessageToForward | null>(null);
+
+  const [messageToDelete, setMessageToDelete] = useState<{
+    message: Message;
+    conversationId: string;
+  } | null>(null);
+
+  const [messageBeingEdited, setMessageBeingEdited] = useState<Message | null>(
+    null,
+  );
+
+  const [editingConversationId, setEditingConversationId] = useState<
+    string | null
+  >(null);
+
+  const [isNewDirectConversationOpen, setIsNewDirectConversationOpen] =
+    useState(false);
+
+  const [memberToRemove, setMemberToRemove] =
+    useState<ConversationParticipant | null>(null);
+
+  const [isAddGroupMembersOpen, setIsAddGroupMembersOpen] = useState(false);
+
+  const [broadcastLists, setBroadcastLists] = useState<BroadcastList[]>([]);
+  const [isCreateBroadcastOpen, setIsCreateBroadcastOpen] = useState(false);
+  const [selectedBroadcastId, setSelectedBroadcastId] = useState<string | null>(
+    null,
+  );
+
+  const selectedBroadcast = broadcastLists.find(
+    (broadcast) => broadcast.id === selectedBroadcastId,
+  );
+
+  const selectedBroadcastRecipients = selectedBroadcast
+    ? availableContacts.filter((contact) =>
+        selectedBroadcast.recipientIds.includes(contact.id),
+      )
+    : [];
+  const [isDeleteBroadcastOpen, setIsDeleteBroadcastOpen] = useState(false);
+  function handleDeleteBroadcast() {
+    if (!selectedBroadcast) return;
+
+    const broadcastId = selectedBroadcast.id;
+
+    setBroadcastLists((previous) =>
+      previous.filter((broadcast) => broadcast.id !== broadcastId),
+    );
+
+    setBroadcastMessages((previous) => {
+      const updatedMessages = { ...previous };
+      delete updatedMessages[broadcastId];
+      return updatedMessages;
+    });
+
+    setSelectedBroadcastId(null);
+    setIsDeleteBroadcastOpen(false);
+  }
+
+  const [broadcastMessages, setBroadcastMessages] = useState<
+    Record<string, BroadcastMessage[]>
+  >({});
+  const [isRenameBroadcastOpen, setIsRenameBroadcastOpen] = useState(false);
+  const [isEditBroadcastRecipientsOpen, setIsEditBroadcastRecipientsOpen] =
+    useState(false);
+const [statusUpdates, setStatusUpdates] =
+  useState<StatusUpdate[]>(sampleStatusUpdates);
+
+const [isCreatingTextStatus, setIsCreatingTextStatus] =
+  useState(false);
+  const [currentTime, setCurrentTime] = useState<number | null>(null);
+ 
+const [selectedStatusGroup, setSelectedStatusGroup] =
+  useState<UserStatusGroup | null>(null);
+
+const statusGroups =
+  currentTime === null
+    ? []
+    : groupStatusUpdates(
+        statusUpdates,
+        currentUserId,
+        currentTime
+      );
+
+const activeStatusGroup = selectedStatusGroup
+  ? statusGroups.find(
+      (group) => group.authorId === selectedStatusGroup.authorId
+    ) ?? null
+  : null;
+
+const [statusPrivacy, setStatusPrivacy] =
+  useState<StatusPrivacySettings>({
+    mode: "my-contacts",
+    excludedContactIds: [],
+    allowedContactIds: [],
+  });
+
+const activeStatusMediaUrlsRef = useRef<Set<string>>(new Set());
+
+const [isStatusPrivacyOpen, setIsStatusPrivacyOpen] = useState(false);
+
+const [activeCall, setActiveCall] = useState<CallRecord | null>(null);
+const [callHistory, setCallHistory] = useState<CallRecord[]>(sampleCalls);
+const [isCallHistoryLoaded, setIsCallHistoryLoaded] =
+  useState(false);
+const [incomingCall, setIncomingCall] = useState<CallRecord | null>(null);
+const [callToDelete, setCallToDelete] = useState<string | null>(null);
+const [isClearCallHistoryOpen, setIsClearCallHistoryOpen] =
+  useState(false);
+const [selectedCallDetails, setSelectedCallDetails] =
+  useState<CallRecord | null>(null);
+
+const [selectedContactDetails, setSelectedContactDetails] =
+  useState<ContactResponse | null>(null);
+const [contactsRefreshKey, setContactsRefreshKey] = useState(0);
+
+function handleStartVoiceCall() {
+  if (!selectedConversation) return;
+
+  startCall(
+    selectedConversation.id,
+    selectedConversation.name,
+    selectedConversation.initials,
+    "voice",
+  );
+}
+
+function handleStartVideoCall() {
+  if (!selectedConversation) return;
+
+  startCall(
+    selectedConversation.id,
+    selectedConversation.name,
+    selectedConversation.initials,
+    "video",
+  );
+}
+
+function startCall(
+  conversationId: string,
+  participantName: string,
+  participantInitials: string,
+  type: "voice" | "video",
+) {
+  const newCall: CallRecord = {
+    id: crypto.randomUUID(),
+    conversationId,
+    participantId: conversationId,
+    participantName,
+    participantInitials,
+    type,
+    direction: "outgoing",
+    status: "active",
+    startedAt: new Date().toISOString(),
+  };
+
+  setActiveCall(newCall);
+ navigateToSection("Calls");
+}
+
+function handleEndCall(duration: number) {
+  if (!activeCall) return;
+
+  const endedAt = new Date().toISOString();
+
+  const completedCall: CallRecord = {
+    ...activeCall,
+    status: "completed",
+    endedAt,
+    duration,
+  };
+
+  setCallHistory((previousCalls) => [
+    completedCall,
+    ...previousCalls,
+  ]);
+
+  setActiveCall(null);
+}
+
+function simulateIncomingCall() {
+  if (activeCall || incomingCall) return;
+
+  const conversation = conversations.find(
+    (item) => item.type === "direct",
+  );
+
+  if (!conversation) return;
+
+  setIncomingCall({
+    id: crypto.randomUUID(),
+    conversationId: conversation.id,
+    participantId: conversation.id,
+    participantName: conversation.name,
+    participantInitials: conversation.initials,
+    type: "voice",
+    direction: "incoming",
+    status: "ringing",
+    startedAt: new Date().toISOString(),
+  });
+}
+
+function handleAcceptIncomingCall() {
+  if (!incomingCall) return;
+
+  setActiveCall({
+    ...incomingCall,
+    status: "completed",
+    startedAt: new Date().toISOString(),
+  });
+
+  setIncomingCall(null);
+  navigateToSection("Calls");
+}
+
+function handleDeclineIncomingCall() {
+  if (!incomingCall) return;
+
+  const declinedCall: CallRecord = {
+    ...incomingCall,
+    status: "declined",
+    endedAt: new Date().toISOString(),
+    duration: 0,
+  };
+
+  setCallHistory((previousCalls) => [
+    declinedCall,
+    ...previousCalls,
+  ]);
+
+  setIncomingCall(null);
+}
+
+const handleDeleteCall = (callId: string) => {
+  setCallToDelete(callId);
+};
+
+const handleConfirmDeleteCall = () => {
+  if (!callToDelete) return;
+
+  setCallHistory((previousCalls) =>
+    previousCalls.filter((call) => call.id !== callToDelete)
+  );
+
+  setCallToDelete(null);
+};
+
+const handleCancelDeleteCall = () => {
+  setCallToDelete(null);
+};
+
+const handleClearCallHistory = () => {
+  setCallHistory([]);
+  setIsClearCallHistoryOpen(false);
+};
+
+const handleCancelClearCallHistory = () => {
+  setIsClearCallHistoryOpen(false);
+};
+
+const handlePublishTextStatus = useCallback(
+  (
+    content: string,
+    background: StatusBackground,
+    media: File | null
+  ) => {
+    const now = Date.now();
+
+    const mediaUrl = media ? URL.createObjectURL(media) : undefined;
+
+    const newStatus: StatusUpdate = {
+      id: crypto.randomUUID(),
+      authorId: currentUserId,
+      authorName: currentUser.name,
+      authorInitials: currentUser.initials,
+      type: media
+        ? media.type.startsWith("video/")
+          ? "video"
+          : "image"
+        : "text",
+      content,
+      ...(mediaUrl ? { mediaUrl } : {}),
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+      viewedBy: [],
+      ...(!media ? { background } : {}),
+      audience: {
+        ...statusPrivacy,
+        excludedContactIds: [...statusPrivacy.excludedContactIds],
+        allowedContactIds: [...statusPrivacy.allowedContactIds],
+      },
+    };
+
+    setStatusUpdates((previous) => [...previous, newStatus]);
+    setIsCreatingTextStatus(false);
+  },
+  [statusPrivacy]
+);
+
+const handleViewStatus = useCallback((statusId: string) => {
+  setStatusUpdates((previous) => {
+    const status = previous.find(
+      (update) => update.id === statusId
+    );
+
+    // Nothing to update if it doesn't exist or was already viewed.
+    if (
+      !status ||
+      status.viewedBy.includes(currentUserId)
+    ) {
+      return previous;
+    }
+
+    return previous.map((update) =>
+      update.id === statusId
+        ? {
+            ...update,
+            viewedBy: [
+              ...update.viewedBy,
+              currentUserId,
+            ],
+          }
+        : update
+    );
+  });
+}, []);
+
+const getVisibleMyStatuses = useCallback(
+  (viewerId: string) => {
+    return statusUpdates.filter((status) => {
+      if (status.authorId !== currentUserId) {
+        return false;
+      }
+
+      // Existing sample statuses without snapshots use the default audience.
+      const audience =
+        status.audience ?? {
+          mode: "my-contacts" as const,
+          excludedContactIds: [],
+          allowedContactIds: [],
+        };
+
+      return canViewStatus(viewerId, audience);
+    });
+  },
+  [statusUpdates]
+);
+
+const handleStatusReaction = useCallback(
+  (statusId: string, emoji: string) => {
+    setStatusUpdates((previousUpdates) =>
+      previousUpdates.map((status) => {
+        if (status.id !== statusId) {
+          return status;
+        }
+
+        const existingReaction = status.reactions?.find(
+          (reaction) => reaction.userId === currentUserId
+        );
+
+        // Selecting the same emoji removes the reaction.
+        if (existingReaction?.emoji === emoji) {
+          return {
+            ...status,
+            reactions: status.reactions?.filter(
+              (reaction) => reaction.userId !== currentUserId
+            ),
+          };
+        }
+
+        // Otherwise, add or replace the current user's reaction.
+        const otherReactions = (status.reactions ?? []).filter(
+          (reaction) => reaction.userId !== currentUserId
+        );
+
+        return {
+          ...status,
+          reactions: [
+            ...otherReactions,
+            { userId: currentUserId, emoji },
+          ],
+        };
+      })
+    );
+  },
+  []
+);
+
+  function handleUpdateBroadcastRecipients(recipientIds: string[]) {
+    if (!selectedBroadcast) return;
+
+    setBroadcastLists((previous) =>
+      previous.map((broadcast) =>
+        broadcast.id === selectedBroadcast.id
+          ? { ...broadcast, recipientIds }
+          : broadcast,
+      ),
+    );
+  }
+
+  
+  function handleRenameBroadcast(name: string) {
+    if (!selectedBroadcast) return;
+
+    setBroadcastLists((previous) =>
+      previous.map((broadcast) =>
+        broadcast.id === selectedBroadcast.id
+          ? { ...broadcast, name }
+          : broadcast,
+      ),
+    );
+  }
+  function handleSendBroadcastMessage(messageText: string) {
+    if (!selectedBroadcast) return;
+
+    const broadcastId = selectedBroadcast.id;
+
+    const broadcastTimestamp = new Date().toISOString();
+
+    const messageTimestamp = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    // Resolve each broadcast recipient o their direct conversation.
+    const deliveryTargets = selectedBroadcast.recipientIds.flatMap(
+      (recipientId) => {
+        const contact = availableContacts.find(
+          (item) => item.id === recipientId,
+        );
+
+        if (!contact) return [];
+
+        const conversation = conversations.find(
+          (chat) =>
+            chat.type === "direct" &&
+            getDirectParticipants(chat)[1].id === contact.id,
+        );
+
+        return conversation ? [conversation] : [];
+      },
+    );
+
+    // Create the original broadcast message.
+    const newBroadcastMessage: BroadcastMessage = {
+      id: crypto.randomUUID(),
+      broadcastId,
+      text: messageText,
+      timestamp: broadcastTimestamp,
+      recipientIds: [...selectedBroadcast.recipientIds],
+    };
+
+    // Save the original message in broadcast history.
+    setBroadcastMessages((previous) => ({
+      ...previous,
+      [broadcastId]: [...(previous[broadcastId] ?? []), newBroadcastMessage],
+    }));
+
+    // Deliver a separate message to every recipient.
+    setConversationMessages((previous) => {
+      const updatedMessages = { ...previous };
+
+      deliveryTargets.forEach((conversation) => {
+        const existingMessages =
+          updatedMessages[conversation.id] ??
+          getSampleMessages(conversation.id, conversation.name);
+
+        const deliveredMessage: Message = {
+          id: crypto.randomUUID(),
+          text: messageText,
+          sender: "me",
+          senderId: currentUserId,
+          timestamp: messageTimestamp,
+          status: "sent",
+        };
+
+        updatedMessages[conversation.id] = [
+          ...existingMessages,
+          deliveredMessage,
+        ];
+      });
+
+      return updatedMessages;
+    });
+
+    // Update the affected conversations in the sidebar.
+    setConversations((previous) => {
+      const deliveryOrder = new Map(
+        deliveryTargets.map((conversation, index) => [conversation.id, index]),
+      );
+
+      return previous
+        .map((conversation) =>
+          deliveryOrder.has(conversation.id)
+            ? {
+                ...conversation,
+                lastMessage: `You: ${messageText}`,
+                timestamp: messageTimestamp,
+              }
+            : conversation,
+        )
+        .sort((a, b) => {
+          const aOrder = deliveryOrder.get(a.id);
+          const bOrder = deliveryOrder.get(b.id);
+
+          if (aOrder === undefined) return 1;
+          if (bOrder === undefined) return -1;
+
+          return aOrder - bOrder;
+        });
+    });
+  }
+
+  function handleCancelEditing() {
+    setMessageBeingEdited(null);
+  }
+
+  const handleSaveGroupName = (name: string) => {
+    if (!selectedConversation || selectedConversation.type !== "group") {
+      return;
+    }
+
+    if (selectedConversation.createdBy !== currentUserId) {
+      return;
+    }
+
+    setConversations((prev) =>
+      prev.map((conversation) =>
+        conversation.id === selectedConversation.id &&
+        conversation.type === "group"
+          ? {
+              ...conversation,
+              name,
+              initials: name.slice(0, 2).toUpperCase(),
+            }
+          : conversation,
+      ),
+    );
+
+    setIsEditGroupNameOpen(false);
+  };
+
+  const handleToggleGroupMute = () => {
+    if (!selectedConversation || selectedConversation.type !== "group") {
+      return;
+    }
+
+    setConversations((prev) =>
+      prev.map((conversation) =>
+        conversation.id === selectedConversation.id &&
+        conversation.type === "group"
+          ? {
+              ...conversation,
+              isMuted: !conversation.isMuted,
+            }
+          : conversation,
+      ),
+    );
+  };
+
+  function handleSaveGroupPhoto(photo: File) {
+    if (!selectedConversation || selectedConversation.type !== "group") {
+      return;
+    }
+
+    if (selectedConversation.createdBy !== currentUserId) {
+      return;
+    }
+
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      if (typeof reader.result !== "string") return;
+
+      setConversations((previous) =>
+        previous.map((conversation) =>
+          conversation.id === selectedConversation.id &&
+          conversation.type === "group"
+            ? { ...conversation, photoUrl: reader.result as string }
+            : conversation,
+        ),
+      );
+
+      setIsEditGroupPhotoOpen(false);
+    };
+
+    reader.readAsDataURL(photo);
+  }
+
+  const handleLeaveGroup = () => {
+    if (!selectedConversation || selectedConversation.type !== "group") {
+      return;
+    }
+
+    if (selectedConversation.createdBy === currentUserId) {
+      return;
+    }
+
+    setConversations((prev) =>
+      prev.map((conversation) =>
+        conversation.id === selectedConversation.id &&
+        conversation.type === "group"
+          ? {
+              ...conversation,
+              participants: conversation.participants.filter(
+                (participant) => participant.id !== currentUserId,
+              ),
+            }
+          : conversation,
+      ),
+    );
+
+    const nextConversation = conversations.find(
+      (conversation) => conversation.id !== selectedConversation.id,
+    );
+
+    setIsLeaveGroupConfirmationOpen(false);
+
+    if (nextConversation) {
+      handleSelectConversation(nextConversation.id);
+    }
+  };
+
+  function handleRemoveGroupMember(participantId: string) {
+    if (!selectedConversation || selectedConversation.type !== "group") {
+      return;
+    }
+
+    const participant = selectedConversation.participants.find(
+      (member) => member.id === participantId,
+    );
+
+    if (!participant) return;
+
+    if (
+      participant.id === selectedConversation.createdBy ||
+      participant.id === currentUserId
+    ) {
+      return;
+    }
+
+    setMemberToRemove(participant);
+  }
+
+  function handleAddGroupMembers(participantIds: string[]) {
+    if (!selectedConversation || selectedConversation.type !== "group") {
+      return;
+    }
+
+    const newMembers = availableContacts
+      .filter((contact) => participantIds.includes(contact.id))
+      .map((contact) => ({
+        ...contact,
+        role: "member" as const,
+      }));
+
+    if (newMembers.length === 0) return;
+
+    setConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === selectedConversation.id &&
+        conversation.type === "group"
+          ? {
+              ...conversation,
+              participants: [...conversation.participants, ...newMembers],
+            }
+          : conversation,
+      ),
+    );
+
+    setIsAddGroupMembersOpen(false);
+  }
+
+  function handleSelectConversationType(type: "direct" | "group") {
+    setIsNewConversationOpen(false);
+
+    if (type === "group") {
+      setIsCreateGroupOpen(true);
+    }
+
+    if (type === "direct") {
+      setIsNewDirectConversationOpen(true);
+    }
+  }
+
+  function confirmRemoveGroupMember() {
+    if (!memberToRemove || !selectedConversation) return;
+
+    const participantId = memberToRemove.id;
+
+    setConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === selectedConversation.id &&
+        conversation.type === "group"
+          ? {
+              ...conversation,
+              participants: conversation.participants.filter(
+                (member) => member.id !== participantId,
+              ),
+            }
+          : conversation,
+      ),
+    );
+
+    setMemberToRemove(null);
+  }
+
+  function handleCreateGroup(data: {
+    name: string;
+    description: string;
+    participantIds: string[];
+  }) {
+    const selectedContacts = availableContacts.filter((contact) =>
+      data.participantIds.includes(contact.id),
+    );
+
+    const participants: ConversationParticipant[] = [
+      {
+        ...currentUser,
+        role: "admin",
+      },
+      ...selectedContacts,
+    ];
+
+    const newGroup = createGroupConversation({
+      name: data.name,
+      description: data.description || undefined,
+      participants,
+      createdBy: currentUserId,
+    });
+    setConversations((previous) => [newGroup, ...previous]);
+
+    setConversationMessages((previous) => ({
+      ...previous,
+      [newGroup.id]: [],
+    }));
+
+    setIsCreateGroupOpen(false);
+    handleSelectConversation(newGroup.id);
+    navigateToSection("Messages");
+  }
+
+  function handleSelectDirectContact(contactId: string) {
+    const existingConversation = conversations.find((conversation) => {
+      if (conversation.type !== "direct") return false;
+
+      const participants = getDirectParticipants(conversation);
+
+      return participants.some((participant) => participant.id === contactId);
+    });
+
+    if (!existingConversation) return;
+
+    setIsNewDirectConversationOpen(false);
+    navigateToSection("Messages");
+    handleSelectConversation(existingConversation.id);
+  }
+
+  function handleStartEditing(message: Message) {
+    if (!selectedConversation) return;
+
+    const isOwnMessage = message.senderId
+      ? message.senderId === currentUserId
+      : message.sender === "me";
+
+    if (!isOwnMessage) return;
+
+    setMessageBeingEdited(message);
+    setEditingConversationId(selectedConversation.id);
+    setReplyingToMessage(null);
+  }
+
+  function handleSaveEdit(messageId: string, newText: string) {
+    if (!editingConversationId || !messageBeingEdited) return;
+
+    const conversationId = editingConversationId;
+
+    setConversationMessages((previousMessages) => {
+      const existingMessages =
+        previousMessages[conversationId] ??
+        getSampleMessages(
+          conversationId,
+          conversations.find(
+            (conversation) => conversation.id === conversationId,
+          )?.name ?? "",
+        );
+
+      return {
+        ...previousMessages,
+        [conversationId]: existingMessages.map((message) =>
+          message.id === messageId
+            ? {
+                ...message,
+                text: newText,
+                editedAt: new Date().toISOString(),
+              }
+            : message,
+        ),
+      };
+    });
+
+    setMessageBeingEdited(null);
+    setEditingConversationId(null);
+  }
+
+  function handleTogglePinMessage(message: Message) {
+    if (!selectedConversation) return;
+
+    const conversationId = selectedConversation.id;
+
+    const existingMessages =
+      conversationMessages[conversationId] ??
+      getSampleMessages(conversationId, selectedConversation.name);
+
+    const targetMessage = existingMessages.find(
+      (item) => item.id === message.id,
+    );
+
+    if (!targetMessage) return;
+
+    if (targetMessage.pinnedAt) {
+      setPinLimitNotice(null);
+    } else {
+      const pinnedCount = existingMessages.filter((item) =>
+        Boolean(item.pinnedAt),
+      ).length;
+
+      if (pinnedCount >= MAX_PINNED_MESSAGES) {
+        setPinLimitNotice(
+          `You can only pin ${MAX_PINNED_MESSAGES} messages in a conversation. Unpin one to make room.`,
+        );
+        return;
+      }
+
+      setPinLimitNotice(null);
+    }
+
+    setConversationMessages((previous) => {
+      const currentMessages =
+        previous[conversationId] ??
+        getSampleMessages(conversationId, selectedConversation.name);
+
+      return {
+        ...previous,
+        [conversationId]: currentMessages.map((item) => {
+          if (item.id !== message.id) return item;
+
+          if (item.pinnedAt) {
+            const { pinnedAt, ...rest } = item;
+            return rest;
+          }
+
+          return {
+            ...item,
+            pinnedAt: new Date().toISOString(),
+          };
+        }),
+      };
+    });
+  }
+
+  function handleRequestMessageDeletion(message: Message) {
+    if (!selectedConversation) return;
+
+    setMessageToDelete({
+      message,
+      conversationId: selectedConversation.id,
+    });
+  }
+
+  function handleDeleteMessage() {
+    if (!messageToDelete) return;
+
+    const { message, conversationId } = messageToDelete;
+
+    setConversationMessages((previousMessages) => {
+      const existingMessages =
+        previousMessages[conversationId] ??
+        getSampleMessages(
+          conversationId,
+          conversations.find(
+            (conversation) => conversation.id === conversationId,
+          )?.name ?? "",
+        );
+
+      return {
+        ...previousMessages,
+        [conversationId]: existingMessages.filter(
+          (existingMessage) => existingMessage.id !== message.id,
+        ),
+      };
+    });
+
+    setMessageToDelete(null);
+  }
+  function handleOpenForwardDialog(message: Message) {
+    if (!selectedConversation) return;
+
+    setMessageToForward({
+      message,
+      conversationId: selectedConversation.id,
+    });
+  }
+
+  function handleForwardMessage(conversationIds: string[]) {
+    if (!messageToForward) return;
+
+    const { message, conversationId: sourceConversationId } = messageToForward;
+
+    const forwardedAt = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    setConversationMessages((previousMessages) => {
+      const updatedMessages = { ...previousMessages };
+
+      for (const recipientId of conversationIds) {
+        const recipient = conversations.find(
+          (conversation) => conversation.id === recipientId,
+        );
+
+        if (!recipient) continue;
+
+        const existingMessages =
+          previousMessages[recipientId] ??
+          getSampleMessages(recipientId, recipient.name);
+
+        const forwardedMessage: Message = {
+          id: crypto.randomUUID(),
+          text: message.text,
+          sender: "me",
+          timestamp: forwardedAt,
+          status: "sent",
+          forwardedFrom: {
+            messageId: message.id,
+            conversationId: sourceConversationId,
+          },
+          senderId: currentUserId,
+        };
+
+        updatedMessages[recipientId] = [...existingMessages, forwardedMessage];
+      }
+
+      return updatedMessages;
+    });
+
+    setConversations((previousConversations) => {
+      const selectedIds = new Set(conversationIds);
+
+      const updatedRecipients = previousConversations
+        .filter((conversation) => selectedIds.has(conversation.id))
+        .map((conversation) => ({
+          ...conversation,
+          lastMessage: message.text,
+          timestamp: forwardedAt,
+        }));
+
+      const remainingConversations = previousConversations.filter(
+        (conversation) => !selectedIds.has(conversation.id),
+      );
+
+      return [...updatedRecipients, ...remainingConversations];
+    });
+
+    setMessageToForward(null);
+  }
+
+  // Open and close starred messages.
+  function handleOpenStarredMessages() {
+   navigateToSection("Starred Messages");
+    setIsStarredMessagesOpen(true);
+    setIsContactDetailsOpen(false);
+    setIsSearchOpen(false);
+  }
+
+  function handleCloseStarredMessages() {
+    setIsStarredMessagesOpen(false);
+    navigateToSection("Messages");
+  }
+
+  function handleSearchQueryChange(value: string) {
+    setSearchQuery(value);
+    setCurrentSearchResultIndex(0);
+  }
+
+  function handleReactToMessage(messageId: string, emoji: string) {
+    if (!selectedConversation) return;
+
+    const conversationId = selectedConversation.id;
+
+    setConversationMessages((previousMessages) => {
+      const currentMessages =
+        previousMessages[conversationId] ??
+        getSampleMessages(conversationId, selectedConversation.name);
+
+      return {
+        ...previousMessages,
+
+        [conversationId]: currentMessages.map((message) => {
+          if (message.id !== messageId) return message;
+
+          const reactions = message.reactions ?? [];
+
+          const existingUserReaction = reactions.find(
+            (reaction) => reaction.userId === currentUserId,
+          );
+
+          // Clicking the same emoji removes the user's reaction.
+          if (existingUserReaction?.emoji === emoji) {
+            return {
+              ...message,
+              reactions: reactions.filter(
+                (reaction) => reaction.userId !== currentUserId,
+              ),
+            };
+          }
+
+          // Otherwise, replace the user's previous reaction.
+          return {
+            ...message,
+            reactions: [
+              ...reactions.filter(
+                (reaction) => reaction.userId !== currentUserId,
+              ),
+              { emoji, userId:currentUserId },
+            ],
+          };
+        }),
+      };
+    });
+  }
+
+  function handleStarMessage(messageId: string) {
+    if (!selectedConversation) return;
+
+    const conversationId = selectedConversation.id;
+
+    setConversationMessages((previousMessages) => {
+      const currentMessages =
+        previousMessages[conversationId] ??
+        getSampleMessages(conversationId, selectedConversation.name);
+
+      return {
+        ...previousMessages,
+
+        [conversationId]: currentMessages.map((message) => {
+          if (message.id !== messageId) return message;
+
+          const starredBy = message.starredBy ?? [];
+
+          const isStarred = starredBy.includes(currentUserId);
+
+          return {
+            ...message,
+            starredBy: isStarred
+              ? starredBy.filter((userId) => userId !== currentUserId)
+              : [...starredBy, currentUserId],
+          };
+        }),
+      };
+    });
+  }
+
+  function handleNextSearchResult() {
+    if (matchingMessages.length === 0) return;
+
+    setCurrentSearchResultIndex(
+      (current) => (current + 1) % matchingMessages.length,
+    );
+  }
+
+  function handlePromoteGroupMember(participantId: string) {
+    if (!selectedConversation || selectedConversation.type !== "group") {
+      return;
+    }
+
+    if (selectedConversation.createdBy !== currentUserId) {
+      return;
+    }
+
+    setConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === selectedConversation.id &&
+        conversation.type === "group"
+          ? {
+              ...conversation,
+              participants: conversation.participants.map((participant) =>
+                participant.id === participantId
+                  ? { ...participant, role: "admin" as const }
+                  : participant,
+              ),
+            }
+          : conversation,
+      ),
+    );
+  }
+
+  function handlePreviousSearchResult() {
+    if (matchingMessages.length === 0) return;
+
+    setCurrentSearchResultIndex((current) =>
+      current === 0 ? matchingMessages.length - 1 : current - 1,
+    );
+  }
+
+  function handleReplyToMessage(message: Message) {
+    setReplyingToMessage(message);
+  }
+
+  function toggleMuteConversation() {
+    if (!selectedConversation) return;
+
+    const conversationId = selectedConversation.id;
+
+    setMutedConversationIds((current) =>
+      current.includes(conversationId)
+        ? current.filter((id) => id !== conversationId)
+        : [...current, conversationId],
+    );
+  }
+
+  function clearConversation() {
+    setConfirmationAction("clear");
+  }
+
+  function blockContact() {
+    if (!selectedConversation) return;
+
+    const confirmed = window.confirm(
+      `Block ${selectedConversation.name}? This is a UI demonstration and will not block them on a server.`,
+    );
+
+    if (!confirmed) return;
+
+    setBlockedConversationIds((current) =>
+      current.includes(selectedConversation.id)
+        ? current
+        : [...current, selectedConversation.id],
+    );
+  }
+
+  function toggleBlockContact() {
+    if (!selectedConversation) return;
+
+    const isCurrentlyBlocked = blockedConversationIds.includes(
+      selectedConversation.id,
+    );
+
+    setConfirmationAction(isCurrentlyBlocked ? "unblock" : "block");
+  }
+
+  function handleConfirmAction() {
+    if (!selectedConversation || !confirmationAction) return;
+
+    const conversationId = selectedConversation.id;
+
+    if (confirmationAction === "clear") {
+      setClearedConversationIds((current) =>
+        current.includes(conversationId)
+          ? current
+          : [...current, conversationId],
+      );
+    }
+
+    if (confirmationAction === "block") {
+      setBlockedConversationIds((current) =>
+        current.includes(conversationId)
+          ? current
+          : [...current, conversationId],
+      );
+    }
+
+    if (confirmationAction === "unblock") {
+      setBlockedConversationIds((current) =>
+        current.filter((id) => id !== conversationId),
+      );
+    }
+
+    setConfirmationAction(null);
+  }
+
+  function handleCreateBroadcast(name: string, recipientIds: string[]) {
+    const newBroadcast = createBroadcastList({
+      name,
+      recipientIds,
+    });
+
+    setBroadcastLists((previous) => [...previous, newBroadcast]);
+    setSelectedBroadcastId(newBroadcast.id);
+    setIsCreateBroadcastOpen(false);
+  }
+
+  function handleSendMessage(text: string) {
+    if (!selectedConversation) return;
+
+    const conversationId = selectedConversation.id;
+
+    const newMessage: Message = {
+      id: crypto.randomUUID(),
+      text,
+      sender: "me",
+      senderId: currentUserId,
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      status: "sent",
+      ...(replyingToMessage
+        ? {
+            replyTo: replyingToMessage.id,
+            replyToText: replyingToMessage.text,
+            replyToSender: replyingToMessage.sender,
+            replyToSenderId:
+              replyingToMessage.senderId ??
+              (replyingToMessage.sender === "me"
+                ?currentUserId
+                : `${selectedConversation.id}-contact`),
+          }
+        : {}),
+    };
+
+    setReplyingToMessage(null);
+
+    setConversationMessages((previousMessages) => {
+      const existingMessages =
+        previousMessages[conversationId] ??
+        getSampleMessages(conversationId, selectedConversation.name);
+
+      return {
+        ...previousMessages,
+        [conversationId]: [...existingMessages, newMessage],
+      };
+    });
+
+    setConversations((previousConversations) => {
+      const updatedConversations = previousConversations.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              lastMessage: `You: ${text}`,
+              timestamp: newMessage.timestamp,
+            }
+          : conversation,
+      );
+
+      return updatedConversations.sort((a, b) => {
+        if (a.id === conversationId) return -1;
+        if (b.id === conversationId) return 1;
+        return 0;
+      });
+    });
+  }
+
+  const handleStatusReply = useCallback(
+  (status: StatusUpdate, message: string) => {
+
+    const recipientConversation = conversations.find(
+      (conversation) =>
+        conversation.type === "direct" &&
+        conversation.name === status.authorName
+    );
+
+
+    
+
+    if (!recipientConversation) {
+      console.warn(
+        `No direct conversation found for ${status.authorName}`
+      );
+      return;
+    }
+
+    const newMessage: Message = {
+      id: crypto.randomUUID(),
+      text: message,
+      sender: "me",
+      senderId: currentUserId,
+      timestamp: new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      status: "sent",
+      replyToStatus: status.id,
+      replyToStatusPreview: {
+        authorName: status.authorName,
+        type: status.type,
+        content: status.content,
+        background: status.background,
+        mediaUrl: status.mediaUrl,
+      },
+    };
+
+    setConversationMessages((previousMessages) => {
+      const existingMessages =
+        previousMessages[recipientConversation.id] ??
+        getSampleMessages(
+          recipientConversation.id,
+          recipientConversation.name
+        );
+
+      return {
+        ...previousMessages,
+        [recipientConversation.id]: [...existingMessages, newMessage],
+      };
+    });
+
+    setConversations((previousConversations) => {
+      const updated = previousConversations.map((conversation) =>
+        conversation.id === recipientConversation.id
+          ? {
+              ...conversation,
+              lastMessage: `You: ${message}`,
+              timestamp: newMessage.timestamp,
+            }
+          : conversation
+      );
+
+      return updated.sort((a, b) => {
+        if (a.id === recipientConversation.id) return -1;
+        if (b.id === recipientConversation.id) return 1;
+        return 0;
+      });
+    });
+  },
+  [conversations]
+);
+
+  function updateMessageStatus(messageId: string, status: MessageStatus) {
+    if (!selectedConversation) return;
+
+    const conversationId = selectedConversation.id;
+
+    setConversationMessages((previousMessages) => {
+      const existingMessages =
+        previousMessages[conversationId] ??
+        getSampleMessages(conversationId, selectedConversation.name);
+
+      return {
+        ...previousMessages,
+        [conversationId]: existingMessages.map((message) => {
+          if (
+            message.id !== messageId ||
+            (message.senderId
+              ? message.senderId !== currentUserId
+              : message.sender !== "me")
+          ) {
+            return message;
+          }
+
+          return { ...message, status };
+        }),
+      };
+    });
+  }
+
+  function getLatestOutgoingMessage() {
+    if (!selectedConversation) return null;
+
+    const currentMessages =
+      conversationMessages[selectedConversation.id] ??
+      getSampleMessages(selectedConversation.id, selectedConversation.name);
+
+    return (
+      [...currentMessages]
+        .reverse()
+        .find((message) =>
+          message.senderId
+            ? message.senderId === currentUserId
+            : message.sender === "me",
+        ) ?? null
+    );
+  }
+
+  function handleSelectConversation(conversationId: string) {
+    setSelectedConversationId(conversationId);
+    setReplyingToMessage(null);
+
+    setConversations((previousConversations) =>
+      previousConversations.map((conversation) =>
+        conversation.id === conversationId
+          ? { ...conversation, unread: 0 }
+          : conversation,
+      ),
+    );
+  }
+
+  const latestOutgoingMessage = getLatestOutgoingMessage();
+
+ useEffect(() => {
+  const currentUrls = new Set(
+    statusUpdates
+      .map((status) => status.mediaUrl)
+      .filter(
+        (url): url is string =>
+          typeof url === "string" && url.startsWith("blob:")
+      )
+  );
+
+  for (const previousUrl of activeStatusMediaUrlsRef.current) {
+    if (!currentUrls.has(previousUrl)) {
+      URL.revokeObjectURL(previousUrl);
+    }
+  }
+
+  activeStatusMediaUrlsRef.current = currentUrls;
+}, [statusUpdates]);
+
+  useEffect(() => {
+    const cleanupExpiredStatuses = () => {
+      const now = Date.now();
+
+      setStatusUpdates((previous) =>
+        removeExpiredStatuses(previous, now)
+      );
+    };
+
+    cleanupExpiredStatuses();
+
+    const interval = window.setInterval(
+      cleanupExpiredStatuses,
+      60 * 1000
+    );
+
+    return () => window.clearInterval(interval);
+  }, []);
+
+useEffect(() => {
+  setCurrentTime(Date.now());
+}, []);
+
+useEffect(() => {
+  try {
+    const savedCalls = localStorage.getItem("nextext-call-history");
+
+    if (savedCalls) {
+      setCallHistory(JSON.parse(savedCalls) as CallRecord[]);
+    }
+  } catch (error) {
+    console.error("Failed to load call history:", error);
+  } finally {
+    setIsCallHistoryLoaded(true);
+  }
+}, []);
+
+useEffect(() => {
+  if (!isCallHistoryLoaded) return;
+
+  try {
+    localStorage.setItem(
+      "nextext-call-history",
+      JSON.stringify(callHistory)
+    );
+  } catch (error) {
+    console.error("Failed to save call history:", error);
+  }
+}, [callHistory, isCallHistoryLoaded]);
+
+useEffect(() => {
+  if (!incomingCall) return;
+
+  const ringingCallId = incomingCall.id;
+
+  const timeoutId = window.setTimeout(() => {
+  const missedCall: CallRecord = {
+    ...incomingCall,
+    status: "missed",
+    endedAt: new Date().toISOString(),
+    duration: 0,
+  };
+
+  setCallHistory((previousCalls) => [
+    missedCall,
+    ...previousCalls,
+  ]);
+
+  setIncomingCall(null);
+}, 20_000);
+
+  return () => {
+    window.clearTimeout(timeoutId);
+  };
+}, [incomingCall]);
+
+useEffect(() => {
+  if (!isLoading && !isAuthenticated) {
+    router.replace("/login");
+  }
+}, [isLoading, isAuthenticated, router]);
+
+const [minDelayDone, setMinDelayDone] = useState(false);
+
+useEffect(() => {
+  const timer = setTimeout(() => setMinDelayDone(true), 2000);
+  return () => clearTimeout(timer);
+}, []);
+
+if (isLoading || !isAuthenticated || !minDelayDone) {
+  return (
+    <AppShell>
+      <main className="flex h-screen items-center justify-center">
+        {isLoading || !minDelayDone ? (
+          <WorkSpaceLoader />
+        ) : (
+          <p className="text-sm text-text-secondary">Redirecting to login...</p>
+        )}
+      </main>
+    </AppShell>
+  );
+}
+  return (
+    <AppShell>
+      <main className="flex h-screen overflow-hidden">
+        <ConfirmationModal
+          isOpen={confirmationAction !== null}
+          title={
+            confirmationAction === "clear"
+              ? "Clear conversation?"
+              : confirmationAction === "block"
+                ? "Block contact?"
+                : "Unblock contact?"
+          }
+          description={
+            confirmationAction === "clear"
+              ? `This will remove the displayed messages with ${selectedConversation?.name}. This demo action does not permanently delete server data.`
+              : confirmationAction === "block"
+                ? `Are you sure you want to block ${selectedConversation?.name}? This is currently a frontend demonstration.`
+                : `Are you sure you want to unblock ${selectedConversation?.name}?`
+          }
+          confirmLabel={
+            confirmationAction === "clear"
+              ? "Clear conversation"
+              : confirmationAction === "block"
+                ? "Block contact"
+                : "Unblock contact"
+          }
+          destructive={confirmationAction !== "unblock"}
+          onConfirm={handleConfirmAction}
+          onCancel={() => setConfirmationAction(null)}
+        />
+
+        {messageToForward && (
+          <ForwardMessageDialog
+            message={messageToForward.message}
+            conversations={conversations}
+            onClose={() => setMessageToForward(null)}
+            onForward={handleForwardMessage}
+          />
+        )}
+
+        {messageToDelete && (
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) {
+                setMessageToDelete(null);
+              }
+            }}
+          >
+            <section
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="delete-message-title"
+              aria-describedby="delete-message-description"
+              className="w-full max-w-sm rounded-xl border border-border bg-surface p-5 shadow-2xl"
+            >
+              <h2
+                id="delete-message-title"
+                className="text-lg font-semibold text-foreground"
+              >
+                Delete message?
+              </h2>
+
+              <p
+                id="delete-message-description"
+                className="mt-2 text-sm text-text-secondary"
+              >
+                This message will be removed from this conversation. This action
+                cannot be undone.
+              </p>
+
+              <div className="mt-5 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setMessageToDelete(null)}
+                  className="rounded-lg border border-border px-4 py-2 text-sm text-foreground transition-colors hover:bg-surface-elevated"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDeleteMessage}
+                  className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700"
+                >
+                  Delete
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+
+        <NavigationRail
+          onCreateGroup={() => setIsCreateGroupOpen(true)}
+          activeItem={activeNavigationItem}
+          onNavigate={(item) => {
+          setIsStatusPrivacyOpen(false);
+          if (item === "Group" || item === "Starred Messages") {
+            return;
+          }
+          navigateToSection(item);
+          }}
+          onOpenStarredMessages={handleOpenStarredMessages}
+        />
+
+        {activeNavigationItem === "Starred Messages" ? (
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            <StarredMessages
+              messages={starredMessages}
+              onBack={handleCloseStarredMessages}
+              onSelectMessage={(conversationId, messageId) => {
+                setPendingMessageId(messageId);
+                handleSelectConversation(conversationId);
+                setIsStarredMessagesOpen(false);
+                navigateToSection("Messages");
+              }}
+            />
+          </div>
+        ) : activeNavigationItem === "Contacts" ? (
+            <div className="flex min-w-0 flex-1 overflow-hidden">
+              <ContactsScreen
+                onViewDetails={(contact) => {
+                  setSelectedContactDetails(contact);
+                }}
+                refreshKey={contactsRefreshKey}
+              />
+              
+
+              
+              {selectedContactDetails && (
+                <ContactDetails
+                  name={
+                    selectedContactDetails.display_name?.trim() ||
+                    selectedContactDetails.username
+                  }
+                  username={selectedContactDetails.username}
+                  phoneNumber={selectedContactDetails.phone_number}
+                  initials={(
+                    selectedContactDetails.display_name?.trim() ||
+                    selectedContactDetails.username
+                  )
+                    .split(/\s+/)
+                    .map((part) => part[0])
+                    .join("")
+                    .slice(0, 2)
+                    .toUpperCase()}
+                  onClose={() => setSelectedContactDetails(null)}
+                  onRemove={async () => {
+                    await removeContact(selectedContactDetails.id);
+
+                    setSelectedContactDetails(null);
+                    setContactsRefreshKey((previous) => previous + 1);
+                  }}
+                />
+              )}
+
+            </div>
+            ) :  activeNavigationItem === "Calls" ? (
+              <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
+                
+                {incomingCall ? (
+                  <IncomingCallScreen
+                    call={incomingCall}
+                    onAccept={handleAcceptIncomingCall}
+                    onDecline={handleDeclineIncomingCall}
+                  />
+                ) : activeCall ? (
+                  <ActiveCallScreen
+                    call={activeCall}
+                    onEnd={handleEndCall}
+                  />
+                ) : selectedCallDetails ? (
+                  <CallDetailsScreen
+                  call={selectedCallDetails}
+                  onClose={() => setSelectedCallDetails(null)}
+                  onCall={(call) => {
+                    setSelectedCallDetails(null);
+                    startCall(
+                      call.conversationId,
+                      call.participantName,
+                      call.participantInitials,
+                      call.type,
+                    );
+                  }}
+                  onViewConversation={(conversationId) => {
+                    setSelectedCallDetails(null);
+                    handleSelectConversation(conversationId);
+                    navigateToSection("Messages");
+                  }}
+                />
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={simulateIncomingCall}
+                      className="mb-4 rounded-default border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-elevated"
+                    >
+                      Simulate incoming call
+                    </button>
+
+                    <CallHistoryScreen
+                      onViewDetails={setSelectedCallDetails}
+                      onClearHistory={() => setIsClearCallHistoryOpen(true)}
+                      onDeleteCall={handleDeleteCall}
+                      calls={callHistory.filter(
+                        (call) =>
+                          call.status === "completed" ||
+                          call.status === "missed" ||
+                          call.status === "declined",
+                      )}
+                      onCall={(call) => {
+                        startCall(
+                          call.conversationId,
+                          call.participantName,
+                          call.participantInitials,
+                          call.type,
+                        );
+                      }}
+                      onSelectConversation={(conversationId) => {
+                        handleSelectConversation(conversationId);
+                        navigateToSection("Messages");
+                      }}
+                    />
+                  </>
+                )}
+
+              </div>
+            ) : activeNavigationItem === "Status" ? (
+            <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+              {isCreatingTextStatus ? (
+                <CreateTextStatus
+                  onBack={() => setIsCreatingTextStatus(false)}
+                  onPublish={handlePublishTextStatus}
+                />
+              ) : (
+                <StatusListScreen
+                  statusGroups={statusGroups}
+                  currentUserId={currentUserId}
+                  onCreateStatus={() => setIsCreatingTextStatus(true)}
+                  onSelectStatus={setSelectedStatusGroup}
+                  onOpenPrivacy={() => setIsStatusPrivacyOpen(true)}
+                />
+              )}
+
+              {activeStatusGroup !== null && (
+                <StatusViewer
+                  onReact={handleStatusReaction}
+                  onReply={handleStatusReply}
+                  onViewStatus={handleViewStatus}
+                  group={activeStatusGroup}
+                  onClose={() => setSelectedStatusGroup(null)}
+                />
+              )}
+            </div>
+        ) : activeNavigationItem === "Broadcast" && selectedBroadcast ? (
+          <BroadcastDetailScreen
+            onDelete={() => setIsDeleteBroadcastOpen(true)}
+            onManageRecipients={() => setIsEditBroadcastRecipientsOpen(true)}
+            onRename={() => setIsRenameBroadcastOpen(true)}
+            broadcast={selectedBroadcast}
+            recipients={selectedBroadcastRecipients}
+            messages={broadcastMessages[selectedBroadcast.id] ?? []}
+            onSendMessage={handleSendBroadcastMessage}
+            onBack={() => setSelectedBroadcastId(null)}
+          />
+        ) : activeNavigationItem === "Broadcast" ? (
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            <BroadcastListScreen
+              broadcastLists={broadcastLists}
+              onCreateBroadcast={() => setIsCreateBroadcastOpen(true)}
+              onSelectBroadcast={(broadcastId) => {
+                setSelectedBroadcastId(broadcastId);
+              }}
+            />
+          </div>
+        ) :  activeNavigationItem === "Settings" ? (
+          <SettingsScreen />
+        ) : (
+          <>
+            <ConversationList
+              onNewConversation={() => setIsNewConversationOpen(true)}
+              selectedConversationId={selectedConversationId}
+              onSelectConversation={handleSelectConversation}
+              conversations={conversations}
+            />
+
+            <section className="flex h-screen min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-6">
+              <header className="flex items-center justify-between">
+                <h1 className="text-xl font-semibold">
+                  {selectedConversation?.name ?? "NexText"}
+                </h1>
+
+                <ThemeToggle />
+              </header>
+
+              {selectedConversation ? (
+                <div className="flex flex-1 flex-col overflow-hidden">
+                  <ChatHeader
+                    onStartVideoCall={handleStartVideoCall}
+                    onStartVoiceCall={handleStartVoiceCall}
+                    onViewPinnedMessages={() => setIsPinnedMessagesOpen(true)}
+                    isGroupMuted={
+                      selectedConversation?.type === "group"
+                        ? (selectedConversation.isMuted ?? false)
+                        : false
+                    }
+                    onToggleGroupMute={handleToggleGroupMute}
+                    isGroupCreator={
+                      selectedConversation?.type === "group" &&
+                      selectedConversation.createdBy === currentUserId
+                    }
+                    photoUrl={
+                      selectedConversation?.type === "group"
+                        ? selectedConversation.photoUrl
+                        : undefined
+                    }
+                    isGroup={selectedConversation?.type === "group"}
+                    memberCount={selectedConversationParticipants.length}
+                    name={selectedConversation.name}
+                    initials={selectedConversation.initials}
+                    onNameClick={() => setIsContactDetailsOpen(true)}
+                    isOnline={selectedConversation.isOnline}
+                    lastSeen={selectedConversation.lastSeen}
+                    onSearch={() => {
+                      setIsSearchOpen(true);
+                      setSearchQuery("");
+                    }}
+                    onToggleMute={toggleMuteConversation}
+                    onClearConversation={clearConversation}
+                    onBlockContact={blockContact}
+                    isMuted={mutedConversationIds.includes(
+                      selectedConversation.id,
+                    )}
+                    isBlocked={blockedConversationIds.includes(
+                      selectedConversation.id,
+                    )}
+                    onToggleBlock={toggleBlockContact}
+                    onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
+                  />
+
+                  {mutedConversationIds.includes(selectedConversation.id) && (
+                    <p className="border-b border-border px-6 py-2 text-xs text-text-secondary">
+                      Notifications are muted for this conversation.
+                    </p>
+                  )}
+
+                  {blockedConversationIds.includes(selectedConversation.id) && (
+                    <p className="border-b border-border px-6 py-2 text-xs text-red-500">
+                      This contact is blocked in this demo.
+                    </p>
+                  )}
+
+                  {isSearchOpen && (
+                    <MessageSearch
+                      query={searchQuery}
+                      onQueryChange={handleSearchQueryChange}
+                      resultCount={matchingMessages.length}
+                      currentResult={
+                        matchingMessages.length > 0
+                          ? currentSearchResultIndex + 1
+                          : 0
+                      }
+                      onPrevious={handlePreviousSearchResult}
+                      onNext={handleNextSearchResult}
+                      onClose={() => {
+                        setIsSearchOpen(false);
+                        setSearchQuery("");
+                        setCurrentSearchResultIndex(0);
+                      }}
+                    />
+                  )}
+
+                  {pinLimitNotice && (
+                    <div
+                      role="alert"
+                      className="flex items-center justify-between gap-3 border-b border-border bg-surface px-5 py-3"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Pin
+                          size={16}
+                          className="shrink-0 text-text-secondary"
+                        />
+
+                        <p className="text-sm text-text-secondary">
+                          {pinLimitNotice}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setPinLimitNotice(null)}
+                        className="shrink-0 rounded-lg p-1 text-text-secondary transition-colors hover:bg-elevated hover:text-text"
+                        aria-label="Dismiss notification"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  )}
+
+                  {pinnedMessages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsPinnedMessagesOpen(true);
+                      }}
+                      className="flex w-full items-center gap-3 border-b border-border bg-surface px-5 py-3 text-left transition-colors hover:bg-elevated"
+                    >
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+                        <Pin size={17} />
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium text-text">
+                            Pinned message
+                          </span>
+
+                          {pinnedMessages.length > 1 && (
+                            <span className="text-xs text-text-secondary">
+                              +{pinnedMessages.length - 1} more
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="truncate text-sm text-text-secondary">
+                          {pinnedMessages[0].text}
+                        </p>
+                      </div>
+
+                      <Pin size={15} className="shrink-0 text-text-secondary" />
+                    </button>
+                  )}
+
+                  {isPinnedMessagesOpen && (
+                    <PinnedMessagesPanel
+                      messages={pinnedMessages}
+                      contactName={selectedConversation?.name ?? ""}
+                      onClose={() => setIsPinnedMessagesOpen(false)}
+                      onSelectMessage={(messageId) => {
+                        setPendingMessageId(messageId);
+                        setIsPinnedMessagesOpen(false);
+                      }}
+                      onUnpin={(messageId) => {
+                        const message = pinnedMessages.find(
+                          (item) => item.id === messageId,
+                        );
+
+                        if (message) {
+                          handleTogglePinMessage(message);
+                        }
+                      }}
+                    />
+                  )}
+
+                  <MessageList
+                    participants={selectedConversationParticipants}
+                    onPin={handleTogglePinMessage}
+                    onEdit={handleStartEditing}
+                    onDelete={handleRequestMessageDeletion}
+                    onForward={handleOpenForwardDialog}
+                    onStar={handleStarMessage}
+                    onReact={handleReactToMessage}
+                    contactName={selectedConversation.name ?? ""}
+                    messages={messages}
+                    searchQuery={searchQuery}
+                    activeSearchMessageId={
+                      matchingMessages[currentSearchResultIndex]?.id ?? null
+                    }
+                    onReply={handleReplyToMessage}
+                    jumpToMessageId={pendingMessageId}
+                    onMessageJumped={() => setPendingMessageId(null)}
+                    isGroup={selectedConversation?.type === "group"}
+                  />
+
+                  {process.env.NODE_ENV === "development" &&
+                    latestOutgoingMessage && (
+                      <div className="flex items-center gap-2 border-t border-border px-4 py-2">
+                        <span className="text-xs text-text-secondary">
+                          Receipt simulator
+                        </span>
+
+                        <button
+                          type="button"
+                          disabled={latestOutgoingMessage.status !== "sent"}
+                          onClick={() =>
+                            updateMessageStatus(
+                              latestOutgoingMessage.id,
+                              "delivered",
+                            )
+                          }
+                          className="text-xs text-accent disabled:opacity-40"
+                        >
+                          Mark delivered
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={
+                            latestOutgoingMessage.status !== "delivered"
+                          }
+                          onClick={() =>
+                            updateMessageStatus(
+                              latestOutgoingMessage.id,
+                              "read",
+                            )
+                          }
+                          className="text-xs text-accent disabled:opacity-40"
+                        >
+                          Mark read
+                        </button>
+                      </div>
+                    )}
+
+                  <MessageComposer
+                    editingMessage={messageBeingEdited}
+                    onSaveEdit={handleSaveEdit}
+                    onCancelEdit={handleCancelEditing}
+                    contactName={selectedConversation.name ?? ""}
+                    onSend={handleSendMessage}
+                    disabled={!selectedConversation}
+                    replyingTo={replyingToMessage}
+                    onCancelReply={() => setReplyingToMessage(null)}
+                  />
+                </div>
+              ) : (
+                <div className="flex flex-1 items-center justify-center">
+                  <div className="max-w-sm text-center">
+                    <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-default bg-surface-elevated">
+                      <MessageSquareText
+                        size={26}
+                        className="text-text-secondary"
+                        aria-hidden="true"
+                      />
+                    </div>
+
+                    <h2 className="text-lg font-semibold">
+                      Your conversations, all in one place
+                    </h2>
+
+                    <p className="mt-2 text-sm leading-6 text-text-secondary">
+                      Select a conversation to start chatting.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {isContactDetailsOpen &&
+              selectedConversation &&
+              (selectedConversation.type === "group" ? (
+                <GroupDetails
+                  isMuted={selectedConversation.isMuted ?? false}
+                  onToggleMute={handleToggleGroupMute}
+                  onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
+                  onEditName={() => setIsEditGroupNameOpen(true)}
+                  onEditPhoto={() => setIsEditGroupPhotoOpen(true)}
+                  photoUrl={selectedConversation.photoUrl}
+                  onEditDescription={() => setIsEditGroupDescriptionOpen(true)}
+                  onPromoteMember={handlePromoteGroupMember}
+                  onRemoveMember={handleRemoveGroupMember}
+                  onAddMembers={() => setIsAddGroupMembersOpen(true)}
+                  name={selectedConversation.name}
+                  initials={selectedConversation.initials}
+                  description={selectedConversation.description}
+                  participants={selectedConversationParticipants}
+                  createdBy={selectedConversation.createdBy}
+                  onClose={() => setIsContactDetailsOpen(false)}
+                />
+              ) : (
+                <ContactDetails
+                  name={selectedConversation.name}
+                  initials={selectedConversation.initials}
+                  onClose={() => setIsContactDetailsOpen(false)}
+                />
+              ))}
+          </>
+        )}
+
+        {isCreateGroupOpen && (
+          <CreateGroupDialog
+            contacts={availableContacts}
+            onClose={() => setIsCreateGroupOpen(false)}
+            onCreate={handleCreateGroup}
+          />
+        )}
+
+        <CreateBroadcastDialog
+          isOpen={isCreateBroadcastOpen}
+          contacts={availableContacts}
+          onClose={() => setIsCreateBroadcastOpen(false)}
+          onCreate={handleCreateBroadcast}
+        />
+
+        <ConfirmationModal
+          isOpen={memberToRemove !== null}
+          title="Remove group member?"
+          description={`Are you sure you want to remove ${memberToRemove?.name ?? "this member"} from this group? They will no longer be able to participate in the conversation.`}
+          confirmLabel="Remove member"
+          destructive
+          onConfirm={confirmRemoveGroupMember}
+          onCancel={() => setMemberToRemove(null)}
+        />
+
+        {isNewConversationOpen && (
+          <NewConversationDialog
+            onClose={() => setIsNewConversationOpen(false)}
+            onSelectType={handleSelectConversationType}
+          />
+        )}
+
+        {isNewDirectConversationOpen && (
+          <NewDirectConversationDialog
+            contacts={availableContacts}
+            onClose={() => setIsNewDirectConversationOpen(false)}
+            onSelectContact={handleSelectDirectContact}
+          />
+        )}
+
+        {isEditGroupDescriptionOpen &&
+          selectedConversation?.type === "group" && (
+            <EditGroupDescriptionDialog
+              initialDescription={selectedConversation.description}
+              onClose={() => setIsEditGroupDescriptionOpen(false)}
+              onSave={handleSaveGroupDescription}
+            />
+          )}
+
+        {isEditGroupPhotoOpen && selectedConversation?.type === "group" && (
+          <EditGroupPhotoDialog
+            onClose={() => setIsEditGroupPhotoOpen(false)}
+            onSave={handleSaveGroupPhoto}
+          />
+        )}
+
+        {selectedConversation?.type === "group" && (
+          <EditGroupNameDialog
+            isOpen={isEditGroupNameOpen}
+            initialName={selectedConversation.name}
+            onSave={handleSaveGroupName}
+            onClose={() => setIsEditGroupNameOpen(false)}
+          />
+        )}
+
+        {isAddGroupMembersOpen && selectedConversation?.type === "group" && (
+          <AddGroupMembersDialog
+            contacts={availableContacts}
+            existingMemberIds={selectedConversationParticipants.map(
+              (participant) => participant.id,
+            )}
+            onClose={() => setIsAddGroupMembersOpen(false)}
+            onAddMembers={handleAddGroupMembers}
+          />
+        )}
+
+        {selectedBroadcast && (
+          <RenameBroadcastDialog
+            isOpen={isRenameBroadcastOpen}
+            currentName={selectedBroadcast.name}
+            onClose={() => setIsRenameBroadcastOpen(false)}
+            onSave={handleRenameBroadcast}
+          />
+        )}
+
+        {selectedBroadcast && (
+          <EditBroadcastRecipientsDialog
+            isOpen={isEditBroadcastRecipientsOpen}
+            contacts={availableContacts}
+            selectedRecipientIds={selectedBroadcast.recipientIds}
+            onClose={() => setIsEditBroadcastRecipientsOpen(false)}
+            onSave={handleUpdateBroadcastRecipients}
+          />
+        )}
+
+        {selectedBroadcast && (
+          <DeleteBroadcastDialog
+            isOpen={isDeleteBroadcastOpen}
+            broadcastName={selectedBroadcast.name}
+            onClose={() => setIsDeleteBroadcastOpen(false)}
+            onConfirm={handleDeleteBroadcast}
+          />
+        )}
+
+        {isStatusPrivacyOpen && (
+          <div className="fixed inset-0 z-[100]">
+           <StatusPrivacyScreen
+              settings={statusPrivacy}
+              contacts={sampleUsers}
+              getVisibleStatuses={getVisibleMyStatuses}
+              onSave={setStatusPrivacy}
+              onBack={() => setIsStatusPrivacyOpen(false)}
+            />
+          </div>
+        )}
+
+          <ConfirmationModal
+            isOpen={callToDelete !== null}
+            title="Delete call history entry?"
+            description="This call will be removed from your history. This action cannot be undone."
+            confirmLabel="Delete call"
+            destructive
+            onConfirm={handleConfirmDeleteCall}
+            onCancel={handleCancelDeleteCall}
+          />
+
+          <ConfirmationModal
+            isOpen={isClearCallHistoryOpen}
+            title="Clear call history?"
+            description="This will permanently remove all call records from your history. This action cannot be undone."
+            confirmLabel="Clear history"
+            destructive
+            onConfirm={handleClearCallHistory}
+            onCancel={handleCancelClearCallHistory}
+          />
+
+        <ConfirmationModal
+          isOpen={isLeaveGroupConfirmationOpen}
+          title="Leave this group?"
+          description="You will no longer receive messages or updates from this group."
+          confirmLabel="Leave group"
+          destructive
+          onConfirm={handleLeaveGroup}
+          onCancel={() => setIsLeaveGroupConfirmationOpen(false)}
+        />
+      </main>
+    </AppShell>
+  );
+}
