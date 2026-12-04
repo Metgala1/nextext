@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -69,7 +69,7 @@ class PhoneVerificationRepository:
         db: AsyncSession,
         verification: PhoneVerification,
     ) -> None:
-        verification.invalidated_at = datetime.now(timezone.utc)
+        verification.invalidated_at = datetime.now(UTC)
 
         await db.flush()
         
@@ -96,7 +96,7 @@ class PhoneVerificationRepository:
         db: AsyncSession,
         verification: PhoneVerification,
     ) -> None:
-        verification.consumed_at = datetime.now(timezone.utc)
+        verification.consumed_at = datetime.now(UTC)
 
         await db.flush()
         
@@ -115,7 +115,7 @@ class PhoneVerificationRepository:
                 PhoneVerification.invalidated_at.is_(None),
             )
             .values(
-                invalidated_at=datetime.now(timezone.utc),
+                invalidated_at=datetime.now(UTC),
             )
         )
 
@@ -139,7 +139,7 @@ class PhoneVerificationRepository:
         db: AsyncSession,
         verification: PhoneVerification,
     ) -> None:
-        verification.registered_at = datetime.now(timezone.utc)
+        verification.registered_at = datetime.now(UTC)
         await db.flush()
         
     @staticmethod
@@ -147,5 +147,5 @@ class PhoneVerificationRepository:
         db: AsyncSession,
         verification: PhoneVerification,
     ) -> None:
-        verification.login_completed_at = datetime.now(timezone.utc)
+        verification.login_completed_at = datetime.now(UTC)
         await db.flush()

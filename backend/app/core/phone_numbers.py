@@ -1,7 +1,6 @@
 
 import re
 
-
 E164_PATTERN = re.compile(r"^\+[1-9]\d{7,14}$")
 
 

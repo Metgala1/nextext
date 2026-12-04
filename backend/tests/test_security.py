@@ -1,7 +1,9 @@
 
 from app.core.security import (
     generate_otp,
+    generate_session_token,
     hash_otp,
+    hash_session_token,
     verify_otp,
 )
 
@@ -60,10 +62,6 @@ def test_otp_hashing_and_verification():
         stored_hash,
     )
 
-from app.core.security import (
-    generate_session_token,
-    hash_session_token,
-)
 
 
 def test_generate_session_token():

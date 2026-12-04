@@ -3,8 +3,9 @@ import uuid
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.user import User
 from app.core.sentinels import UNSET
+from app.models.user import User
+
 
 class UserRepository:
 
@@ -100,7 +101,7 @@ class UserRepository:
         user: User,
         *,
         username: str | None = None,
-        display_name: str | None | object = UNSET,
+        display_name: str | object | None = UNSET,
     ) -> User:
         if username is not None:
             user.username = username

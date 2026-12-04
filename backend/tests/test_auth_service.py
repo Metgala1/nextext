@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -9,7 +9,7 @@ from app.repositories.phone_verification_repository import (
 )
 from app.repositories.session_repository import SessionRepository
 from app.repositories.user_repository import UserRepository
-from app.services.auth_service import AuthService, MAX_OTP_ATTEMPTS
+from app.services.auth_service import MAX_OTP_ATTEMPTS, AuthService
 
 
 async def test_successful_confirmation(db_session):
@@ -261,7 +261,7 @@ async def test_login_revokes_previous_session(db_session):
         db_session,
         user_id=user.id,
         token_hash=hash_session_token("old-session-token"),
-        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+        expires_at=datetime.now(UTC) + timedelta(days=30),
     )
 
     # 3. Request and confirm a new login OTP.

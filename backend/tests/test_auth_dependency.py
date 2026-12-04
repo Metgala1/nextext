@@ -1,5 +1,5 @@
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import HTTPException
@@ -69,7 +69,7 @@ async def test_valid_cookie_returns_authenticated_user(
         db_session,
         test_user,
         token,
-        datetime.now(timezone.utc) + timedelta(days=1),
+        datetime.now(UTC) + timedelta(days=1),
     )
 
     authenticated_session = await get_current_session(
@@ -93,8 +93,8 @@ async def test_revoked_session_is_rejected(db_session, test_user):
         db_session,
         test_user,
         token,
-        datetime.now(timezone.utc) + timedelta(days=1),
-        revoked_at=datetime.now(timezone.utc),
+        datetime.now(UTC) + timedelta(days=1),
+        revoked_at=datetime.now(UTC),
     )
 
     with pytest.raises(HTTPException) as error:
@@ -113,7 +113,7 @@ async def test_expired_session_is_rejected(db_session, test_user):
         db_session,
         test_user,
         token,
-        datetime.now(timezone.utc) - timedelta(days=1),
+        datetime.now(UTC) - timedelta(days=1),
     )
 
     with pytest.raises(HTTPException) as error:
@@ -134,7 +134,7 @@ async def test_inactive_user_is_rejected(db_session, test_user):
         db_session,
         test_user,
         token,
-        datetime.now(timezone.utc) + timedelta(days=1),
+        datetime.now(UTC) + timedelta(days=1),
     )
 
     with pytest.raises(HTTPException) as error:

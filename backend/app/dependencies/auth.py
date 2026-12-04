@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import Cookie, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,7 +41,7 @@ async def get_current_session(
             detail="Session has been revoked.",
         )
 
-    if session.expires_at <= datetime.now(timezone.utc):
+    if session.expires_at <= datetime.now(UTC):
         raise HTTPException(
             status_code=401,
             detail="Session has expired.",

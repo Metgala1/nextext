@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from app.models.session import Session
@@ -17,7 +17,7 @@ async def test_deactivation_revokes_active_session(db_session):
     test_session = Session(
         user_id=user.id,
         token_hash=uuid4().hex + uuid4().hex,
-        expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+        expires_at=datetime.now(UTC) + timedelta(days=7),
     )
 
     db_session.add(test_session)

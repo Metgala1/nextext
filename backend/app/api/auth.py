@@ -1,37 +1,30 @@
-from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.db.database import get_db
-from app.schemas.phone_verification import (
-    PhoneVerificationRequest,
-    PhoneVerificationResponse,
-    PhoneVerificationConfirm,
-    PhoneVerificationConfirmResponse,
-)
-from app.services.auth_service import AuthService
-
+from app.dependencies.auth import get_current_session, get_current_user
+from app.models.session import Session
+from app.models.user import User
+from app.repositories.session_repository import SessionRepository
 from app.schemas.auth import (
     AuthResponse,
     LoginRequest,
     RegisterRequest,
 )
+from app.schemas.phone_verification import (
+    PhoneVerificationConfirm,
+    PhoneVerificationConfirmResponse,
+    PhoneVerificationRequest,
+    PhoneVerificationResponse,
+)
 from app.schemas.user import UserResponse
+from app.services.auth_service import AuthService
 from app.services.user_service import (
     PhoneNumberAlreadyRegisteredError,
     UsernameAlreadyTakenError,
 )
-from app.dependencies.auth import get_current_user
-from app.models.user import User
-
-from app.dependencies.auth import get_current_session
-from app.models.session import Session
-from app.repositories.session_repository import SessionRepository
-
-from fastapi import Response
-from app.core.config import settings
-
 
 router = APIRouter(
     prefix="/auth",

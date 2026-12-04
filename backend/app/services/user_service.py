@@ -1,16 +1,13 @@
 import uuid
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.sentinels import UNSET
+from app.models.user import User
+from app.repositories.session_repository import SessionRepository
 from app.repositories.user_repository import UserRepository
 
-from sqlalchemy.exc import IntegrityError
-
-from app.models.user import User
-
-from app.repositories.session_repository import SessionRepository
-
-from app.core.sentinels import UNSET
 
 class UsernameAlreadyTakenError(Exception):
     pass
@@ -67,13 +64,14 @@ class UserService:
         )
 
         try:
-            # db.begin_nested() creates a savepoint, which is a smaller rollback boundary inside an existing transaction.
+            # db.begin_nested() creates a savepoint, a smaller rollback boundary
+            # inside an existing transaction.
             # Why do we need it?
             # Imagine two people register with the same username simultaneously:
             # 1. Both check availability.
             # 2. Both find that the username is available.
             # 3. Both attempt to create an account.
-            # 4. PostgreSQL allows one and rejects the other because of the unique index.
+            # 4. PostgreSQL allows one and rejects the other because of the unique index
             async with db.begin_nested():
                 user = await UserRepository.create(
                     db,
@@ -152,7 +150,7 @@ class UserService:
         user_id: uuid.UUID,
         *,
         username: str | None = None,
-        display_name: str | None | object = UNSET,
+        display_name: str | object | None = UNSET,
     ) -> User:
         user = await UserService.get_user_by_id(db, user_id)
 

@@ -18,7 +18,7 @@ def hash_otp(
 ) -> str:
     """Create an HMAC-SHA256 digest for an OTP."""
 
-    message = f"{purpose}:{phone_number}:{code}".encode("utf-8")
+    message = f"{purpose}:{phone_number}:{code}".encode()
 
     secret = settings.OTP_SECRET_KEY.encode("utf-8")
 

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.repositories.phone_verification_repository import (
     PhoneVerificationRepository,
@@ -15,7 +15,7 @@ async def test_phone_verification_repository(db_session):
         phone_number=phone_number,
         code_hash="a" * 64,
         purpose=purpose,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
 
     assert verification.id is not None
@@ -72,7 +72,7 @@ async def test_phone_verification_repository(db_session):
         phone_number=phone_number,
         code_hash="b" * 64,
         purpose=purpose,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
 
     second = await PhoneVerificationRepository.create(
@@ -80,7 +80,7 @@ async def test_phone_verification_repository(db_session):
         phone_number=phone_number,
         code_hash="c" * 64,
         purpose=purpose,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
 
     # 7. Invalidate all pending verifications.
@@ -115,7 +115,7 @@ async def test_phone_verification_repository(db_session):
         phone_number=phone_number,
         code_hash="d" * 64,
         purpose=purpose,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
 
     await PhoneVerificationRepository.invalidate(db_session, another)
@@ -133,7 +133,7 @@ async def test_complete_login(db_session):
         phone_number="+237688888888",
         code_hash="e" * 64,
         purpose="login",
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
     )
 
     # Complete the OTP verification first.

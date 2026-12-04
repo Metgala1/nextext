@@ -27,9 +27,8 @@ class UserUpdate(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def validate_username(cls, data):
-        if isinstance(data, dict) and "username" in data:
-            if data["username"] is None:
-                raise ValueError("Username cannot be null.")
+        if isinstance(data, dict) and "username" in data and data["username"] is None:
+            raise ValueError("Username cannot be null.")
 
         return data
 

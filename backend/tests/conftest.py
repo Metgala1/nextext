@@ -1,3 +1,7 @@
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -6,7 +10,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
-
+from app.db.database import get_db
+from app.main import app
 
 test_engine = create_async_engine(
     settings.TEST_DATABASE_URL,
@@ -20,8 +25,6 @@ TestSessionLocal = async_sessionmaker(
     class_=AsyncSession,
     expire_on_commit=False,
 )
-
-import pytest
 
 
 @pytest.fixture
@@ -39,10 +42,30 @@ async def db_session():
                 await session.close()
                 await transaction.rollback()
 
-async def test_database_connection(db_session):
-    from sqlalchemy import text
 
-    result = await db_session.execute(text("SELECT current_database()"))
+@pytest.fixture
+async def api_client(db_session):
+    async def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    transport = ASGITransport(app=app)
+
+    try:
+        async with AsyncClient(
+            transport=transport,
+            base_url="http://test",
+        ) as client:
+            yield client
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def test_database_connection(db_session):
+    result = await db_session.execute(
+        text("SELECT current_database()")
+    )
 
     database_name = result.scalar_one()
 

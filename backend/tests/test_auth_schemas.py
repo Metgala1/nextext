@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
@@ -103,15 +103,15 @@ def test_otp_responses():
 
 def test_auth_response():
     response = AuthResponse(
-        expires_at=datetime.now(timezone.utc),
+        expires_at=datetime.now(UTC),
         user={
             "id": uuid.uuid4(),
             "username": "roger",
             "phone_number": "+237600000000",
             "display_name": "Roger",
             "is_active": True,
-            "created_at": datetime.now(timezone.utc),
-            "updated_at": datetime.now(timezone.utc),
+            "created_at": datetime.now(UTC),
+            "updated_at": datetime.now(UTC),
         },
     )
 

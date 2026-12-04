@@ -70,7 +70,9 @@ class Call(Base):
             name="check_calls_call_type",
         ),
         CheckConstraint(
-            "status IN ('ringing', 'ongoing', 'ended', 'missed', 'rejected', 'cancelled')",
+            "status IN ("
+            "'ringing', 'ongoing', 'ended', 'missed', 'rejected', 'cancelled'"
+            ")",
             name="check_calls_status",
         ),
         CheckConstraint(

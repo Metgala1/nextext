@@ -5,7 +5,6 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
-    String,
     UniqueConstraint,
     Uuid,
     func,

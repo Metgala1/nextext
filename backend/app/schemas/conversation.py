@@ -20,3 +20,23 @@ class ConversationResponse(BaseModel):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+    
+
+class DirectConversationCreate(BaseModel):
+    contact_user_id: uuid.UUID
+
+
+class ConversationParticipantResponse(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DirectConversationResponse(BaseModel):
+    id: uuid.UUID
+    type: Literal["direct"]
+    created_at: datetime
+    participants: list[ConversationParticipantResponse]
+    is_new: bool

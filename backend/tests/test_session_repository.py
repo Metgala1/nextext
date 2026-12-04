@@ -1,5 +1,5 @@
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from app.repositories.session_repository import SessionRepository
@@ -14,7 +14,7 @@ async def test_create_and_lookup_session(db_session):
     )
 
     token_hash = uuid4().hex + uuid4().hex
-    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    expires_at = datetime.now(UTC) + timedelta(days=7)
 
     # Create a session.
     session = await SessionRepository.create(
@@ -45,11 +45,11 @@ async def test_revoke_session(db_session):
         phone_number="+237699999993",
     )
 
-    session = await SessionRepository.create(
-        db_session,
-        user_id=user.id,
-        token_hash=uuid4().hex + uuid4().hex,
-        expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+    await SessionRepository.create(
+    db_session,
+    user_id=user.id,
+    token_hash=uuid4().hex + uuid4().hex,
+    expires_at=datetime.now(UTC) + timedelta(days=7),
     )
 
     found = await SessionRepository.get_unrevoked_by_user_id(

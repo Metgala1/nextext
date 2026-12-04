@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -8,10 +8,10 @@ from app.core.config import settings
 from app.core.phone_numbers import normalize_phone_number
 from app.core.security import (
     generate_otp,
-    hash_otp,
-    verify_otp,
     generate_session_token,
+    hash_otp,
     hash_session_token,
+    verify_otp,
 )
 from app.repositories.phone_verification_repository import (
     PhoneVerificationRepository,
@@ -19,7 +19,6 @@ from app.repositories.phone_verification_repository import (
 from app.repositories.session_repository import SessionRepository
 from app.repositories.user_repository import UserRepository
 from app.services.user_service import UserService
-
 
 OTP_EXPIRY_MINUTES = 5
 MAX_OTP_ATTEMPTS = 5
@@ -52,9 +51,8 @@ class AuthService:
         if purpose == "registration" and user is not None:
             raise ValueError("This phone number is already registered.")
 
-        if purpose == "login":
-            if user is None or not user.is_active:
-                raise ValueError("Unable to send a verification code.")
+        if purpose == "login" and (user is None or not user.is_active):
+            raise ValueError("Unable to send a verification code.")
 
         # Generate the OTP and its secure hash.
         code = generate_otp()
@@ -65,7 +63,7 @@ class AuthService:
             purpose,
         )
 
-        expires_at = datetime.now(timezone.utc) + timedelta(
+        expires_at = datetime.now(UTC) + timedelta(
             minutes=OTP_EXPIRY_MINUTES
         )
 
@@ -115,7 +113,7 @@ class AuthService:
             raise ValueError("Invalid or expired verification code.")
 
         # 2. Reject codes that are no longer usable.
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         if (
             verification.consumed_at is not None
@@ -235,7 +233,7 @@ class AuthService:
             raise ValueError("Invalid login verification.")
 
         # 2. Ensure this is a confirmed, unused login verification.
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         if (
             verification.purpose != "login"

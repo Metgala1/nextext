@@ -4,7 +4,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
 
-
 router = APIRouter(tags=["Health"])
 
 
@@ -21,8 +20,8 @@ async def check_database(
             "database": "connected",
         }
 
-    except Exception:
+    except Exception as error:
         raise HTTPException(
             status_code=503,
             detail="Database connection failed",
-        )
+        ) from error
