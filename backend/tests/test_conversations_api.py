@@ -437,3 +437,534 @@ async def test_create_direct_conversation_rejects_invalid_uuid(
     )
 
     assert response.status_code == 422
+    
+async def test_get_conversations_returns_empty_list(
+    api_client,
+):
+    await register_and_login(
+        api_client,
+        "+237699200020",
+        "empty_inbox_user",
+    )
+
+    response = await api_client.get(
+        "/api/v1/conversations",
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+async def test_both_participants_can_see_direct_conversation(
+    api_client,
+):
+    # 1. Register Alice and authenticate her.
+    alice = await register_and_login(
+        api_client,
+        "+237699200021",
+        "inbox_alice",
+    )
+
+    # 2. Register Bob.
+    bob = await register_user(
+        api_client,
+        "+237699200022",
+        "inbox_bob",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200022"},
+    )
+
+    assert contact_response.status_code == 201
+
+    # 4. Alice creates a direct conversation with Bob.
+    create_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+
+    assert create_response.status_code == 200
+
+    conversation_id = create_response.json()["id"]
+
+    # 5. Alice retrieves her conversations.
+    alice_response = await api_client.get(
+        "/api/v1/conversations",
+    )
+
+    assert alice_response.status_code == 200
+
+    alice_conversations = alice_response.json()
+
+    assert len(alice_conversations) == 1
+    assert alice_conversations[0]["id"] == conversation_id
+
+    # 6. Bob logs in and retrieves his conversations.
+    await login_user(
+        api_client,
+        "+237699200022",
+    )
+
+    bob_response = await api_client.get(
+        "/api/v1/conversations",
+    )
+
+    assert bob_response.status_code == 200
+
+    bob_conversations = bob_response.json()
+
+    # 7. Verify Bob sees the same conversation.
+    assert len(bob_conversations) == 1
+    assert bob_conversations[0]["id"] == conversation_id
+
+    # 8. Verify both participants are included.
+    participant_ids = {
+        participant["id"]
+        for participant in bob_conversations[0]["participants"]
+    }
+
+    assert participant_ids == {
+        alice["id"],
+        bob["id"],
+    }
+    
+async def test_participant_can_get_conversation_details(api_client):
+    # 1. Register Alice and authenticate her.
+    alice = await register_and_login(
+        api_client,
+        "+237699200030",
+        "details_alice",
+    )
+
+    # 2. Register Bob.
+    bob = await register_user(
+        api_client,
+        "+237699200031",
+        "details_bob",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200031"},
+    )
+
+    assert contact_response.status_code == 201
+
+    # 4. Alice creates a direct conversation with Bob.
+    create_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+
+    assert create_response.status_code == 200
+    conversation_id = create_response.json()["id"]
+
+    # 5. Retrieve the specific conversation.
+    response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}",
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    # 6. Verify conversation details.
+    assert data["id"] == conversation_id
+    assert data["type"] == "direct"
+    assert data["title"] is None
+
+    # 7. Verify both participants are returned.
+    participant_ids = {
+        participant["id"]
+        for participant in data["participants"]
+    }
+
+    assert participant_ids == {
+        alice["id"],
+        bob["id"],
+    }
+
+async def test_non_member_cannot_get_conversation_details(
+    api_client,
+):
+    # 1. Register Alice and authenticate her.
+    
+    await register_and_login(
+        api_client,
+        "+237699200032",
+        "private_alice",
+    )
+
+    # 2. Register Bob.
+    bob = await register_user(
+        api_client,
+        "+237699200033",
+        "private_bob",
+    )
+
+    # 3. Register Charlie.
+    await register_user(
+        api_client,
+        "+237699200034",
+        "private_charlie",
+    )
+
+    # 4. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200033"},
+    )
+
+    assert contact_response.status_code == 201
+
+    # 5. Alice creates a conversation with Bob.
+    create_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+
+    assert create_response.status_code == 200
+    conversation_id = create_response.json()["id"]
+
+    # 6. Charlie logs in.
+    await login_user(
+        api_client,
+        "+237699200034",
+    )
+
+    # 7. Charlie attempts to access Alice and Bob's conversation.
+    response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}",
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Conversation not found."
+    
+async def test_nonexistent_conversation_returns_404(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200035",
+        "missing_conversation_user",
+    )
+
+    nonexistent_id = "00000000-0000-0000-0000-000000000099"
+
+    response = await api_client.get(
+        f"/api/v1/conversations/{nonexistent_id}",
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Conversation not found."
+    
+
+async def test_get_conversation_requires_authentication(api_client):
+    conversation_id = "00000000-0000-0000-0000-000000000099"
+
+    response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}",
+    )
+
+    assert response.status_code == 401
+    
+async def test_member_who_left_cannot_get_conversation_details(
+    api_client,
+    db_session,
+):
+    # 1. Register Alice and authenticate her.
+    alice = await register_and_login(
+        api_client,
+        "+237699200036",
+        "left_alice",
+    )
+
+    # 2. Register Bob.
+    bob = await register_user(
+        api_client,
+        "+237699200037",
+        "left_bob",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200037"},
+    )
+
+    assert contact_response.status_code == 201
+
+    # 4. Alice creates a conversation with Bob.
+    create_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+
+    assert create_response.status_code == 200
+    conversation_id = create_response.json()["id"]
+
+    # 5. Mark Alice's membership as left.
+    membership = await db_session.scalar(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == alice["id"],
+        )
+    )
+
+    assert membership is not None
+
+    membership.left_at = func.now()
+    await db_session.flush()
+
+    # 6. Alice attempts to retrieve the conversation.
+    response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}",
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Conversation not found."
+    
+
+
+async def test_user_can_delete_conversation_for_themselves(
+    api_client,
+):
+    # 1. Register Alice and authenticate her.
+    await register_and_login(
+        api_client,
+        "+237699200038",
+        "delete_alice",
+    )
+
+    # 2. Register Bob.
+    bob = await register_user(
+        api_client,
+        "+237699200039",
+        "delete_bob",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200039"},
+    )
+
+    assert contact_response.status_code == 201
+
+    # 4. Alice creates a direct conversation with Bob.
+    create_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+
+    assert create_response.status_code == 200
+    conversation_id = create_response.json()["id"]
+
+    # 5. Alice deletes the conversation for herself.
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}",
+    )
+
+    assert delete_response.status_code == 204
+    assert delete_response.content == b""
+
+    # 6. Verify the conversation disappeared from Alice's inbox.
+    alice_response = await api_client.get(
+        "/api/v1/conversations",
+    )
+
+    assert alice_response.status_code == 200
+    assert alice_response.json() == []
+
+    # 7. Alice can no longer retrieve the conversation.
+    alice_detail_response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}",
+    )
+
+    assert alice_detail_response.status_code == 404
+
+    # 8. Bob logs in.
+    await login_user(
+        api_client,
+        "+237699200039",
+    )
+
+    # 9. Verify Bob still has the conversation.
+    bob_response = await api_client.get(
+        "/api/v1/conversations",
+    )
+
+    assert bob_response.status_code == 200
+
+    bob_conversations = bob_response.json()
+
+    assert len(bob_conversations) == 1
+    assert bob_conversations[0]["id"] == conversation_id
+
+
+async def test_non_member_cannot_delete_conversation(api_client):
+    # 1. Alice creates a conversation with Bob.
+    await register_and_login(
+        api_client,
+        "+237699200040",
+        "delete_test_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200041",
+        "delete_test_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200041"},
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+
+    assert create_response.status_code == 200
+    conversation_id = create_response.json()["id"]
+
+    # 2. Charlie registers and logs in.
+    await register_and_login(
+        api_client,
+        "+237699200042",
+        "delete_test_charlie",
+    )
+
+    # 3. Charlie attempts to delete Alice and Bob's conversation.
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}",
+    )
+
+    assert delete_response.status_code == 404
+    assert delete_response.json()["detail"] == "Conversation not found."
+
+
+async def test_user_cannot_delete_nonexistent_conversation(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200043",
+        "delete_missing_user",
+    )
+
+    nonexistent_id = "00000000-0000-0000-0000-000000000000"
+
+    response = await api_client.delete(
+        f"/api/v1/conversations/{nonexistent_id}",
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Conversation not found."
+
+
+
+async def test_delete_conversation_requires_authentication(api_client):
+    response = await api_client.delete(
+        "/api/v1/conversations/00000000-0000-0000-0000-000000000000",
+    )
+
+    assert response.status_code == 401
+
+async def test_user_can_reopen_deleted_direct_conversation(
+    api_client,
+    db_session,
+):
+    # 1. Register and authenticate Alice.
+    await register_and_login(
+        api_client,
+        "+237699200044",
+        "reopen_owner",
+    )
+
+    # 2. Register Bob.
+    contact_user = await register_user(
+        api_client,
+        "+237699200045",
+        "reopen_contact",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200045"},
+    )
+
+    assert contact_response.status_code == 201
+
+    payload = {
+        "contact_user_id": contact_user["id"],
+    }
+
+    # 4. Alice creates their direct conversation.
+    create_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json=payload,
+    )
+
+    assert create_response.status_code == 200
+    assert create_response.json()["is_new"] is True
+
+    conversation_id = create_response.json()["id"]
+
+    # 5. Alice deletes the conversation for herself.
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}"
+    )
+
+    assert delete_response.status_code == 204
+
+    # 6. Alice starts the conversation again.
+    reopen_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json=payload,
+    )
+
+    assert reopen_response.status_code == 200
+
+    reopened_data = reopen_response.json()
+
+    # 7. Verify the original conversation was reused.
+    assert reopened_data["id"] == conversation_id
+    assert reopened_data["is_new"] is False
+
+    # 8. Verify Alice's membership was restored.
+    alice_membership = await db_session.scalar(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id
+            != contact_user["id"],
+        )
+    )
+
+    assert alice_membership is not None
+    assert alice_membership.left_at is None
+
+    # 9. Verify Bob's membership was not changed.
+    bob_membership = await db_session.scalar(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == contact_user["id"],
+        )
+    )
+
+    assert bob_membership is not None
+    assert bob_membership.left_at is None
+
+    # 10. Verify no duplicate memberships were created.
+    membership_count = await db_session.scalar(
+        select(func.count())
+        .select_from(ConversationMember)
+        .where(
+            ConversationMember.conversation_id == conversation_id
+        )
+    )
+
+    assert membership_count == 2
+
+

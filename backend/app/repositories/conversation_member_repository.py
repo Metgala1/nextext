@@ -1,9 +1,10 @@
-
 import uuid
 
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.conversation_member import ConversationMember
+from app.models.user import User
 
 
 class ConversationMemberRepository:
@@ -26,3 +27,86 @@ class ConversationMemberRepository:
         await db.flush()
 
         return member
+    
+    
+    @staticmethod
+    async def mark_as_left(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> bool:
+        result = await db.execute(
+            select(ConversationMember).where(
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.user_id == user_id,
+                ConversationMember.left_at.is_(None),
+            )
+        )
+
+        membership = result.scalar_one_or_none()
+
+        if membership is None:
+            return False
+
+        membership.left_at = func.now()
+
+        await db.flush()
+
+        return True
+    
+    @staticmethod
+    async def restore_membership(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> bool:
+        result = await db.execute(
+            select(ConversationMember).where(
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.user_id == user_id,
+            )
+        )
+
+        membership = result.scalar_one_or_none()
+
+        if membership is None:
+            return False
+
+        if membership.left_at is None:
+            return True
+
+        membership.left_at = None
+
+        await db.flush()
+
+        return True
+
+    
+    @staticmethod
+    async def get_participants_for_conversations(
+        db: AsyncSession,
+        conversation_ids: list[uuid.UUID],
+    ):
+        if not conversation_ids:
+            return []
+
+        result = await db.execute(
+            select(
+                ConversationMember.conversation_id,
+                User.id,
+                User.username,
+                User.display_name,
+            )
+            .join(
+                User,
+                User.id == ConversationMember.user_id,
+            )
+            .where(
+                ConversationMember.conversation_id.in_(conversation_ids),
+                ConversationMember.left_at.is_(None),
+                User.is_active.is_(True),
+            )
+            .order_by(User.username)
+        )
+
+        return result.all()

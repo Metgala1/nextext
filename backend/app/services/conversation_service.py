@@ -75,6 +75,12 @@ class ConversationService:
         participants = [requester, contact_user]
 
         if existing is not None:
+            await ConversationMemberRepository.restore_membership(
+                db,
+                existing.id,
+                requester.id,
+            )
+
             return existing, participants, False
 
         # 6. Create the conversation and both memberships atomically.
@@ -117,6 +123,144 @@ class ConversationService:
                 )
 
                 if existing is not None:
+                    await ConversationMemberRepository.restore_membership(
+                        db,
+                        existing.id,
+                        requester.id,
+                    )
+
                     return existing, participants, False
 
             raise
+        
+    @staticmethod
+    async def get_user_conversations(
+        db: AsyncSession,
+        user_id: uuid.UUID,
+    ) -> list[dict]:
+        # 1. Retrieve all active conversations for this user.
+        conversations = (
+            await ConversationRepository.get_user_conversations(
+                db,
+                user_id,
+            )
+        )
+
+        # 2. Avoid an unnecessary participant query when empty.
+        if not conversations:
+            return []
+
+        # 3. Collect conversation IDs.
+        conversation_ids = [
+            conversation.id
+            for conversation in conversations
+        ]
+
+        # 4. Retrieve all participants in one query.
+        participant_rows = (
+            await ConversationMemberRepository
+            .get_participants_for_conversations(
+                db,
+                conversation_ids,
+            )
+        )
+
+        # 5. Group participants by conversation.
+        participants_by_conversation = {
+            conversation_id: []
+            for conversation_id in conversation_ids
+        }
+
+        for row in participant_rows:
+            participants_by_conversation[row.conversation_id].append({
+                "id": row.id,
+                "username": row.username,
+                "display_name": row.display_name,
+            })
+
+        # 6. Combine conversation records and participants.
+        return [
+            {
+                "id": conversation.id,
+                "type": conversation.type,
+                "title": conversation.title,
+                "created_by_id": conversation.created_by_id,
+                "created_at": conversation.created_at,
+                "updated_at": conversation.updated_at,
+                "participants": participants_by_conversation[
+                    conversation.id
+                ],
+            }
+            for conversation in conversations
+        ]
+    @staticmethod
+    async def get_user_conversation(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> dict | None:
+        # 1. Find the conversation only if the user is an active member.
+        conversation = (
+            await ConversationRepository.get_user_conversation(
+                db,
+                conversation_id,
+                user_id,
+            )
+        )
+
+        if conversation is None:
+            return None
+
+        # 2. Retrieve the conversation's active participants.
+        participant_rows = (
+            await ConversationMemberRepository
+            .get_participants_for_conversations(
+                db,
+                [conversation.id],
+            )
+        )
+
+        # 3. Prepare participant data.
+        participants = [
+            {
+                "id": row.id,
+                "username": row.username,
+                "display_name": row.display_name,
+            }
+            for row in participant_rows
+        ]
+
+        # 4. Return the complete conversation.
+        return {
+            "id": conversation.id,
+            "type": conversation.type,
+            "title": conversation.title,
+            "created_by_id": conversation.created_by_id,
+            "created_at": conversation.created_at,
+            "updated_at": conversation.updated_at,
+            "participants": participants,
+        }
+        
+    
+    @staticmethod
+    async def delete_user_conversation(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> bool:
+        # 1. Verify that the user is an active participant.
+        conversation = await ConversationRepository.get_user_conversation(
+            db,
+            conversation_id,
+            user_id,
+        )
+
+        if conversation is None:
+            return False
+
+        # 2. Mark only this user's membership as inactive.
+        return await ConversationMemberRepository.mark_as_left(
+            db,
+            conversation_id,
+            user_id,
+        )
