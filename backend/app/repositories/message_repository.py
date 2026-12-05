@@ -1,0 +1,121 @@
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.models.message import Message
+from app.utils.message_cursor import MessageCursor
+
+
+class MessageRepository:
+
+    @staticmethod
+    async def create(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        sender_id: uuid.UUID,
+        content: str | None,
+        reply_to_message_id: uuid.UUID | None = None,
+    ) -> Message:
+        message = Message(
+            conversation_id=conversation_id,
+            sender_id=sender_id,
+            content=content,
+            reply_to_message_id=reply_to_message_id,
+        )
+
+        db.add(message)
+        await db.flush()
+        await db.refresh(message)
+
+        return message
+
+    @staticmethod
+    async def get_by_id(
+        db: AsyncSession,
+        message_id: uuid.UUID,
+    ) -> Message | None:
+        return await db.get(Message, message_id)
+    
+    @staticmethod
+    async def get_with_reply(
+        db: AsyncSession,
+        message_id: uuid.UUID,
+    ) -> Message | None:
+        statement = (
+            select(Message)
+            .options(selectinload(Message.reply_to_message))
+            .where(Message.id == message_id)
+        )
+
+        result = await db.execute(statement)
+
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def update_content(
+        db: AsyncSession,
+        *,
+        message: Message,
+        content: str,
+    ) -> Message:
+        message.content = content
+
+        await db.flush()
+        await db.refresh(message)
+
+        return message
+
+    @staticmethod
+    async def soft_delete(
+        db: AsyncSession,
+        *,
+        message: Message,
+    ) -> Message:
+        message.deleted_at = datetime.now(UTC)
+
+        await db.flush()
+        await db.refresh(message)
+
+        return message
+        
+    @staticmethod
+    async def get_history(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        limit: int,
+        cursor: MessageCursor | None = None,
+    ) -> list[Message]:
+        statement = (
+            select(Message)
+            .options(selectinload(Message.reply_to_message))
+            .where(
+                Message.conversation_id == conversation_id,
+                Message.deleted_at.is_(None),
+            )
+        )
+
+        if cursor is not None:
+            statement = statement.where(
+                or_(
+                    Message.created_at < cursor.created_at,
+                    and_(
+                        Message.created_at == cursor.created_at,
+                        Message.id < cursor.id,
+                    ),
+                )
+            )
+
+        statement = (
+            statement
+            .order_by(Message.created_at.desc(), Message.id.desc())
+            .limit(limit + 1)
+        )
+
+        result = await db.execute(statement)
+
+        return list(result.scalars().all())

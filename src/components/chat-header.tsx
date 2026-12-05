@@ -19,7 +19,6 @@ type ChatHeaderProps = {
   onSearch: () => void;
   onToggleMute: () => void;
   onClearConversation: () => void;
-  onBlockContact: () => void;
   isMuted: boolean;
   isBlocked: boolean;
   onToggleBlock: () => void;
@@ -33,6 +32,7 @@ type ChatHeaderProps = {
   onViewPinnedMessages: () => void;
   onStartVoiceCall: () => void;
   onStartVideoCall: () => void;
+  onDeleteConversation: () => void;
  
 };
 
@@ -45,7 +45,6 @@ export default function ChatHeader({
   onSearch,
   onToggleMute,
   onClearConversation,
-  onBlockContact,
   isMuted,
   isBlocked,
   onToggleBlock,
@@ -58,7 +57,8 @@ export default function ChatHeader({
   onToggleGroupMute,
   onViewPinnedMessages,
   onStartVideoCall,
-  onStartVoiceCall
+  onStartVoiceCall,
+  onDeleteConversation
   
 }: ChatHeaderProps) {
     const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -204,21 +204,33 @@ export default function ChatHeader({
               />
             ) : (
               <ConversationMenu
-                onViewDetails={() => {
-                  setIsMenuOpen(false);
-                  onNameClick();
-                }}
-                onSearch={() => {
-                  setIsMenuOpen(false);
-                  onSearch();
-                }}
-                onToggleMute={onToggleMute}
-                onClearConversation={onClearConversation}
-                onBlockContact={onBlockContact}
-                isMuted={isMuted}
-                isBlocked={isBlocked}
-                onToggleBlock={onToggleBlock}
-              />
+                  onViewDetails={() => {
+                    setIsMenuOpen(false);
+                    onNameClick();
+                  }}
+                  onSearch={() => {
+                    setIsMenuOpen(false);
+                    onSearch();
+                  }}
+                  onToggleMute={() => {
+                    setIsMenuOpen(false);
+                    onToggleMute();
+                  }}
+                  onClearConversation={() => {
+                    setIsMenuOpen(false);
+                    onClearConversation();
+                  }}
+                  onDeleteConversation={() => {
+                    setIsMenuOpen(false);
+                    onDeleteConversation();
+                  }}
+                  isMuted={isMuted}
+                  isBlocked={isBlocked}
+                  onToggleBlock={() => {
+                    setIsMenuOpen(false);
+                    onToggleBlock();
+                  }}
+                />
             )
           )}
         </div>

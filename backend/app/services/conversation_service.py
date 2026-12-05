@@ -132,13 +132,14 @@ class ConversationService:
                     return existing, participants, False
 
             raise
-        
+
     @staticmethod
     async def get_user_conversations(
         db: AsyncSession,
         user_id: uuid.UUID,
     ) -> list[dict]:
-        # 1. Retrieve all active conversations for this user.
+
+        # 1. Retrieve conversations where this user is still an active member.
         conversations = (
             await ConversationRepository.get_user_conversations(
                 db,
@@ -146,7 +147,7 @@ class ConversationService:
             )
         )
 
-        # 2. Avoid an unnecessary participant query when empty.
+        # 2. Avoid unnecessary participant queries when empty.
         if not conversations:
             return []
 
@@ -156,16 +157,41 @@ class ConversationService:
             for conversation in conversations
         ]
 
-        # 4. Retrieve all participants in one query.
-        participant_rows = (
+        # 4. Separate direct and group conversations.
+        direct_ids = [
+            conversation.id
+            for conversation in conversations
+            if conversation.type == "direct"
+        ]
+
+        group_ids = [
+            conversation.id
+            for conversation in conversations
+            if conversation.type == "group"
+        ]
+
+        # 5. Direct conversations retain the identities of former members.
+        direct_rows = (
             await ConversationMemberRepository
             .get_participants_for_conversations(
                 db,
-                conversation_ids,
+                direct_ids,
+                include_left=True,
             )
         )
 
-        # 5. Group participants by conversation.
+        # 6. Groups show only their currently active members.
+        group_rows = (
+            await ConversationMemberRepository
+            .get_participants_for_conversations(
+                db,
+                group_ids,
+            )
+        )
+
+        participant_rows = direct_rows + group_rows
+
+        # 7. Group participants by conversation.
         participants_by_conversation = {
             conversation_id: []
             for conversation_id in conversation_ids
@@ -178,7 +204,7 @@ class ConversationService:
                 "display_name": row.display_name,
             })
 
-        # 6. Combine conversation records and participants.
+        # 8. Combine conversation records and participants.
         return [
             {
                 "id": conversation.id,
@@ -193,13 +219,15 @@ class ConversationService:
             }
             for conversation in conversations
         ]
+
     @staticmethod
     async def get_user_conversation(
         db: AsyncSession,
         conversation_id: uuid.UUID,
         user_id: uuid.UUID,
     ) -> dict | None:
-        # 1. Find the conversation only if the user is an active member.
+
+        # 1. Find the conversation only if the requesting user is active.
         conversation = (
             await ConversationRepository.get_user_conversation(
                 db,
@@ -211,12 +239,13 @@ class ConversationService:
         if conversation is None:
             return None
 
-        # 2. Retrieve the conversation's active participants.
+        # 2. Include former members for direct conversations only.
         participant_rows = (
             await ConversationMemberRepository
             .get_participants_for_conversations(
                 db,
                 [conversation.id],
+                include_left=conversation.type == "direct",
             )
         )
 
@@ -240,14 +269,14 @@ class ConversationService:
             "updated_at": conversation.updated_at,
             "participants": participants,
         }
-        
-    
+
     @staticmethod
     async def delete_user_conversation(
         db: AsyncSession,
         conversation_id: uuid.UUID,
         user_id: uuid.UUID,
     ) -> bool:
+
         # 1. Verify that the user is an active participant.
         conversation = await ConversationRepository.get_user_conversation(
             db,

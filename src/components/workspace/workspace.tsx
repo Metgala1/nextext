@@ -9,14 +9,25 @@ import { useCallback, useEffect, useState, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/auth-context";
 
-import type { ContactResponse } from "@/lib/contacts-api";
 import { removeContact } from "@/lib/contacts-api";
+import {
+  getMyContacts,
+  type ContactResponse,
+} from "@/lib/contacts-api";
+
+import {
+  createOrGetDirectConversation,
+  getConversations,
+  deleteConversation
+} from "@/lib/conversations-api";
+
+import { sendMessage } from "@/lib/messages-api";
 
 
 import {
-  sampleConversations,
   getDirectParticipants,
   createGroupConversation,
+  mapApiConversationToUI,
   type Conversation,
   type ConversationParticipant,
 } from "@/data/conversation";
@@ -95,7 +106,7 @@ import {
 } from "@/data/messages";
 import StarredMessages from "@/components/starred-messages";
 
-type ConfirmationAction = "clear" | "block" | "unblock";
+type ConfirmationAction = "clear" | "block" | "unblock" | "delete";
 type MessageToForward = {
   message: Message;
   conversationId: string;
@@ -147,10 +158,9 @@ const currentUser = user ?? {
 };
 
 const currentUserId = currentUser.id;
-
-
-  const [conversations, setConversations] =
-    useState<Conversation[]>(sampleConversations);
+const [conversations, setConversations] = useState<Conversation[]>([]);
+const [isConversationsLoading, setIsConversationsLoading] = useState(true);
+const [conversationsError, setConversationsError] = useState<string | null>(null);
 
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
@@ -195,9 +205,18 @@ const currentUserId = currentUser.id;
   }
 
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
-  const availableContacts: ConversationParticipant[] = sampleConversations.map(
-    (conversation) => getDirectParticipants(conversation)[1],
-  );
+  const [availableContacts, setAvailableContacts] = useState<ContactResponse[]>([]);
+
+  const availableContactParticipants: ConversationParticipant[] =
+  availableContacts.map((contact) => {
+    const name = contact.display_name?.trim() || contact.username;
+
+    return {
+      id: contact.contact_user_id,
+      name,
+      initials: getInitials(name),
+    };
+  });
 
   const [isNewConversationOpen, setIsNewConversationOpen] = useState(false);
 
@@ -224,6 +243,14 @@ const currentUserId = currentUser.id;
 
   const [confirmationAction, setConfirmationAction] =
     useState<ConfirmationAction | null>(null);
+  
+  function requestDeleteConversation() {
+  if (!selectedConversation || selectedConversation.type !== "direct") {
+    return;
+  }
+
+  setConfirmationAction("delete");
+}
 
   const [currentSearchResultIndex, setCurrentSearchResultIndex] = useState(0);
 
@@ -315,11 +342,11 @@ const currentUserId = currentUser.id;
     (broadcast) => broadcast.id === selectedBroadcastId,
   );
 
-  const selectedBroadcastRecipients = selectedBroadcast
-    ? availableContacts.filter((contact) =>
-        selectedBroadcast.recipientIds.includes(contact.id),
-      )
-    : [];
+ const selectedBroadcastRecipients = selectedBroadcast
+  ? availableContactParticipants.filter((contact) =>
+      selectedBroadcast.recipientIds.includes(contact.id),
+    )
+  : [];
   const [isDeleteBroadcastOpen, setIsDeleteBroadcastOpen] = useState(false);
   function handleDeleteBroadcast() {
     if (!selectedBroadcast) return;
@@ -396,6 +423,16 @@ const [selectedCallDetails, setSelectedCallDetails] =
 const [selectedContactDetails, setSelectedContactDetails] =
   useState<ContactResponse | null>(null);
 const [contactsRefreshKey, setContactsRefreshKey] = useState(0);
+
+function getInitials(name: string) {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0))
+    .join("")
+    .toUpperCase();
+}
 
 function handleStartVoiceCall() {
   if (!selectedConversation) return;
@@ -930,12 +967,12 @@ const handleStatusReaction = useCallback(
       return;
     }
 
-    const newMembers = availableContacts
-      .filter((contact) => participantIds.includes(contact.id))
-      .map((contact) => ({
-        ...contact,
-        role: "member" as const,
-      }));
+    const newMembers = availableContactParticipants
+    .filter((contact) => participantIds.includes(contact.id))
+    .map((contact) => ({
+      ...contact,
+      role: "member" as const,
+    }));
 
     if (newMembers.length === 0) return;
 
@@ -993,7 +1030,7 @@ const handleStatusReaction = useCallback(
     description: string;
     participantIds: string[];
   }) {
-    const selectedContacts = availableContacts.filter((contact) =>
+    const selectedContacts = availableContactParticipants.filter((contact) =>
       data.participantIds.includes(contact.id),
     );
 
@@ -1023,21 +1060,67 @@ const handleStatusReaction = useCallback(
     navigateToSection("Messages");
   }
 
-  function handleSelectDirectContact(contactId: string) {
-    const existingConversation = conversations.find((conversation) => {
-      if (conversation.type !== "direct") return false;
+ async function handleSelectDirectContact(contactUserId: string) {
+  try {
+    const response = await createOrGetDirectConversation(contactUserId);
 
-      const participants = getDirectParticipants(conversation);
+    // Convert backend participants into the frontend format.
+    const participants: ConversationParticipant[] =
+      response.participants.map((participant) => {
+        const name =
+          participant.display_name?.trim() || participant.username;
 
-      return participants.some((participant) => participant.id === contactId);
+        return {
+          id: participant.id,
+          name,
+          initials: getInitials(name),
+        };
+      });
+
+    // Find the selected contact in the backend response.
+    const contact = participants.find(
+      (participant) => participant.id === contactUserId,
+    );
+
+    if (!contact) {
+      throw new Error("Selected contact was not found in the conversation.");
+    }
+
+    // Convert the backend response into our frontend conversation model.
+    const newConversation: Conversation = {
+      id: response.id,
+      type: "direct",
+      name: contact.name,
+      initials: contact.initials,
+      participants,
+      lastMessage: "No messages yet",
+      timestamp: new Date(response.created_at).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      unread: 0,
+      isOnline: false,
+      lastSeen: null,
+    };
+
+    // Update the conversation list without creating duplicates.
+    setConversations((previous) => {
+      const existing = previous.some(
+        (conversation) => conversation.id === newConversation.id,
+      );
+
+      if (existing) return previous;
+
+      return [newConversation, ...previous];
     });
-
-    if (!existingConversation) return;
 
     setIsNewDirectConversationOpen(false);
     navigateToSection("Messages");
-    handleSelectConversation(existingConversation.id);
+    handleSelectConversation(response.id);
+  } catch (error) {
+    console.error("Failed to open direct conversation:", error);
   }
+}
 
   function handleStartEditing(message: Message) {
     if (!selectedConversation) return;
@@ -1433,7 +1516,7 @@ const handleStatusReaction = useCallback(
     setConfirmationAction(isCurrentlyBlocked ? "unblock" : "block");
   }
 
-  function handleConfirmAction() {
+  async function handleConfirmAction() {
     if (!selectedConversation || !confirmationAction) return;
 
     const conversationId = selectedConversation.id;
@@ -1460,6 +1543,41 @@ const handleStatusReaction = useCallback(
       );
     }
 
+    if (confirmationAction === "delete") {
+      if (selectedConversation.type !== "direct") return;
+
+      try {
+        // 1. Ask the backend to remove the current user's membership.
+        await deleteConversation(conversationId);
+
+        // 2. Find another conversation to display.
+        const nextConversation = conversations.find(
+          (conversation) => conversation.id !== conversationId,
+        );
+
+        // 3. Remove the deleted conversation from the list.
+        setConversations((current) =>
+          current.filter(
+            (conversation) => conversation.id !== conversationId,
+          ),
+        );
+
+        // 4. Select the next conversation, if one exists.
+        setSelectedConversationId(nextConversation?.id ?? null);
+
+        // 5. Clear any reply target from the previous conversation.
+        setReplyingToMessage(null);
+      } catch (error) {
+        window.alert(
+          error instanceof Error
+            ? error.message
+            : "Failed to delete conversation. Please try again.",
+        );
+
+        return;
+      }
+    }
+
     setConfirmationAction(null);
   }
 
@@ -1474,66 +1592,73 @@ const handleStatusReaction = useCallback(
     setIsCreateBroadcastOpen(false);
   }
 
-  function handleSendMessage(text: string) {
-    if (!selectedConversation) return;
+  
+async function handleSendMessage(text: string): Promise<void> {
+  if (!selectedConversation) return;
 
-    const conversationId = selectedConversation.id;
+  const conversationId = selectedConversation.id;
 
-    const newMessage: Message = {
-      id: crypto.randomUUID(),
-      text,
-      sender: "me",
-      senderId: currentUserId,
-      timestamp: new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      status: "sent",
-      ...(replyingToMessage
-        ? {
-            replyTo: replyingToMessage.id,
-            replyToText: replyingToMessage.text,
-            replyToSender: replyingToMessage.sender,
-            replyToSenderId:
-              replyingToMessage.senderId ??
-              (replyingToMessage.sender === "me"
-                ?currentUserId
-                : `${selectedConversation.id}-contact`),
-          }
-        : {}),
+  // Ask FastAPI to save the message first.
+  const savedMessage = await sendMessage(conversationId, text);
+
+  // Convert the backend response into our frontend Message format.
+  const newMessage: Message = {
+    id: savedMessage.id,
+    text: savedMessage.content ?? text,
+    sender: "me",
+    senderId: savedMessage.sender_id ?? currentUserId,
+    timestamp: new Date(savedMessage.created_at).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+    status: "sent",
+    ...(replyingToMessage
+      ? {
+          replyTo: replyingToMessage.id,
+          replyToText: replyingToMessage.text,
+          replyToSender: replyingToMessage.sender,
+          replyToSenderId:
+            replyingToMessage.senderId ??
+            (replyingToMessage.sender === "me"
+              ? currentUserId
+              : `${conversationId}-contact`),
+        }
+      : {}),
+  };
+
+  // Clear the reply only after successful persistence.
+  setReplyingToMessage(null);
+
+  setConversationMessages((previousMessages) => {
+    const existingMessages =
+      previousMessages[conversationId] ??
+      getSampleMessages(conversationId, selectedConversation.name);
+
+    return {
+      ...previousMessages,
+      [conversationId]: [...existingMessages, newMessage],
     };
+  });
 
-    setReplyingToMessage(null);
+  setConversations((previousConversations) => {
+    const updatedConversations = previousConversations.map((conversation) =>
+      conversation.id === conversationId
+        ? {
+            ...conversation,
+            lastMessage: `You: ${text}`,
+            timestamp: newMessage.timestamp,
+          }
+        : conversation,
+    );
 
-    setConversationMessages((previousMessages) => {
-      const existingMessages =
-        previousMessages[conversationId] ??
-        getSampleMessages(conversationId, selectedConversation.name);
-
-      return {
-        ...previousMessages,
-        [conversationId]: [...existingMessages, newMessage],
-      };
+    return updatedConversations.sort((a, b) => {
+      if (a.id === conversationId) return -1;
+      if (b.id === conversationId) return 1;
+      return 0;
     });
+  });
+}
 
-    setConversations((previousConversations) => {
-      const updatedConversations = previousConversations.map((conversation) =>
-        conversation.id === conversationId
-          ? {
-              ...conversation,
-              lastMessage: `You: ${text}`,
-              timestamp: newMessage.timestamp,
-            }
-          : conversation,
-      );
-
-      return updatedConversations.sort((a, b) => {
-        if (a.id === conversationId) return -1;
-        if (b.id === conversationId) return 1;
-        return 0;
-      });
-    });
-  }
 
   const handleStatusReply = useCallback(
   (status: StatusUpdate, message: string) => {
@@ -1778,6 +1903,95 @@ useEffect(() => {
   return () => clearTimeout(timer);
 }, []);
 
+useEffect(() => {
+  if (!isAuthenticated) return;
+
+  let isMounted = true;
+
+  async function loadContacts() {
+    try {
+      const result = await getMyContacts();
+
+      if (isMounted) {
+        setAvailableContacts(result);
+      }
+    } catch (error) {
+      console.error("Failed to load contacts:", error);
+    }
+  }
+
+  loadContacts();
+
+  return () => {
+    isMounted = false;
+  };
+}, [isAuthenticated]);
+
+
+const loadConversations = useCallback(
+  async (isActive: () => boolean = () => true) => {
+    if (!isAuthenticated || !currentUserId) {
+      setIsConversationsLoading(false);
+      return;
+    }
+
+    try {
+      setIsConversationsLoading(true);
+      setConversationsError(null);
+
+      const response = await getConversations();
+
+      // Don't update state if the component has unmounted.
+      if (!isActive()) return;
+
+      const mappedConversations = response.map((conversation) =>
+        mapApiConversationToUI(conversation, currentUserId),
+      );
+
+      setConversations((previous) => {
+        // Preserve locally created groups that aren't in the API response.
+        const localGroups = previous.filter(
+          (conversation) =>
+            conversation.type === "group" &&
+            !mappedConversations.some(
+              (item) => item.id === conversation.id,
+            ),
+        );
+
+        return [...mappedConversations, ...localGroups];
+      });
+    } catch (error) {
+      if (!isActive()) return;
+
+      console.error("Failed to load conversations:", error);
+
+      setConversationsError(
+        error instanceof Error
+          ? error.message
+          : "Failed to load conversations.",
+      );
+    } finally {
+      if (isActive()) {
+        setIsConversationsLoading(false);
+      }
+    }
+  },
+  [isAuthenticated, currentUserId],
+);
+
+useEffect(() => {
+  if (isLoading) return;
+
+  let isMounted = true;
+
+  void loadConversations(() => isMounted);
+
+  return () => {
+    isMounted = false;
+  };
+}, [isLoading, loadConversations]);
+
+
 if (isLoading || !isAuthenticated || !minDelayDone) {
   return (
     <AppShell>
@@ -1801,21 +2015,27 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
               ? "Clear conversation?"
               : confirmationAction === "block"
                 ? "Block contact?"
-                : "Unblock contact?"
+                : confirmationAction === "unblock"
+                  ? "Unblock contact?"
+                  : "Delete conversation?"
           }
           description={
             confirmationAction === "clear"
               ? `This will remove the displayed messages with ${selectedConversation?.name}. This demo action does not permanently delete server data.`
               : confirmationAction === "block"
                 ? `Are you sure you want to block ${selectedConversation?.name}? This is currently a frontend demonstration.`
-                : `Are you sure you want to unblock ${selectedConversation?.name}?`
+                : confirmationAction === "unblock"
+                  ? `Are you sure you want to unblock ${selectedConversation?.name}?`
+                  : `This will remove ${selectedConversation?.name} from your conversation list. You will leave this conversation, but the other participant's copy will remain.`
           }
           confirmLabel={
             confirmationAction === "clear"
               ? "Clear conversation"
               : confirmationAction === "block"
                 ? "Block contact"
-                : "Unblock contact"
+                : confirmationAction === "unblock"
+                  ? "Unblock contact"
+                  : "Delete conversation"
           }
           destructive={confirmationAction !== "unblock"}
           onConfirm={handleConfirmAction}
@@ -2076,6 +2296,9 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
               selectedConversationId={selectedConversationId}
               onSelectConversation={handleSelectConversation}
               conversations={conversations}
+              isLoading={isConversationsLoading}
+              error={conversationsError}
+              onRetry={() => void loadConversations()}
             />
 
             <section className="flex h-screen min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-6">
@@ -2121,7 +2344,6 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
                     }}
                     onToggleMute={toggleMuteConversation}
                     onClearConversation={clearConversation}
-                    onBlockContact={blockContact}
                     isMuted={mutedConversationIds.includes(
                       selectedConversation.id,
                     )}
@@ -2130,6 +2352,7 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
                     )}
                     onToggleBlock={toggleBlockContact}
                     onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
+                    onDeleteConversation={requestDeleteConversation}
                   />
 
                   {mutedConversationIds.includes(selectedConversation.id) && (
@@ -2372,7 +2595,7 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
 
         {isCreateGroupOpen && (
           <CreateGroupDialog
-            contacts={availableContacts}
+            contacts={availableContactParticipants}
             onClose={() => setIsCreateGroupOpen(false)}
             onCreate={handleCreateGroup}
           />
@@ -2380,7 +2603,7 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
 
         <CreateBroadcastDialog
           isOpen={isCreateBroadcastOpen}
-          contacts={availableContacts}
+          contacts={availableContactParticipants}
           onClose={() => setIsCreateBroadcastOpen(false)}
           onCreate={handleCreateBroadcast}
         />
@@ -2437,7 +2660,7 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
 
         {isAddGroupMembersOpen && selectedConversation?.type === "group" && (
           <AddGroupMembersDialog
-            contacts={availableContacts}
+            contacts={availableContactParticipants}
             existingMemberIds={selectedConversationParticipants.map(
               (participant) => participant.id,
             )}
@@ -2458,7 +2681,7 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
         {selectedBroadcast && (
           <EditBroadcastRecipientsDialog
             isOpen={isEditBroadcastRecipientsOpen}
-            contacts={availableContacts}
+            contacts={availableContactParticipants}
             selectedRecipientIds={selectedBroadcast.recipientIds}
             onClose={() => setIsEditBroadcastRecipientsOpen(false)}
             onSave={handleUpdateBroadcastRecipients}

@@ -1,6 +1,7 @@
-"use client";
-import ConversationItem from "@/components/conversation-item";
 
+"use client";
+
+import ConversationItem from "@/components/conversation-item";
 import { Search, SquarePen } from "lucide-react";
 import type { Conversation } from "@/data/conversation";
 
@@ -9,14 +10,19 @@ type ConversationListProps = {
   onSelectConversation: (conversationId: string) => void;
   conversations: Conversation[];
   onNewConversation: () => void;
+  isLoading: boolean;
+  error: string | null;
+  onRetry: () => void;
 };
-
 
 export default function ConversationList({
   selectedConversationId,
   onSelectConversation,
   conversations,
   onNewConversation,
+  isLoading,
+  error,
+  onRetry,
 }: ConversationListProps) {
   return (
     <section
@@ -55,30 +61,52 @@ export default function ConversationList({
         </label>
       </header>
 
-     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
-        {conversations.map((conversation) => (
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+        {isLoading ? (
+          <p className="px-3 py-8 text-center text-sm text-text-secondary">
+            Loading conversations...
+          </p>
+        ) : error ? (
+          <div className="px-3 py-8 text-center">
+            <p className="text-sm text-text-secondary">{error}</p>
+
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-3 text-sm font-medium text-accent hover:underline"
+            >
+              Try again
+            </button>
+          </div>
+        ) : conversations.length === 0 ? (
+          <p className="px-3 py-8 text-center text-sm text-text-secondary">
+            No conversations yet. Start a new conversation to get going.
+          </p>
+        ) : (
+          conversations.map((conversation) => (
             <ConversationItem
-                photoUrl={
-                  conversation.type === "group"
-                    ? conversation.photoUrl
-                    : undefined
-                }
-                key={conversation.id}
-                name={conversation.name}
-                initials={conversation.initials}
-                lastMessage={conversation.lastMessage}
-                timestamp={conversation.timestamp}
-                unread={conversation.unread}
-                active={selectedConversationId === conversation.id}
-                onClick={() => onSelectConversation(conversation.id)}
-                isMuted={
-                  conversation.type === "group"
-                    ? conversation.isMuted
-                    : false
-                }
+              key={conversation.id}
+              photoUrl={
+                conversation.type === "group"
+                  ? conversation.photoUrl
+                  : undefined
+              }
+              name={conversation.name}
+              initials={conversation.initials}
+              lastMessage={conversation.lastMessage}
+              timestamp={conversation.timestamp}
+              unread={conversation.unread}
+              active={selectedConversationId === conversation.id}
+              onClick={() => onSelectConversation(conversation.id)}
+              isMuted={
+                conversation.type === "group"
+                  ? conversation.isMuted
+                  : false
+              }
             />
-        ))}
-    </div>
+          ))
+        )}
+      </div>
     </section>
   );
 }

@@ -11,7 +11,7 @@ from sqlalchemy import (
     Uuid,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 
@@ -59,6 +59,21 @@ class Message(Base):
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,
+    )
+    
+    reply_to_message_id: Mapped[uuid.UUID | None] = mapped_column(
+    Uuid(as_uuid=True),
+    ForeignKey(
+        "messages.id",
+        ondelete="SET NULL",
+    ),
+    nullable=True,
+    )
+    
+    reply_to_message: Mapped[Message | None] = relationship(
+    "Message",
+    remote_side="Message.id",
+    foreign_keys=[reply_to_message_id],
     )
 
     deleted_at: Mapped[datetime | None] = mapped_column(

@@ -1,0 +1,971 @@
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+
+from app.models.message import Message
+from app.models.user import User
+from app.services.message_service import (
+    ConversationAccessError,
+    InvalidMessageError,
+    MessageNotFoundError,
+    MessageOwnershipError,
+    MessageService,
+)
+from tests.helpers import register_and_login, register_user
+
+
+async def test_active_member_can_send_message(api_client, db_session):
+    # 1. Create Alice and authenticate her.
+    alice_data = await register_and_login(
+        api_client,
+        "+237699300041",
+        "service_alice",
+    )
+
+    # 2. Register Bob.
+    bob_data = await register_user(
+        api_client,
+        "+237699300042",
+        "service_bob",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300042"},
+    )
+
+    assert contact_response.status_code == 201
+
+    # 4. Alice creates a direct conversation with Bob.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob_data["id"]},
+    )
+
+    assert conversation_response.status_code == 200
+
+    conversation_id = uuid.UUID(conversation_response.json()["id"])
+
+    # 5. Retrieve Alice's database user object.
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    # 6. Call the service directly.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="  Hello Bob!  ",
+    )
+
+    # 7. Verify the returned message.
+    assert isinstance(message, Message)
+    assert message.conversation_id == conversation_id
+    assert message.sender_id == alice.id
+    assert message.content == "Hello Bob!"
+    assert message.id is not None
+    assert message.created_at is not None
+    
+
+async def test_active_member_can_reply_to_message(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300301",
+        bob_phone="+237699300302",
+        alice_username="reply_alice",
+        bob_username="reply_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    # Create the original message.
+    original_message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Are you coming to the meeting?",
+    )
+
+    # Reply to the original message.
+    reply = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Yes, I'll be there.",
+        reply_to_message_id=original_message.id,
+    )
+
+    # Verify the reply reference.
+    assert reply.reply_to_message_id == original_message.id
+
+    # Verify the original message was loaded.
+    assert reply.reply_to_message is not None
+    assert reply.reply_to_message.id == original_message.id
+    assert reply.reply_to_message.content == (
+        "Are you coming to the meeting?"
+    )
+
+
+async def test_cannot_reply_to_message_in_another_conversation(
+    api_client,
+    db_session,
+):
+    # Create Alice's first conversation.
+    alice_data, first_conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300311",
+        bob_phone="+237699300312",
+        alice_username="cross_reply_alice",
+        bob_username="cross_reply_bob",
+    )
+
+    # Create Alice's second conversation.
+    # Register Charlie.
+    charlie_data = await register_user(
+        api_client,
+        "+237699300313",
+        "cross_reply_charlie",
+    )
+
+    # Alice adds Charlie as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300313"},
+    )
+
+    assert contact_response.status_code == 201
+
+    # Alice creates a second direct conversation.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": charlie_data["id"]},
+    )
+
+    assert conversation_response.status_code == 200
+
+    second_conversation_id = uuid.UUID(
+        conversation_response.json()["id"]
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    # Create a message in the first conversation.
+    original_message = await MessageService.send_message(
+        db_session,
+        conversation_id=first_conversation_id,
+        sender=alice,
+        content="This belongs to another conversation.",
+    )
+
+    # Attempt to reply to it from the second conversation.
+    with pytest.raises(MessageNotFoundError):
+        await MessageService.send_message(
+            db_session,
+            conversation_id=second_conversation_id,
+            sender=alice,
+            content="Trying to reply across conversations.",
+            reply_to_message_id=original_message.id,
+        )
+
+
+
+async def test_non_member_cannot_send_message(api_client, db_session):
+    # 1. Alice creates a conversation with Bob.
+    await register_and_login(
+        api_client,
+        "+237699300051",
+        "service_alice2",
+    )
+
+    bob_data = await register_user(
+        api_client,
+        "+237699300052",
+        "service_bob2",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300052"},
+    )
+
+    assert contact_response.status_code == 201
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob_data["id"]},
+    )
+
+    assert conversation_response.status_code == 200
+
+    conversation_id = uuid.UUID(conversation_response.json()["id"])
+
+    # 2. Register Charlie and authenticate him.
+    charlie_data = await register_and_login(
+        api_client,
+        "+237699300053",
+        "service_charlie",
+    )
+
+    charlie = await db_session.get(
+        User,
+        uuid.UUID(charlie_data["id"]),
+    )
+
+    assert charlie is not None
+
+    # 3. Charlie attempts to send a message.
+    with pytest.raises(ConversationAccessError):
+        await MessageService.send_message(
+            db_session,
+            conversation_id=conversation_id,
+            sender=charlie,
+            content="I am not a member.",
+        )
+
+async def test_former_member_cannot_send_message(api_client, db_session):
+    # 1. Alice creates a conversation with Bob.
+    alice_data = await register_and_login(
+        api_client,
+        "+237699300061",
+        "service_alice3",
+    )
+
+    bob_data = await register_user(
+        api_client,
+        "+237699300062",
+        "service_bob3",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300062"},
+    )
+
+    assert contact_response.status_code == 201
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob_data["id"]},
+    )
+
+    assert conversation_response.status_code == 200
+
+    conversation_id = uuid.UUID(conversation_response.json()["id"])
+
+    # 2. Alice leaves the conversation by deleting it.
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}"
+    )
+
+    assert delete_response.status_code == 204
+
+    # 3. Retrieve Alice's database user object.
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    # 4. Alice attempts to send a message after leaving.
+    with pytest.raises(ConversationAccessError):
+        await MessageService.send_message(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+            content="I'm no longer a member.",
+        )
+
+@pytest.mark.parametrize(
+    "content",
+    [None, "", "   "],
+)
+async def test_invalid_message_content_is_rejected(
+    api_client,
+    db_session,
+    content,
+):
+    # 1. Create Alice and authenticate her.
+    alice_data = await register_and_login(
+        api_client,
+        "+237699300071",
+        "service_alice4",
+    )
+
+    # 2. Register Bob.
+    bob_data = await register_user(
+        api_client,
+        "+237699300072",
+        "service_bob4",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300072"},
+    )
+
+    assert contact_response.status_code == 201
+
+    # 4. Create their direct conversation.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob_data["id"]},
+    )
+
+    assert conversation_response.status_code == 200
+
+    conversation_id = uuid.UUID(conversation_response.json()["id"])
+
+    # 5. Retrieve Alice's database user object.
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    # 6. Attempt to send invalid content.
+    with pytest.raises(InvalidMessageError):
+        await MessageService.send_message(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+            content=content,
+        )
+
+async def create_test_conversation(
+    api_client,
+    *,
+    alice_phone: str,
+    bob_phone: str,
+    alice_username: str,
+    bob_username: str,
+):
+    alice_data = await register_and_login(
+        api_client,
+        alice_phone,
+        alice_username,
+    )
+
+    bob_data = await register_user(
+        api_client,
+        bob_phone,
+        bob_username,
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": bob_phone},
+    )
+
+    assert contact_response.status_code == 201
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob_data["id"]},
+    )
+
+    assert conversation_response.status_code == 200
+
+    return (
+        alice_data,
+        uuid.UUID(conversation_response.json()["id"]),
+    )
+
+async def test_active_member_can_retrieve_message_history(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300081",
+        bob_phone="+237699300082",
+        alice_username="history_alice",
+        bob_username="history_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    first_message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="First message",
+    )
+
+    second_message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Second message",
+    )
+
+    first_message.created_at = datetime(
+        2026, 12, 5, 10, 30, 1, tzinfo=UTC
+    )
+    second_message.created_at = datetime(
+        2026, 12, 5, 10, 30, 2, tzinfo=UTC
+    )
+
+    await db_session.flush()
+
+    history = await MessageService.get_message_history(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+    )
+
+    assert len(history.messages) == 2
+    assert [message.content for message in history.messages] == [
+        "First message",
+        "Second message",
+    ]
+    assert history.has_more is False
+    assert history.next_cursor is None
+    
+async def test_message_history_pagination(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300091",
+        bob_phone="+237699300092",
+        alice_username="pagination_alice",
+        bob_username="pagination_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    created_messages = []
+
+    # Create five messages with distinct timestamps.
+    for number in range(1, 6):
+        message = await MessageService.send_message(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+            content=f"Message {number}",
+        )
+
+        message.created_at = datetime(
+            2026, 12, 5, 10, 30, number, tzinfo=UTC
+        )
+
+        await db_session.flush()
+        created_messages.append(message)
+
+    # Retrieve the newest two messages.
+    first_page = await MessageService.get_message_history(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        limit=2,
+    )
+
+    assert [message.id for message in first_page.messages] == [
+        created_messages[3].id,
+        created_messages[4].id,
+    ]
+    assert first_page.has_more is True
+    assert first_page.next_cursor is not None
+
+    # Retrieve the next two older messages.
+    second_page = await MessageService.get_message_history(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        limit=2,
+        cursor=first_page.next_cursor,
+    )
+
+    assert [message.id for message in second_page.messages] == [
+        created_messages[1].id,
+        created_messages[2].id,
+    ]
+    assert second_page.has_more is True
+    assert second_page.next_cursor is not None
+
+    # Retrieve the final remaining message.
+    third_page = await MessageService.get_message_history(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        limit=2,
+        cursor=second_page.next_cursor,
+    )
+
+    assert [message.id for message in third_page.messages] == [
+        created_messages[0].id,
+    ]
+    assert third_page.has_more is False
+    assert third_page.next_cursor is None
+
+async def test_message_history_handles_identical_timestamps(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300101",
+        bob_phone="+237699300102",
+        alice_username="timestamp_alice",
+        bob_username="timestamp_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    timestamp = datetime(2026, 12, 5, 10, 30, tzinfo=UTC)
+
+    messages = []
+
+    for number in range(1, 5):
+        message = Message(
+            id=uuid.UUID(int=number),
+            conversation_id=conversation_id,
+            sender_id=alice.id,
+            content=f"Message {number}",
+            created_at=timestamp,
+        )
+
+        db_session.add(message)
+        messages.append(message)
+
+    await db_session.flush()
+
+    first_page = await MessageService.get_message_history(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        limit=2,
+    )
+
+    assert [message.id for message in first_page.messages] == [
+        messages[2].id,
+        messages[3].id,
+    ]
+
+    assert first_page.has_more is True
+
+    second_page = await MessageService.get_message_history(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        limit=2,
+        cursor=first_page.next_cursor,
+    )
+
+    assert [message.id for message in second_page.messages] == [
+        messages[0].id,
+        messages[1].id,
+    ]
+
+    assert second_page.has_more is False
+    
+async def test_invalid_message_history_cursor_is_rejected(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300111",
+        bob_phone="+237699300112",
+        alice_username="cursor_alice",
+        bob_username="cursor_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    with pytest.raises(InvalidMessageError, match="Invalid message cursor"):
+        await MessageService.get_message_history(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+            cursor="invalid-cursor",
+        )
+
+async def test_non_member_cannot_retrieve_message_history(
+    api_client,
+    db_session,
+):
+    _, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300121",
+        bob_phone="+237699300122",
+        alice_username="history_owner",
+        bob_username="history_bob2",
+    )
+
+    charlie_data = await register_and_login(
+        api_client,
+        "+237699300123",
+        "history_charlie",
+    )
+
+    charlie = await db_session.get(
+        User,
+        uuid.UUID(charlie_data["id"]),
+    )
+
+    assert charlie is not None
+
+    with pytest.raises(ConversationAccessError):
+        await MessageService.get_message_history(
+            db_session,
+            conversation_id=conversation_id,
+            sender=charlie,
+        )
+
+async def test_former_member_cannot_retrieve_message_history(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300131",
+        bob_phone="+237699300132",
+        alice_username="former_alice",
+        bob_username="former_bob",
+    )
+
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}"
+    )
+
+    assert delete_response.status_code == 204
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    with pytest.raises(ConversationAccessError):
+        await MessageService.get_message_history(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+        )
+
+
+async def test_active_member_can_delete_own_message(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300201",
+        bob_phone="+237699300202",
+        alice_username="delete_alice",
+        bob_username="delete_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This message will be deleted.",
+    )
+
+    deleted_message = await MessageService.delete_message(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=message.id,
+        sender=alice,
+    )
+
+    assert deleted_message.id == message.id
+    assert deleted_message.deleted_at is not None
+
+    # Confirm the record still exists in PostgreSQL.
+    stored_message = await db_session.get(Message, message.id)
+
+    assert stored_message is not None
+    assert stored_message.deleted_at is not None
+
+
+async def test_member_cannot_delete_another_users_message(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300211",
+        bob_phone="+237699300212",
+        alice_username="owner_alice",
+        bob_username="owner_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    # Retrieve Bob using the username created by the helper.
+    from sqlalchemy import select
+
+    result = await db_session.execute(
+        select(User).where(User.username == "owner_bob")
+    )
+    bob = result.scalar_one()
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Alice's private message.",
+    )
+
+    with pytest.raises(MessageOwnershipError):
+        await MessageService.delete_message(
+            db_session,
+            conversation_id=conversation_id,
+            message_id=message.id,
+            sender=bob,
+        )
+
+
+async def test_non_member_cannot_delete_message(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300221",
+        bob_phone="+237699300222",
+        alice_username="delete_owner",
+        bob_username="delete_bob2",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    charlie_data = await register_and_login(
+        api_client,
+        "+237699300223",
+        "delete_charlie",
+    )
+
+    charlie = await db_session.get(
+        User,
+        uuid.UUID(charlie_data["id"]),
+    )
+    assert charlie is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="A message in Alice's conversation.",
+    )
+
+    with pytest.raises(ConversationAccessError):
+        await MessageService.delete_message(
+            db_session,
+            conversation_id=conversation_id,
+            message_id=message.id,
+            sender=charlie,
+        )
+
+
+async def test_former_member_cannot_delete_message(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300231",
+        bob_phone="+237699300232",
+        alice_username="former_delete_alice",
+        bob_username="former_delete_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="A message before leaving.",
+    )
+
+    response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}"
+    )
+    assert response.status_code == 204
+
+    with pytest.raises(ConversationAccessError):
+        await MessageService.delete_message(
+            db_session,
+            conversation_id=conversation_id,
+            message_id=message.id,
+            sender=alice,
+        )
+
+
+async def test_message_cannot_be_deleted_twice(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300241",
+        bob_phone="+237699300242",
+        alice_username="double_delete_alice",
+        bob_username="double_delete_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Delete me once.",
+    )
+
+    await MessageService.delete_message(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=message.id,
+        sender=alice,
+    )
+
+    with pytest.raises(MessageNotFoundError):
+        await MessageService.delete_message(
+            db_session,
+            conversation_id=conversation_id,
+            message_id=message.id,
+            sender=alice,
+        )
+
+
+async def test_cannot_reply_to_deleted_message(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300321",
+        bob_phone="+237699300322",
+        alice_username="deleted_reply_alice",
+        bob_username="deleted_reply_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    # Create the original message.
+    original_message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This message will be deleted.",
+    )
+
+    # Delete the original message.
+    await MessageService.delete_message(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=original_message.id,
+        sender=alice,
+    )
+
+    # Attempt to reply to the deleted message.
+    with pytest.raises(MessageNotFoundError):
+        await MessageService.send_message(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+            content="I am trying to reply to a deleted message.",
+            reply_to_message_id=original_message.id,
+        )
+
+
+async def test_existing_reply_hides_original_content_after_deletion(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300331",
+        bob_phone="+237699300332",
+        alice_username="reply_delete_alice",
+        bob_username="reply_delete_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    # Create the original message.
+    original_message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This original message will be deleted.",
+    )
+
+    # Create a reply to the original message.
+    reply = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This reply should remain visible.",
+        reply_to_message_id=original_message.id,
+    )
+
+    # Delete the original message after the reply exists.
+    await MessageService.delete_message(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=original_message.id,
+        sender=alice,
+    )
+
+    # Retrieve conversation history.
+    history = await MessageService.get_message_history(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+    )
+
+    # The original message should be excluded.
+    assert all(
+        message.id != original_message.id
+        for message in history.messages
+    )
+
+    # The reply should remain in history.
+    stored_reply = next(
+        message
+        for message in history.messages
+        if message.id == reply.id
+    )
+
+    assert stored_reply.content == "This reply should remain visible."
+
+    # The original message preview should be redacted.
+    assert stored_reply.reply_to_message is not None
+    assert stored_reply.reply_to_message.deleted_at is not None
+    assert stored_reply.reply_to_message.content is None
+

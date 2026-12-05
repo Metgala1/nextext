@@ -7,6 +7,7 @@ from app.api.auth import router as auth_router
 from app.api.contacts import router as contacts_router
 from app.api.conversations import router as conversations_router
 from app.api.health import router as health_router
+from app.api.messages import router as messages_router
 from app.api.users import router as users_router
 from app.core.config import settings
 from app.db.database import engine
@@ -59,5 +60,10 @@ app.include_router(
 
 app.include_router(
     conversations_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    messages_router,
     prefix="/api/v1",
 )

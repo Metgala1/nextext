@@ -14,7 +14,7 @@ type ConversationMenuProps = {
   onSearch: () => void;
   onToggleMute: () => void;
   onClearConversation: () => void;
-  onBlockContact: () => void;
+  onDeleteConversation: () => void;
   isMuted: boolean;
   isBlocked: boolean;
   onToggleBlock: () => void;
@@ -25,7 +25,7 @@ export default function ConversationMenu({
   onSearch,
   onToggleMute,
   onClearConversation,
-  onBlockContact,
+  onDeleteConversation,
   isMuted,
   isBlocked,
   onToggleBlock,
@@ -66,10 +66,7 @@ export default function ConversationMenu({
         {isMuted ? "Unmute notifications" : "Mute notifications"}
       </button>
 
-      <div
-        role="separator"
-        className="my-2 border-t border-border"
-      />
+      <div role="separator" className="my-2 border-t border-border" />
 
       <button
         type="button"
@@ -81,17 +78,27 @@ export default function ConversationMenu({
         Clear conversation
       </button>
 
-     <button
+      <button
+        type="button"
+        role="menuitem"
+        onClick={onDeleteConversation}
+        className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm text-red-500 transition-colors hover:bg-surface-elevated"
+      >
+        <Trash2 size={17} aria-hidden="true" />
+        Delete conversation
+      </button>
+
+      <button
         type="button"
         role="menuitem"
         onClick={onToggleBlock}
         className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm transition-colors hover:bg-surface-elevated ${
-            isBlocked ? "text-foreground" : "text-red-500"
+          isBlocked ? "text-foreground" : "text-red-500"
         }`}
-        >
+      >
         <Ban size={17} aria-hidden="true" />
         {isBlocked ? "Unblock contact" : "Block contact"}
-    </button>
+      </button>
     </div>
   );
 }

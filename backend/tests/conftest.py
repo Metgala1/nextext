@@ -46,7 +46,11 @@ async def db_session():
 @pytest.fixture
 async def api_client(db_session):
     async def override_get_db():
-        yield db_session
+        async with TestSessionLocal(
+            bind=db_session.bind,
+            join_transaction_mode="create_savepoint",
+        ) as session:
+            yield session
 
     app.dependency_overrides[get_db] = override_get_db
 

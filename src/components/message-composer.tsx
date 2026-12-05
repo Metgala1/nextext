@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Message } from "@/data/messages";
 
 type MessageComposerProps = {
-  onSend: (text: string) => void;
+  onSend: (text: string) => Promise<void>;
   disabled?: boolean;
   replyingTo?: Message | null;
   onCancelReply?: () => void;
@@ -50,19 +50,24 @@ export default function MessageComposer({
     }
   }, [editingMessage]);
 
-  function handleSend() {
-    const trimmedMessage = draft.trim();
+async function handleSend() {
+  const trimmedMessage = draft.trim();
 
-    if (!trimmedMessage) return;
+  if (!trimmedMessage) return;
 
-    if (editingMessage) {
-      onSaveEdit(editingMessage.id, trimmedMessage);
-    } else {
-      onSend(trimmedMessage);
-    }
-
+  if (editingMessage) {
+    onSaveEdit(editingMessage.id, trimmedMessage);
     setDraft("");
+    return;
   }
+
+  try {
+    await onSend(trimmedMessage);
+    setDraft("");
+  } catch (error) {
+    console.error("Failed to send message:", error);
+  }
+}
 
   // Cancelling an edit also clears the text that was loaded into the input.
   function handleCancelEdit() {

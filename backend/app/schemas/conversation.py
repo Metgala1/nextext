@@ -40,3 +40,14 @@ class DirectConversationResponse(BaseModel):
     created_at: datetime
     participants: list[ConversationParticipantResponse]
     is_new: bool
+
+class UserConversationResponse(BaseModel):
+    id: uuid.UUID
+    type: Literal["direct", "group"]
+    title: str | None
+    created_by_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+    participants: list[ConversationParticipantResponse]
+
+    model_config = ConfigDict(from_attributes=True)

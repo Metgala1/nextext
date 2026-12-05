@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.conversation import Conversation
+from app.models.conversation_member import ConversationMember
 
 
 class ConversationRepository:
@@ -20,6 +21,47 @@ class ConversationRepository:
                 Conversation.type == "direct",
                 Conversation.user_low_id == user_low_id,
                 Conversation.user_high_id == user_high_id,
+            )
+        )
+
+        return result.scalar_one_or_none()
+    
+    @staticmethod
+    async def get_user_conversations(
+        db: AsyncSession,
+        user_id: uuid.UUID,
+    ) -> list[Conversation]:
+        result = await db.execute(
+            select(Conversation)
+            .join(
+                ConversationMember,
+                ConversationMember.conversation_id == Conversation.id,
+            )
+            .where(
+                ConversationMember.user_id == user_id,
+                ConversationMember.left_at.is_(None),
+            )
+            .order_by(Conversation.updated_at.desc())
+        )
+
+        return list(result.scalars().all())
+    
+    @staticmethod
+    async def get_user_conversation(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> Conversation | None:
+        result = await db.execute(
+            select(Conversation)
+            .join(
+                ConversationMember,
+                ConversationMember.conversation_id == Conversation.id,
+            )
+            .where(
+                Conversation.id == conversation_id,
+                ConversationMember.user_id == user_id,
+                ConversationMember.left_at.is_(None),
             )
         )
 

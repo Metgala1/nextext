@@ -86,11 +86,13 @@ class ConversationMemberRepository:
     async def get_participants_for_conversations(
         db: AsyncSession,
         conversation_ids: list[uuid.UUID],
+        *,
+        include_left: bool = False,
     ):
         if not conversation_ids:
             return []
 
-        result = await db.execute(
+        query = (
             select(
                 ConversationMember.conversation_id,
                 User.id,
@@ -103,10 +105,16 @@ class ConversationMemberRepository:
             )
             .where(
                 ConversationMember.conversation_id.in_(conversation_ids),
-                ConversationMember.left_at.is_(None),
                 User.is_active.is_(True),
             )
             .order_by(User.username)
         )
+
+        if not include_left:
+            query = query.where(
+                ConversationMember.left_at.is_(None),
+            )
+
+        result = await db.execute(query)
 
         return result.all()

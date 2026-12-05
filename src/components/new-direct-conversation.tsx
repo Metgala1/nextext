@@ -1,9 +1,10 @@
-import type { ConversationParticipant } from "@/data/conversation";
+
+import type { ContactResponse } from "@/lib/contacts-api";
 
 type NewDirectConversationDialogProps = {
-  contacts: ConversationParticipant[];
+  contacts: ContactResponse[];
   onClose: () => void;
-  onSelectContact: (contactId: string) => void;
+  onSelectContact: (contactUserId: string) => void;
 };
 
 export default function NewDirectConversationDialog({
@@ -11,6 +12,20 @@ export default function NewDirectConversationDialog({
   onClose,
   onSelectContact,
 }: NewDirectConversationDialogProps) {
+  function getContactName(contact: ContactResponse) {
+    return contact.display_name?.trim() || contact.username;
+  }
+
+  function getInitials(name: string) {
+    return name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part.charAt(0))
+      .join("")
+      .toUpperCase();
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div
@@ -44,22 +59,26 @@ export default function NewDirectConversationDialog({
         </div>
 
         <div className="max-h-80 space-y-1 overflow-y-auto">
-          {contacts.map((contact) => (
-            <button
-              key={contact.id}
-              type="button"
-              onClick={() => onSelectContact(contact.id)}
-              className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition-colors hover:bg-surface-elevated"
-            >
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-sm font-semibold text-foreground">
-                {contact.initials}
-              </div>
+          {contacts.map((contact) => {
+            const name = getContactName(contact);
 
-              <span className="flex-1 truncate text-sm font-medium text-foreground">
-                {contact.name}
-              </span>
-            </button>
-          ))}
+            return (
+              <button
+                key={contact.id}
+                type="button"
+                onClick={() => onSelectContact(contact.contact_user_id)}
+                className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition-colors hover:bg-surface-elevated"
+              >
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-sm font-semibold text-foreground">
+                  {getInitials(name)}
+                </div>
+
+                <span className="flex-1 truncate text-sm font-medium text-foreground">
+                  {name}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>
