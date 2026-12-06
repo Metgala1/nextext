@@ -3,12 +3,14 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     Text,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -68,6 +70,13 @@ class Message(Base):
         ondelete="SET NULL",
     ),
     nullable=True,
+    )
+    
+    is_forwarded: Mapped[bool] = mapped_column(
+    Boolean,
+    default=False,
+    server_default=false(),
+    nullable=False,
     )
     
     reply_to_message: Mapped[Message | None] = relationship(

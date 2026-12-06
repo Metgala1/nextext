@@ -65,7 +65,7 @@ class ConversationService:
             [requester.id, contact_user.id]
         )
 
-        # 5. Return the existing conversation if one already exists.
+        # 5. Find an existing direct conversation.
         existing = await ConversationRepository.get_direct_by_pair(
             db,
             user_low_id,
@@ -75,6 +75,8 @@ class ConversationService:
         participants = [requester, contact_user]
 
         if existing is not None:
+            # Explicitly starting a conversation from Contacts
+            # restores the requester's membership only.
             await ConversationMemberRepository.restore_membership(
                 db,
                 existing.id,
@@ -123,6 +125,8 @@ class ConversationService:
                 )
 
                 if existing is not None:
+                    # The requester explicitly initiated this conversation,
+                    # so restore their membership.
                     await ConversationMemberRepository.restore_membership(
                         db,
                         existing.id,
@@ -132,6 +136,44 @@ class ConversationService:
                     return existing, participants, False
 
             raise
+
+    @staticmethod
+    async def restore_direct_memberships(
+        db: AsyncSession,
+        conversation: Conversation,
+    ) -> None:
+
+        # 1. This operation is only valid for direct conversations.
+        if conversation.type != "direct":
+            raise ValueError(
+                "Membership restoration is only supported "
+                "for direct conversations."
+            )
+
+        # 2. Retrieve the two participants from the conversation.
+        participant_ids = [
+            conversation.user_low_id,
+            conversation.user_high_id,
+        ]
+
+        # 3. Restore both existing membership records.
+        for user_id in participant_ids:
+            if user_id is None:
+                raise RuntimeError(
+                    "Direct conversation has an invalid participant."
+                )
+
+            restored = await ConversationMemberRepository.restore_membership(
+                db,
+                conversation.id,
+                user_id,
+            )
+
+            if not restored:
+                raise RuntimeError(
+                    "A direct conversation participant "
+                    "has no membership record."
+                )
 
     @staticmethod
     async def get_user_conversations(

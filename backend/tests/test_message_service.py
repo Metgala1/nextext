@@ -5,6 +5,9 @@ import pytest
 
 from app.models.message import Message
 from app.models.user import User
+from app.repositories.conversation_member_repository import (
+    ConversationMemberRepository,
+)
 from app.services.message_service import (
     ConversationAccessError,
     InvalidMessageError,
@@ -233,7 +236,7 @@ async def test_non_member_cannot_send_message(api_client, db_session):
             content="I am not a member.",
         )
 
-async def test_former_member_cannot_send_message(api_client, db_session):
+async def test_former_member_can_send_message(api_client, db_session):
     # 1. Alice creates a conversation with Bob.
     alice_data = await register_and_login(
         api_client,
@@ -278,14 +281,39 @@ async def test_former_member_cannot_send_message(api_client, db_session):
 
     assert alice is not None
 
-    # 4. Alice attempts to send a message after leaving.
-    with pytest.raises(ConversationAccessError):
-        await MessageService.send_message(
+    # 4. Alice sends a message after leaving.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="I'm back!",
+    )
+
+    # 5. Sending should succeed.
+    assert message.content == "I'm back!"
+    assert message.sender_id == alice.id
+    assert message.conversation_id == conversation_id
+    alice_membership = (
+        await ConversationMemberRepository.get_membership(
             db_session,
-            conversation_id=conversation_id,
-            sender=alice,
-            content="I'm no longer a member.",
+            conversation_id,
+            alice.id,
         )
+    )
+
+    bob_membership = (
+        await ConversationMemberRepository.get_membership(
+            db_session,
+            conversation_id,
+            uuid.UUID(bob_data["id"]),
+        )
+    )
+
+    assert alice_membership is not None
+    assert alice_membership.left_at is None
+
+    assert bob_membership is not None
+    assert bob_membership.left_at is None
 
 @pytest.mark.parametrize(
     "content",

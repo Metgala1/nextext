@@ -25,6 +25,7 @@ from app.services.user_service import (
     PhoneNumberAlreadyRegisteredError,
     UsernameAlreadyTakenError,
 )
+from app.websockets.connection_manager import manager
 
 router = APIRouter(
     prefix="/auth",
@@ -137,6 +138,8 @@ async def login(
                 db,
                 verification_id=request.verification_id,
             )
+         # Close the previous authenticated WebSocket after commit.
+        await manager.close_user_connection(result["user"].id)
 
         response.set_cookie(
             key="nextext_session",
@@ -180,6 +183,7 @@ async def logout(
     await SessionRepository.revoke(db, current_session)
     await db.commit()
 
+    await manager.close_user_connection(current_session.user_id)
     response.delete_cookie(
         key="nextext_session",
         path="/api/v1",

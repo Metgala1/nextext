@@ -118,3 +118,18 @@ class ConversationMemberRepository:
         result = await db.execute(query)
 
         return result.all()
+    
+    @staticmethod
+    async def get_membership(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> ConversationMember | None:
+        result = await db.execute(
+            select(ConversationMember).where(
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.user_id == user_id,
+            )
+        )
+
+        return result.scalar_one_or_none()

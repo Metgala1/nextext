@@ -1,7 +1,8 @@
 
 from datetime import UTC, datetime
+from uuid import UUID
 
-from fastapi import Cookie, Depends, HTTPException
+from fastapi import Cookie, Depends, HTTPException, WebSocket
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_session_token
@@ -66,3 +67,65 @@ async def get_current_user(
         )
 
     return user
+
+async def get_current_websocket_user(
+    websocket: WebSocket,
+    db: AsyncSession,
+) -> User | None:
+    authentication = await get_current_websocket_auth(
+        websocket=websocket,
+        db=db,
+    )
+
+    if authentication is None:
+        return None
+
+    user, _session = authentication
+
+    return user
+    
+async def get_current_websocket_auth(
+    websocket: WebSocket,
+    db: AsyncSession
+) -> tuple[User, Session] | None:
+    try:
+        session = await get_current_session(
+            nextext_session=websocket.cookies.get("nextext_session"),
+            db=db
+        )
+        
+        user = await get_current_user(
+            session=session,
+            db=db
+        )
+        
+        return user, session
+    
+    except HTTPException:
+        return None
+    
+async def is_websocket_session_valid(
+    db: AsyncSession,
+    user_id: UUID,
+    session_id: UUID,
+) -> bool:
+    active_session = await SessionRepository.get_unrevoked_by_user_id(
+        db,
+        user_id,
+    )
+
+    if active_session is None:
+        return False
+
+    if active_session.id != session_id:
+        return False
+
+    if active_session.expires_at <= datetime.now(UTC):
+        return False
+
+    user = await UserRepository.get_by_id(
+        db,
+        user_id,
+    )
+
+    return user is not None and user.is_active

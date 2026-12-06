@@ -19,12 +19,14 @@ class MessageRepository:
         sender_id: uuid.UUID,
         content: str | None,
         reply_to_message_id: uuid.UUID | None = None,
+        is_forwarded: bool = False,
     ) -> Message:
         message = Message(
             conversation_id=conversation_id,
             sender_id=sender_id,
             content=content,
             reply_to_message_id=reply_to_message_id,
+            is_forwarded=is_forwarded,
         )
 
         db.add(message)
@@ -32,7 +34,7 @@ class MessageRepository:
         await db.refresh(message)
 
         return message
-
+    
     @staticmethod
     async def get_by_id(
         db: AsyncSession,
