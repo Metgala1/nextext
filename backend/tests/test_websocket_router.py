@@ -324,3 +324,187 @@ def test_broadcast_conversation_event_syncs_before_broadcast(
             },
         ),
     ]
+
+
+def test_authorized_user_can_broadcast_typing_events(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    user = SimpleNamespace(id=uuid4())
+    session = SimpleNamespace(id=uuid4())
+    conversation_id = uuid4()
+
+    async def fake_auth(websocket, db):
+        return user, session
+
+    async def fake_get_user_conversation(db, conversation_id, user_id):
+        return SimpleNamespace(id=conversation_id)
+
+    broadcast_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "get_current_websocket_auth",
+        fake_auth,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ConversationRepository,
+        "get_user_conversation",
+        fake_get_user_conversation,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "broadcast_conversation_event",
+        broadcast_mock,
+    )
+
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/ws",
+        headers={"origin": "http://localhost:3000"},
+    ) as websocket:
+        # Join the conversation first.
+        websocket.send_json({
+            "event": "conversation.join",
+            "conversation_id": str(conversation_id),
+        })
+
+        response = websocket.receive_json()
+
+        assert response["event"] == "conversation.joined"
+
+        # Start typing.
+        websocket.send_json({
+            "event": "typing.start",
+            "conversation_id": str(conversation_id),
+        })
+
+        # Stop typing.
+        websocket.send_json({
+            "event": "typing.stop",
+            "conversation_id": str(conversation_id),
+        })
+
+    assert broadcast_mock.await_count == 2
+
+    start_call, stop_call = broadcast_mock.await_args_list
+
+    assert start_call.kwargs["conversation_id"] == conversation_id
+    assert start_call.kwargs["exclude_user_id"] == user.id
+    assert start_call.kwargs["payload"]["event"] == "typing.started"
+    assert start_call.kwargs["payload"]["user_id"] == str(user.id)
+
+    assert stop_call.kwargs["conversation_id"] == conversation_id
+    assert stop_call.kwargs["exclude_user_id"] == user.id
+    assert stop_call.kwargs["payload"]["event"] == "typing.stopped"
+    assert stop_call.kwargs["payload"]["user_id"] == str(user.id)
+    
+
+def test_unauthorized_user_cannot_broadcast_typing_events(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    user = SimpleNamespace(id=uuid4())
+    session = SimpleNamespace(id=uuid4())
+    conversation_id = uuid4()
+
+    async def fake_auth(websocket, db):
+        return user, session
+
+    async def fake_get_user_conversation(db, conversation_id, user_id):
+        return None
+
+    broadcast_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "get_current_websocket_auth",
+        fake_auth,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ConversationRepository,
+        "get_user_conversation",
+        fake_get_user_conversation,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "broadcast_conversation_event",
+        broadcast_mock,
+    )
+
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/ws",
+        headers={"origin": "http://localhost:3000"},
+    ) as websocket:
+        websocket.send_json({
+            "event": "typing.start",
+            "conversation_id": str(conversation_id),
+        })
+
+        response = websocket.receive_json()
+
+        assert response["event"] == "error"
+        assert response["code"] == "conversation_access_denied"
+
+    broadcast_mock.assert_not_awaited()
+
+
+def test_member_cannot_broadcast_typing_without_joining_room(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    user = SimpleNamespace(id=uuid4())
+    session = SimpleNamespace(id=uuid4())
+    conversation_id = uuid4()
+
+    async def fake_auth(websocket, db):
+        return user, session
+
+    async def fake_get_user_conversation(db, conversation_id, user_id):
+        return SimpleNamespace(id=conversation_id)
+
+    broadcast_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "get_current_websocket_auth",
+        fake_auth,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ConversationRepository,
+        "get_user_conversation",
+        fake_get_user_conversation,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "broadcast_conversation_event",
+        broadcast_mock,
+    )
+
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/ws",
+        headers={"origin": "http://localhost:3000"},
+    ) as websocket:
+        websocket.send_json({
+            "event": "typing.start",
+            "conversation_id": str(conversation_id),
+        })
+
+        response = websocket.receive_json()
+
+        assert response["event"] == "error"
+        assert response["code"] == "conversation_not_joined"
+
+    broadcast_mock.assert_not_awaited()
+

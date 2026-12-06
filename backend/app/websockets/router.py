@@ -74,7 +74,14 @@ async def handle_room_event(
 ) -> None:
     event = payload.get("event")
 
-    if event not in ("conversation.join", "conversation.leave"):
+    supported_events = (
+        "conversation.join",
+        "conversation.leave",
+        "typing.start",
+        "typing.stop",
+    )
+
+    if event not in supported_events:
         await websocket.send_json({
             "event": "error",
             "code": "unsupported_event",
@@ -124,6 +131,47 @@ async def handle_room_event(
             "conversation_id": str(conversation_id),
         })
 
+    elif event in ("typing.start", "typing.stop"):
+        # The user must already belong to this active conversation.
+        async with AsyncSessionLocal() as db:
+            conversation = (
+                await ConversationRepository.get_user_conversation(
+                    db=db,
+                    conversation_id=conversation_id,
+                    user_id=user_id,
+                )
+            )
+
+        if conversation is None:
+            await websocket.send_json({
+                "event": "error",
+                "code": "conversation_access_denied",
+            })
+            return
+
+        # The user must also have joined the WebSocket room.
+        if user_id not in manager.active_rooms.get(conversation_id, set()):
+            await websocket.send_json({
+                "event": "error",
+                "code": "conversation_not_joined",
+            })
+            return
+
+        outgoing_event = (
+            "typing.started"
+            if event == "typing.start"
+            else "typing.stopped"
+        )
+
+        await broadcast_conversation_event(
+            conversation_id=conversation_id,
+            payload={
+                "event": outgoing_event,
+                "conversation_id": str(conversation_id),
+                "user_id": str(user_id),
+            },
+            exclude_user_id=user_id,
+        )
 
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
