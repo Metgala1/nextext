@@ -1,8 +1,10 @@
 import uuid
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 from sqlalchemy import select
 
+import app.api.messages as messages_api
 from app.models.conversation import Conversation
 from app.models.conversation_member import ConversationMember
 from app.models.message import Message
@@ -68,7 +70,14 @@ async def register_and_login(api_client, phone_number: str, username: str):
     await login_user(api_client, phone_number)
     return user
 
-async def test_user_can_send_message(api_client, db_session):
+async def test_user_can_send_message(api_client, db_session, monkeypatch):
+    broadcast_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        messages_api,
+        "broadcast_conversation_event",
+        broadcast_mock,
+    )
     alice = await register_and_login(
         api_client,
         "+237699300001",
@@ -124,6 +133,77 @@ async def test_user_can_send_message(api_client, db_session):
     assert saved_message.content == "Hey Bob! How are you?"
     assert str(saved_message.sender_id) == alice["id"]
     
+    broadcast_mock.assert_awaited_once()
+
+    broadcast_kwargs = broadcast_mock.await_args.kwargs
+
+    assert broadcast_kwargs["conversation_id"] == uuid.UUID(conversation_id)
+    assert broadcast_kwargs["exclude_user_id"] == uuid.UUID(alice["id"])
+
+    payload = broadcast_kwargs["payload"]
+
+    assert payload["event"] == "message.created"
+    assert payload["conversation_id"] == conversation_id
+    assert payload["message"]["id"] == message_data["id"]
+    assert payload["message"]["content"] == "Hey Bob! How are you?"
+
+async def test_message_succeeds_when_broadcast_fails(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    alice = await register_and_login(
+        api_client,
+        "+237699300011",
+        "message_failure_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300012",
+        "message_failure_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300012"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+
+    conversation_id = conversation_response.json()["id"]
+
+    broadcast_mock = AsyncMock(
+        side_effect=RuntimeError("WebSocket unavailable")
+    )
+
+    monkeypatch.setattr(
+        messages_api,
+        "broadcast_conversation_event",
+        broadcast_mock,
+    )
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This message must survive."},
+    )
+
+    assert response.status_code == 201
+    broadcast_mock.assert_awaited_once()
+
+    message_id = uuid.UUID(response.json()["id"])
+
+    saved_message = await db_session.scalar(
+        select(Message).where(Message.id == message_id)
+    )
+
+    assert saved_message is not None
+    assert saved_message.content == "This message must survive."
+    assert str(saved_message.sender_id) == alice["id"]
+
 async def test_unauthenticated_user_cannot_send_message(api_client):
     response = await api_client.post(
         f"/api/v1/conversations/{uuid.uuid4()}/messages",

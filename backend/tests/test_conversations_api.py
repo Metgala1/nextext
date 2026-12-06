@@ -1,4 +1,6 @@
 
+from uuid import UUID
+
 from sqlalchemy import func, select, update
 
 from app.models.conversation_member import ConversationMember
@@ -969,7 +971,6 @@ async def test_user_can_reopen_deleted_direct_conversation(
     assert membership_count == 2
 
 
-from uuid import UUID
 
 
 async def test_get_active_member_ids_excludes_inactive_members(

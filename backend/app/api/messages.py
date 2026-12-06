@@ -1,4 +1,5 @@
 
+import logging
 import uuid
 from typing import Literal
 
@@ -27,11 +28,14 @@ from app.services.message_service import (
     MessageService,
     PinPermissionError,
 )
+from app.websockets.router import broadcast_conversation_event
 
 router = APIRouter(
     prefix="/conversations",
     tags=["Messages"],
 )
+
+logger = logging.getLogger(__name__)
 
 starred_router = APIRouter(prefix="/messages", tags=["Messages"])
 
@@ -58,7 +62,25 @@ async def send_message(
 
         await db.commit()
 
-        return message
+        response = MessageResponse.model_validate(message)
+
+        try:
+            await broadcast_conversation_event(
+                conversation_id=conversation_id,
+                payload={
+                    "event": "message.created",
+                    "conversation_id": str(conversation_id),
+                    "message": response.model_dump(mode="json"),
+                },
+                exclude_user_id=current_user.id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to broadcast message %s",
+                message.id,
+            )
+
+        return response
 
     except ConversationAccessError as error:
         await db.rollback()
