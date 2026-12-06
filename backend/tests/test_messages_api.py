@@ -3,6 +3,8 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from app.models.conversation import Conversation
+from app.models.conversation_member import ConversationMember
 from app.models.message import Message
 
 
@@ -176,7 +178,9 @@ async def test_non_member_cannot_send_message(api_client):
 
     assert response.status_code == 404
     
-async def test_former_member_cannot_send_message(api_client):
+async def test_former_member_can_send_message_and_rejoin_conversation(
+    api_client,
+):
     # 1. Alice creates a conversation with Bob.
     await register_and_login(
         api_client,
@@ -213,13 +217,15 @@ async def test_former_member_cannot_send_message(api_client):
 
     assert delete_response.status_code == 204
 
-    # 3. Alice tries to send a message after leaving.
+    # 3. Alice sends a new message after leaving.
     response = await api_client.post(
         f"/api/v1/conversations/{conversation_id}/messages",
-        json={"content": "Can I still send this?"},
+        json={"content": "I'm back!"},
     )
 
-    assert response.status_code == 404
+    # Sending should succeed and restore both direct memberships.
+    assert response.status_code == 201
+    assert response.json()["content"] == "I'm back!"
     
 async def test_message_with_only_whitespace_is_rejected(
     api_client,
@@ -356,7 +362,7 @@ async def test_user_can_send_reply_to_message(api_client):
 async def test_user_cannot_reply_to_message_in_another_conversation(
     api_client,
 ):
-    alice, first_conversation_id = await create_message_conversation(
+    _alice, first_conversation_id = await create_message_conversation(
         api_client,
         alice_phone="+237699300411",
         bob_phone="+237699300412",
@@ -1124,3 +1130,1681 @@ async def test_deleted_message_cannot_be_deleted_again(api_client):
     )
 
     assert second_delete.status_code == 404
+
+async def test_user_can_forward_message_to_contact(api_client, db_session):
+    alice = await register_and_login(
+        api_client,
+        "+237699300201",
+        "forward_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300202",
+        "forward_bob",
+    )
+
+    carol = await register_user(
+        api_client,
+        "+237699300203",
+        "forward_carol",
+    )
+
+    # Alice adds Bob and Carol to her contacts.
+    for phone_number in ["+237699300202", "+237699300203"]:
+        response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert response.status_code == 201
+
+    # Alice creates a direct conversation with Bob.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    source_conversation_id = conversation_response.json()["id"]
+
+    # Alice sends the original message.
+    original_response = await api_client.post(
+        f"/api/v1/conversations/{source_conversation_id}/messages",
+        json={"content": "This is an important update."},
+    )
+    assert original_response.status_code == 201
+
+    original_message = original_response.json()
+
+    # Alice forwards the message to Carol.
+    forward_response = await api_client.post(
+        (
+            f"/api/v1/conversations/{source_conversation_id}"
+            f"/messages/{original_message['id']}/forward"
+        ),
+        json={"destination_user_id": carol["id"]},
+    )
+
+    assert forward_response.status_code == 201
+
+    forwarded_message = forward_response.json()
+
+    # The forwarded message is an independent copy.
+    assert forwarded_message["id"] != original_message["id"]
+    assert forwarded_message["conversation_id"] != source_conversation_id
+    assert forwarded_message["sender_id"] == alice["id"]
+    assert forwarded_message["content"] == original_message["content"]
+    assert forwarded_message["is_forwarded"] is True
+
+    # The original message remains unchanged.
+    saved_original = await db_session.get(
+        Message,
+        uuid.UUID(original_message["id"]),
+    )
+
+    assert saved_original is not None
+    assert saved_original.is_forwarded is False
+    assert saved_original.content == "This is an important update."
+
+    # The forwarded copy is persisted independently.
+    saved_forwarded = await db_session.get(
+        Message,
+        uuid.UUID(forwarded_message["id"]),
+    )
+
+    assert saved_forwarded is not None
+    assert saved_forwarded.is_forwarded is True
+    assert saved_forwarded.conversation_id != saved_original.conversation_id
+    
+async def test_forwarding_reuses_existing_direct_conversation(api_client):
+    alice = await register_and_login(
+        api_client,
+        "+237699300301",
+        "reuse_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300302",
+        "reuse_bob",
+    )
+
+    carol = await register_user(
+        api_client,
+        "+237699300303",
+        "reuse_carol",
+    )
+
+    # Alice adds Bob and Carol to her contacts.
+    for phone_number in ["+237699300302", "+237699300303"]:
+        response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert response.status_code == 201
+
+    # Create Alice-Bob source conversation.
+    source_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert source_response.status_code == 200
+
+    source_conversation_id = source_response.json()["id"]
+
+    # Create Alice-Carol destination conversation beforehand.
+    destination_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": carol["id"]},
+    )
+    assert destination_response.status_code == 200
+
+    existing_destination_id = destination_response.json()["id"]
+
+    # Send original message to Bob.
+    original_response = await api_client.post(
+        f"/api/v1/conversations/{source_conversation_id}/messages",
+        json={"content": "This message should reach Carol too."},
+    )
+    assert original_response.status_code == 201
+
+    original_message = original_response.json()
+
+    # Forward the message to Carol.
+    forward_response = await api_client.post(
+        (
+            f"/api/v1/conversations/{source_conversation_id}"
+            f"/messages/{original_message['id']}/forward"
+        ),
+        json={"destination_user_id": carol["id"]},
+    )
+
+    assert forward_response.status_code == 201
+
+    forwarded_message = forward_response.json()
+
+    # Forwarding must reuse the existing conversation.
+    assert forwarded_message["conversation_id"] == existing_destination_id
+
+    # The forwarded message is still a separate message.
+    assert forwarded_message["id"] != original_message["id"]
+    assert forwarded_message["sender_id"] == alice["id"]
+    assert forwarded_message["content"] == original_message["content"]
+    assert forwarded_message["is_forwarded"] is True
+
+async def test_user_cannot_forward_message_to_non_contact(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300401",
+        "restricted_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300402",
+        "restricted_bob",
+    )
+
+    carol = await register_user(
+        api_client,
+        "+237699300403",
+        "restricted_carol",
+    )
+
+    # Alice adds Bob, but NOT Carol, to her contacts.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300402"},
+    )
+    assert contact_response.status_code == 201
+
+    # Alice creates a conversation with Bob.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    # Alice sends Bob a message.
+    original_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "A private message."},
+    )
+    assert original_response.status_code == 201
+
+    original_message = original_response.json()
+
+    # Alice attempts to forward it to Carol, who isn't her contact.
+    forward_response = await api_client.post(
+        (
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{original_message['id']}/forward"
+        ),
+        json={"destination_user_id": carol["id"]},
+    )
+
+    assert forward_response.status_code == 403
+    
+async def test_user_cannot_forward_deleted_message(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300501",
+        "deleted_forward_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300502",
+        "deleted_forward_bob",
+    )
+
+    carol = await register_user(
+        api_client,
+        "+237699300503",
+        "deleted_forward_carol",
+    )
+
+    # Alice adds Bob and Carol to her contacts.
+    for phone_number in ["+237699300502", "+237699300503"]:
+        response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert response.status_code == 201
+
+    # Create the source conversation with Bob.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    # Alice sends a message.
+    original_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This message will be deleted."},
+    )
+    assert original_response.status_code == 201
+
+    original_message = original_response.json()
+
+    # Alice deletes her message.
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}"
+        f"/messages/{original_message['id']}"
+    )
+    assert delete_response.status_code == 204
+
+    # Alice attempts to forward the deleted message to Carol.
+    forward_response = await api_client.post(
+        (
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{original_message['id']}/forward"
+        ),
+        json={"destination_user_id": carol["id"]},
+    )
+
+    assert forward_response.status_code == 404
+    
+async def test_user_cannot_forward_message_from_inaccessible_conversation(
+    api_client,
+):
+    await register_and_login(
+        api_client,
+        "+237699300601",
+        "inaccessible_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300602",
+        "inaccessible_bob",
+    )
+
+    carol = await register_user(
+        api_client,
+        "+237699300603",
+        "inaccessible_carol",
+    )
+
+    # Switch to Bob's account.
+    await login_user(api_client, "+237699300602")
+
+    # Bob adds Carol as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300603"},
+    )
+    assert contact_response.status_code == 201
+
+    # Bob creates a conversation with Carol.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": carol["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    # Bob sends a message in that conversation.
+    original_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This conversation is private."},
+    )
+    assert original_response.status_code == 201
+
+    original_message = original_response.json()
+
+    # Switch back to Alice, who isn't a member of this conversation.
+    await login_user(api_client, "+237699300601")
+
+    forward_response = await api_client.post(
+        (
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{original_message['id']}/forward"
+        ),
+        json={"destination_user_id": bob["id"]},
+    )
+
+    assert forward_response.status_code == 404
+
+async def test_forwarding_restores_destination_memberships(
+    api_client,
+    db_session,
+):
+    alice = await register_and_login(
+        api_client,
+        "+237699300701",
+        "restore_forward_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300702",
+        "restore_forward_bob",
+    )
+
+    carol = await register_user(
+        api_client,
+        "+237699300703",
+        "restore_forward_carol",
+    )
+
+    # Alice adds Bob and Carol to her contacts.
+    for phone_number in ["+237699300702", "+237699300703"]:
+        response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert response.status_code == 201
+
+    # Create Alice-Bob source conversation.
+    source_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert source_response.status_code == 200
+
+    source_conversation_id = source_response.json()["id"]
+
+    # Create Alice-Carol destination conversation.
+    destination_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": carol["id"]},
+    )
+    assert destination_response.status_code == 200
+
+    destination_conversation_id = destination_response.json()["id"]
+
+    # Alice deletes the destination conversation for herself.
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{destination_conversation_id}",
+    )
+    assert delete_response.status_code == 204
+
+    # Alice sends Bob a message.
+    original_response = await api_client.post(
+        f"/api/v1/conversations/{source_conversation_id}/messages",
+        json={"content": "Please forward this to Carol."},
+    )
+    assert original_response.status_code == 201
+
+    original_message = original_response.json()
+
+    # Alice forwards the message to Carol.
+    forward_response = await api_client.post(
+        (
+            f"/api/v1/conversations/{source_conversation_id}"
+            f"/messages/{original_message['id']}/forward"
+        ),
+        json={"destination_user_id": carol["id"]},
+    )
+
+    assert forward_response.status_code == 201
+
+    forwarded_message = forward_response.json()
+
+    # The existing destination conversation must be reused.
+    assert forwarded_message["conversation_id"] == destination_conversation_id
+    assert forwarded_message["is_forwarded"] is True
+
+    # Verify Alice's and Carol's memberships are both active again.
+    alice_membership = await db_session.scalar(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id
+            == uuid.UUID(destination_conversation_id),
+            ConversationMember.user_id == uuid.UUID(alice["id"]),
+        )
+    )
+
+    carol_membership = await db_session.scalar(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id
+            == uuid.UUID(destination_conversation_id),
+            ConversationMember.user_id == uuid.UUID(carol["id"]),
+        )
+    )
+
+    assert alice_membership is not None
+    assert alice_membership.left_at is None
+
+    assert carol_membership is not None
+    assert carol_membership.left_at is None
+
+
+async def test_user_can_star_and_unstar_message(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300101",
+        "star_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300102",
+        "star_bob",
+    )
+
+    # Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300102"},
+    )
+    assert contact_response.status_code == 201
+
+    # Alice opens a direct conversation with Bob.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    # Alice sends a message.
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This is an important message."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Alice stars the message.
+    star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+    assert star_response.status_code == 201
+
+    starred_data = star_response.json()
+
+    assert starred_data["starred_at"] is not None
+    assert starred_data["message"]["id"] == message_id
+    assert starred_data["message"]["content"] == "This is an important message."
+
+    # Starring the same message again must not create a duplicate.
+    duplicate_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+    assert duplicate_response.status_code == 201
+    assert duplicate_response.json()["message"]["id"] == message_id
+
+    # Retrieve Alice's starred messages.
+    list_response = await api_client.get("/api/v1/messages/starred")
+
+    assert list_response.status_code == 200
+
+    starred_messages = list_response.json()
+
+    assert len(starred_messages) == 1
+    assert starred_messages[0]["message"]["id"] == message_id
+
+    # Alice unstars the message.
+    unstar_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+    assert unstar_response.status_code == 204
+
+    # The message should no longer appear in her starred list.
+    updated_list_response = await api_client.get("/api/v1/messages/starred")
+
+    assert updated_list_response.status_code == 200
+    assert updated_list_response.json() == []
+
+
+async def test_non_member_cannot_star_message(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300111",
+        "star_owner",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300112",
+        "star_contact",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300112"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Private conversation message."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Register and authenticate a user outside this conversation.
+    await register_user(
+        api_client,
+        "+237699300113",
+        "star_stranger",
+    )
+    await login_user(api_client, "+237699300113")
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+
+    assert response.status_code == 404
+
+
+async def test_starred_messages_are_private_to_each_user(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300121",
+        "private_star_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300122",
+        "private_star_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300122"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Each person controls their own stars."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Alice stars the message.
+    alice_star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+    assert alice_star_response.status_code == 201
+
+    # Switch to Bob's account.
+    await login_user(api_client, "+237699300122")
+
+    # Alice's star must not appear in Bob's list.
+    bob_list_response = await api_client.get("/api/v1/messages/starred")
+
+    assert bob_list_response.status_code == 200
+    assert bob_list_response.json() == []
+
+    # Bob can independently star the same message.
+    bob_star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+    assert bob_star_response.status_code == 201
+
+    bob_list_response = await api_client.get("/api/v1/messages/starred")
+
+    assert bob_list_response.status_code == 200
+    assert len(bob_list_response.json()) == 1
+    assert bob_list_response.json()[0]["message"]["id"] == message_id
+
+
+async def test_deleted_message_disappears_from_starred_messages(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300131",
+        "deleted_star_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300132",
+        "deleted_star_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300132"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This message will be deleted."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Star the message.
+    star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+    assert star_response.status_code == 201
+
+    # Confirm it appears in the starred list.
+    list_response = await api_client.get("/api/v1/messages/starred")
+    assert len(list_response.json()) == 1
+
+    # Delete the original message.
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}",
+    )
+    assert delete_response.status_code == 204
+
+    # The deleted message must disappear from starred messages.
+    updated_list_response = await api_client.get("/api/v1/messages/starred")
+
+    assert updated_list_response.status_code == 200
+    assert updated_list_response.json() == []
+
+    # A deleted message cannot be starred again.
+    re_star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+    assert re_star_response.status_code == 404
+
+
+async def test_leaving_conversation_hides_only_own_starred_messages(api_client):
+    # Register Alice and authenticate her.
+    await register_and_login(
+        api_client,
+        "+237699300141",
+        "leave_star_alice",
+    )
+
+    # Register Bob.
+    bob = await register_user(
+        api_client,
+        "+237699300142",
+        "leave_star_bob",
+    )
+
+    # Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300142"},
+    )
+    assert contact_response.status_code == 201
+
+    # Create their direct conversation.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    # Alice sends a message.
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Our stars should remain personal."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Alice stars the message.
+    alice_star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+    assert alice_star_response.status_code == 201
+
+    # Bob logs in and independently stars the same message.
+    await login_user(api_client, "+237699300142")
+
+    bob_star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/star",
+    )
+    assert bob_star_response.status_code == 201
+
+    # Confirm Bob has one starred message.
+    bob_list_response = await api_client.get("/api/v1/messages/starred")
+    assert len(bob_list_response.json()) == 1
+
+    # Alice logs back in and deletes the conversation for herself.
+    await login_user(api_client, "+237699300141")
+
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}",
+    )
+    assert delete_response.status_code == 204
+
+    # Alice's starred list should now be empty.
+    alice_list_response = await api_client.get("/api/v1/messages/starred")
+
+    assert alice_list_response.status_code == 200
+    assert alice_list_response.json() == []
+
+    # Bob's membership and starred message must remain intact.
+    await login_user(api_client, "+237699300142")
+
+    bob_list_response = await api_client.get("/api/v1/messages/starred")
+
+    assert bob_list_response.status_code == 200
+    assert len(bob_list_response.json()) == 1
+    assert bob_list_response.json()[0]["message"]["id"] == message_id
+
+
+async def test_personal_pin_replaces_previous_pin(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300201",
+        "pin_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300202",
+        "pin_bob",
+    )
+
+    # Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300202"},
+    )
+    assert contact_response.status_code == 201
+
+    # Alice opens a direct conversation with Bob.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    # Alice sends two messages.
+    first_message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This is my first pinned message."},
+    )
+    assert first_message_response.status_code == 201
+    first_message_id = first_message_response.json()["id"]
+
+    second_message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This is my replacement pinned message."},
+    )
+    assert second_message_response.status_code == 201
+    second_message_id = second_message_response.json()["id"]
+
+    # Alice pins the first message.
+    first_pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{first_message_id}/pin",
+        json={"scope": "personal"},
+    )
+    assert first_pin_response.status_code == 201
+    assert first_pin_response.json()["message"]["id"] == first_message_id
+
+    # Alice pins the second message.
+    second_pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{second_message_id}/pin",
+        json={"scope": "personal"},
+    )
+    assert second_pin_response.status_code == 201
+    assert second_pin_response.json()["message"]["id"] == second_message_id
+
+    # Retrieve Alice's visible pins.
+    pins_response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins",
+    )
+
+    assert pins_response.status_code == 200
+
+    pins = pins_response.json()
+
+    # Only the latest personal pin should remain.
+    assert len(pins) == 1
+    assert pins[0]["scope"] == "personal"
+    assert pins[0]["message"]["id"] == second_message_id
+    assert pins[0]["message"]["content"] == "This is my replacement pinned message."
+
+async def test_personal_pins_are_private_to_each_user(api_client):
+    alice_phone = "+237699300211"
+    bob_phone = "+237699300212"
+
+    await register_and_login(
+        api_client,
+        alice_phone,
+        "pin_privacy_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "pin_privacy_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": bob_phone},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This pin should be private."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Alice pins the message privately.
+    alice_pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "personal"},
+    )
+    assert alice_pin_response.status_code == 201
+
+    # Switch to Bob.
+    await login_user(api_client, bob_phone)
+
+    # Bob must not see Alice's personal pin.
+    bob_pins_response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert bob_pins_response.status_code == 200
+    assert bob_pins_response.json() == []
+
+    # Bob independently pins the same message.
+    bob_pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "personal"},
+    )
+    assert bob_pin_response.status_code == 201
+
+    # Bob sees his own pin.
+    bob_pins_response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert len(bob_pins_response.json()) == 1
+    assert bob_pins_response.json()[0]["message"]["id"] == message_id
+
+    # Switch back to Alice.
+    await login_user(api_client, alice_phone)
+
+    # Alice still sees her own pin, independently of Bob's.
+    alice_pins_response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert alice_pins_response.status_code == 200
+    assert len(alice_pins_response.json()) == 1
+    assert alice_pins_response.json()[0]["message"]["id"] == message_id
+
+async def test_unpinning_personal_pin_does_not_affect_other_user(
+    api_client,
+):
+    alice_phone = "+237699300221"
+    bob_phone = "+237699300222"
+
+    await register_and_login(
+        api_client,
+        alice_phone,
+        "unpin_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "unpin_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": bob_phone},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "A message both users can pin."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Alice pins the message.
+    alice_pin = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "personal"},
+    )
+    assert alice_pin.status_code == 201
+
+    # Bob independently pins the same message.
+    await login_user(api_client, bob_phone)
+
+    bob_pin = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "personal"},
+    )
+    assert bob_pin.status_code == 201
+
+    # Alice unpins her personal pin.
+    await login_user(api_client, alice_phone)
+
+    unpin_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/pins/personal"
+    )
+    assert unpin_response.status_code == 204
+
+    # Alice should now have no visible pins.
+    alice_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert alice_pins.status_code == 200
+    assert alice_pins.json() == []
+
+    # Bob's independent pin must remain intact.
+    await login_user(api_client, bob_phone)
+
+    bob_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert bob_pins.status_code == 200
+    assert len(bob_pins.json()) == 1
+    assert bob_pins.json()[0]["message"]["id"] == message_id
+    
+async def test_deleted_message_disappears_from_pinned_messages(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300231",
+        "deleted_pin_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300232",
+        "deleted_pin_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300232"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This message will be deleted."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "personal"},
+    )
+    assert pin_response.status_code == 201
+
+    # Confirm the pin is visible before deletion.
+    pins_before = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert len(pins_before.json()) == 1
+
+    # Delete the underlying message.
+    delete_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}"
+    )
+    assert delete_response.status_code == 204
+
+    # The deleted message must disappear from pinned messages.
+    pins_after = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert pins_after.status_code == 200
+    assert pins_after.json() == []
+
+async def test_non_member_cannot_pin_message(api_client):
+    bob_phone = "+237699300242"
+
+    await register_and_login(
+        api_client,
+        "+237699300241",
+        "pin_owner",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "pin_member",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": bob_phone},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Only conversation members should access this."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Register a third user who is not part of this conversation.
+    charlie_phone = "+237699300243"
+    await register_user(
+        api_client,
+        charlie_phone,
+        "pin_non_member",
+    )
+    await login_user(api_client, charlie_phone)
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "personal"},
+    )
+
+    assert response.status_code == 404
+    
+async def test_direct_conversation_rejects_group_pin_scope(api_client):
+    bob_phone = "+237699300252"
+
+    await register_and_login(
+        api_client,
+        "+237699300251",
+        "direct_pin_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "direct_pin_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": bob_phone},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Direct conversation message."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "group"},
+    )
+
+    assert response.status_code == 400
+
+async def test_group_member_personal_pin_is_private(
+    api_client,
+    db_session,
+):
+    alice_phone = "+237699300261"
+    bob_phone = "+237699300262"
+
+    # Alice will be the group admin.
+    alice = await register_and_login(
+        api_client,
+        alice_phone,
+        "group_pin_alice",
+    )
+
+    # Bob will be a regular group member.
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "group_pin_bob",
+    )
+
+    alice_id = uuid.UUID(alice["id"])
+    bob_id = uuid.UUID(bob["id"])
+
+    # Create a group conversation directly in the test database.
+    group = Conversation(
+        type="group",
+        title="Pin Privacy Test",
+        created_by_id=alice_id,
+    )
+
+    db_session.add(group)
+    await db_session.flush()
+
+    # Add Alice as admin and Bob as a regular member.
+    db_session.add_all([
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=alice_id,
+            role="admin",
+        ),
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=bob_id,
+            role="member",
+        ),
+    ])
+
+    await db_session.flush()
+
+    conversation_id = str(group.id)
+
+    # Alice sends a message to the group.
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This is a group message."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Switch to Bob.
+    await login_user(api_client, bob_phone)
+
+    # Bob creates a personal pin.
+    pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "personal"},
+    )
+    assert pin_response.status_code == 201
+
+    # Bob can see his personal pin.
+    bob_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert bob_pins.status_code == 200
+    assert len(bob_pins.json()) == 1
+    assert bob_pins.json()[0]["scope"] == "personal"
+
+    # Switch back to Alice, the group admin.
+    await login_user(api_client, alice_phone)
+
+    # Alice must not see Bob's personal pin.
+    alice_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert alice_pins.status_code == 200
+    assert alice_pins.json() == []
+
+async def test_group_admin_shared_pin_is_visible_to_members(
+    api_client,
+    db_session,
+):
+    alice_phone = "+237699300271"
+    bob_phone = "+237699300272"
+
+    alice = await register_and_login(
+        api_client,
+        alice_phone,
+        "shared_pin_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "shared_pin_bob",
+    )
+
+    alice_id = uuid.UUID(alice["id"])
+    bob_id = uuid.UUID(bob["id"])
+
+    group = Conversation(
+        type="group",
+        title="Shared Pin Test",
+        created_by_id=alice_id,
+    )
+
+    db_session.add(group)
+    await db_session.flush()
+
+    db_session.add_all([
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=alice_id,
+            role="admin",
+        ),
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=bob_id,
+            role="member",
+        ),
+    ])
+
+    await db_session.flush()
+
+    conversation_id = str(group.id)
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Important announcement for everyone."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Admin creates a shared group pin.
+    pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "group"},
+    )
+    assert pin_response.status_code == 201
+
+    # Admin can see the shared pin.
+    alice_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert alice_pins.status_code == 200
+    assert len(alice_pins.json()) == 1
+    assert alice_pins.json()[0]["scope"] == "group"
+
+    # Switch to the regular member.
+    await login_user(api_client, bob_phone)
+
+    # Bob can also see the shared pin.
+    bob_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert bob_pins.status_code == 200
+    assert len(bob_pins.json()) == 1
+    assert bob_pins.json()[0]["scope"] == "group"
+    assert bob_pins.json()[0]["message"]["id"] == message_id
+
+async def test_regular_group_member_cannot_create_shared_pin(
+    api_client,
+    db_session,
+):
+    alice_phone = "+237699300281"
+    bob_phone = "+237699300282"
+
+    alice = await register_and_login(
+        api_client,
+        alice_phone,
+        "shared_auth_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "shared_auth_bob",
+    )
+
+    alice_id = uuid.UUID(alice["id"])
+    bob_id = uuid.UUID(bob["id"])
+
+    group = Conversation(
+        type="group",
+        title="Shared Pin Authorization",
+        created_by_id=alice_id,
+    )
+
+    db_session.add(group)
+    await db_session.flush()
+
+    db_session.add_all([
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=alice_id,
+            role="admin",
+        ),
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=bob_id,
+            role="member",
+        ),
+    ])
+
+    await db_session.flush()
+
+    conversation_id = str(group.id)
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Admin-only shared pin."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    await login_user(api_client, bob_phone)
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "group"},
+    )
+
+    assert response.status_code == 403
+
+async def test_any_group_admin_can_remove_shared_pin(
+    api_client,
+    db_session,
+):
+    alice_phone = "+237699300291"
+    bob_phone = "+237699300292"
+    charlie_phone = "+237699300293"
+
+    alice = await register_and_login(
+        api_client,
+        alice_phone,
+        "remove_pin_alice",
+    )
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "remove_pin_bob",
+    )
+    charlie = await register_user(
+        api_client,
+        charlie_phone,
+        "remove_pin_charlie",
+    )
+
+    alice_id = uuid.UUID(alice["id"])
+    bob_id = uuid.UUID(bob["id"])
+    charlie_id = uuid.UUID(charlie["id"])
+
+    group = Conversation(
+        type="group",
+        title="Shared Pin Removal",
+        created_by_id=alice_id,
+    )
+
+    db_session.add(group)
+    await db_session.flush()
+
+    db_session.add_all([
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=alice_id,
+            role="admin",
+        ),
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=bob_id,
+            role="member",
+        ),
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=charlie_id,
+            role="admin",
+        ),
+    ])
+
+    await db_session.flush()
+
+    conversation_id = str(group.id)
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Shared announcement."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Alice creates the shared pin.
+    pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "group"},
+    )
+    assert pin_response.status_code == 201
+
+    # Charlie, another admin, removes Alice's shared pin.
+    await login_user(api_client, charlie_phone)
+
+    unpin_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/pins/group"
+    )
+    assert unpin_response.status_code == 204
+
+    # The shared pin should now be gone for everyone.
+    await login_user(api_client, alice_phone)
+
+    alice_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert alice_pins.status_code == 200
+    assert alice_pins.json() == []
+
+    await login_user(api_client, bob_phone)
+
+    bob_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert bob_pins.status_code == 200
+    assert bob_pins.json() == []
+
+async def test_regular_group_member_cannot_remove_shared_pin(
+    api_client,
+    db_session,
+):
+    alice_phone = "+237699300301"
+    bob_phone = "+237699300302"
+
+    alice = await register_and_login(
+        api_client,
+        alice_phone,
+        "remove_shared_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "remove_shared_bob",
+    )
+
+    alice_id = uuid.UUID(alice["id"])
+    bob_id = uuid.UUID(bob["id"])
+
+    group = Conversation(
+        type="group",
+        title="Shared Pin Removal Authorization",
+        created_by_id=alice_id,
+    )
+
+    db_session.add(group)
+    await db_session.flush()
+
+    db_session.add_all([
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=alice_id,
+            role="admin",
+        ),
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=bob_id,
+            role="member",
+        ),
+    ])
+
+    await db_session.flush()
+
+    conversation_id = str(group.id)
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Admin-controlled shared pin."},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Alice creates the shared pin.
+    pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/pin",
+        json={"scope": "group"},
+    )
+    assert pin_response.status_code == 201
+
+    # Bob attempts to remove it.
+    await login_user(api_client, bob_phone)
+
+    unpin_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/pins/group"
+    )
+    assert unpin_response.status_code == 403
+
+    # The shared pin must still exist.
+    bob_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert bob_pins.status_code == 200
+    assert len(bob_pins.json()) == 1
+    assert bob_pins.json()[0]["scope"] == "group"
+    
+async def test_new_shared_group_pin_replaces_previous_pin(
+    api_client,
+    db_session,
+):
+    alice_phone = "+237699300311"
+    bob_phone = "+237699300312"
+
+    alice = await register_and_login(
+        api_client,
+        alice_phone,
+        "replace_group_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "replace_group_bob",
+    )
+
+    alice_id = uuid.UUID(alice["id"])
+    bob_id = uuid.UUID(bob["id"])
+
+    group = Conversation(
+        type="group",
+        title="Shared Pin Replacement",
+        created_by_id=alice_id,
+    )
+
+    db_session.add(group)
+    await db_session.flush()
+
+    db_session.add_all([
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=alice_id,
+            role="admin",
+        ),
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=bob_id,
+            role="member",
+        ),
+    ])
+
+    await db_session.flush()
+
+    conversation_id = str(group.id)
+
+    # Create two messages.
+    first_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "First announcement."},
+    )
+    assert first_response.status_code == 201
+
+    second_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Updated announcement."},
+    )
+    assert second_response.status_code == 201
+
+    first_message_id = first_response.json()["id"]
+    second_message_id = second_response.json()["id"]
+
+    # Admin pins the first message.
+    first_pin = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{first_message_id}/pin",
+        json={"scope": "group"},
+    )
+    assert first_pin.status_code == 201
+
+    # Admin replaces it with the second message.
+    second_pin = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{second_message_id}/pin",
+        json={"scope": "group"},
+    )
+    assert second_pin.status_code == 201
+
+    # Regular member sees only the replacement.
+    await login_user(api_client, bob_phone)
+
+    pins_response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+
+    assert pins_response.status_code == 200
+
+    pins = pins_response.json()
+
+    assert len(pins) == 1
+    assert pins[0]["scope"] == "group"
+    assert pins[0]["message"]["id"] == second_message_id
+    assert pins[0]["message"]["content"] == "Updated announcement."

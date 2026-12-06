@@ -3,12 +3,14 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
-    UniqueConstraint,
+    String,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -24,11 +26,12 @@ class PinnedMessage(Base):
         default=uuid.uuid4,
     )
 
-    user_id: Mapped[uuid.UUID] = mapped_column(
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey(
-            "users.id",
+            "conversations.id",
             ondelete="CASCADE",
+            name="fk_pinned_messages_conversation_id_conversations",
         ),
         nullable=False,
     )
@@ -38,8 +41,39 @@ class PinnedMessage(Base):
         ForeignKey(
             "messages.id",
             ondelete="CASCADE",
+            name="fk_pinned_messages_message_id_messages",
         ),
         nullable=False,
+    )
+
+    # "personal" or "group"
+    scope: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+    )
+
+    # Owner of a personal pin.
+    # NULL for a shared group pin.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "users.id",
+            ondelete="CASCADE",
+            name="fk_pinned_messages_user_id_users",
+        ),
+        nullable=True,
+    )
+
+    # User who originally created the pin.
+    # Can become NULL if that account is deleted.
+    pinned_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "users.id",
+            ondelete="SET NULL",
+            name="fk_pinned_messages_pinned_by_user_id_users",
+        ),
+        nullable=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -49,11 +83,46 @@ class PinnedMessage(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint(
-            "user_id",
-            "message_id",
-            name="uq_pinned_messages_user_message",
+        CheckConstraint(
+            "scope IN ('personal', 'group')",
+            name="check_pinned_messages_scope",
         ),
+        CheckConstraint(
+            """
+            (
+                scope = 'personal'
+                AND user_id IS NOT NULL
+                AND (
+                    pinned_by_user_id IS NULL
+                    OR pinned_by_user_id = user_id
+                )
+            )
+            OR
+            (
+                scope = 'group'
+                AND user_id IS NULL
+            )
+            """,
+            name="check_pinned_messages_scope_owner",
+        ),
+
+        # One personal pin per user per conversation.
+        Index(
+            "uq_pinned_messages_personal",
+            "conversation_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("scope = 'personal'"),
+        ),
+
+        # One shared pin per group conversation.
+        Index(
+            "uq_pinned_messages_group",
+            "conversation_id",
+            unique=True,
+            postgresql_where=text("scope = 'group'"),
+        ),
+
         Index(
             "ix_pinned_messages_message_id",
             "message_id",

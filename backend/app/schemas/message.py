@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -33,6 +34,7 @@ class MessageResponse(BaseModel):
     conversation_id: uuid.UUID
     sender_id: uuid.UUID | None
     content: str | None
+    is_forwarded: bool
     reply_to_message_id: uuid.UUID | None
     reply_to_message: MessageReplyPreview | None = None
     created_at: datetime
@@ -51,6 +53,9 @@ class MessageSendRequest(BaseModel):
         if not self.content.strip():
             raise ValueError("Message content cannot be empty.")
         return self
+
+class MessageForwardRequest(BaseModel):
+    destination_user_id: uuid.UUID
 
 class MessageHistoryResponse(BaseModel):
     messages: list[MessageResponse]
@@ -71,3 +76,16 @@ class MessageReplyPreview(BaseModel):
             self.content = None
 
         return self
+
+class StarredMessageResponse(BaseModel):
+    starred_at: datetime
+    message: MessageResponse
+
+class PinMessageRequest(BaseModel):
+    scope: Literal["personal", "group"]
+
+
+class PinnedMessageResponse(BaseModel):
+    pinned_at: datetime
+    scope: Literal["personal", "group"]
+    message: MessageResponse

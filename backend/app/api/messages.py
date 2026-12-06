@@ -1,5 +1,6 @@
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,23 +9,31 @@ from app.db.database import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
 from app.schemas.message import (
+    MessageForwardRequest,
     MessageHistoryResponse,
     MessageResponse,
     MessageSendRequest,
     MessageUpdate,
+    PinMessageRequest,
+    PinnedMessageResponse,
+    StarredMessageResponse,
 )
+from app.services.conversation_service import ContactRequiredError
 from app.services.message_service import (
     ConversationAccessError,
     InvalidMessageError,
     MessageNotFoundError,
     MessageOwnershipError,
     MessageService,
+    PinPermissionError,
 )
 
 router = APIRouter(
     prefix="/conversations",
     tags=["Messages"],
 )
+
+starred_router = APIRouter(prefix="/messages", tags=["Messages"])
 
 
 @router.post(
@@ -211,6 +220,311 @@ async def delete_message(
 
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        raise
+
+@router.post(
+    "/{conversation_id}/messages/{message_id}/forward",
+    response_model=MessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def forward_message(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    request: MessageForwardRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        message = await MessageService.forward_message(
+            db,
+            source_conversation_id=conversation_id,
+            message_id=message_id,
+            sender=current_user,
+            destination_user_id=request.destination_user_id,
+        )
+
+        await db.commit()
+
+        return message
+
+    except ConversationAccessError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except MessageNotFoundError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except ContactRequiredError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+    except InvalidMessageError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        raise
+
+@router.post(
+    "/{conversation_id}/messages/{message_id}/star",
+    response_model=StarredMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def star_message(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        starred_message, message = await MessageService.star_message(
+            db,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            user=current_user,
+        )
+
+        await db.commit()
+
+        return StarredMessageResponse(
+            starred_at=starred_message.created_at,
+            message=message,
+        )
+
+    except ConversationAccessError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except MessageNotFoundError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        raise
+    
+@router.delete(
+    "/{conversation_id}/messages/{message_id}/star",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def unstar_message(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        await MessageService.unstar_message(
+            db,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            user=current_user,
+        )
+
+        await db.commit()
+
+        return None
+
+    except ConversationAccessError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except MessageNotFoundError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        raise
+
+@starred_router.get(
+    "/starred",
+    response_model=list[StarredMessageResponse],
+)
+async def get_starred_messages(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    starred_messages = await MessageService.get_starred_messages(
+        db,
+        user=current_user,
+    )
+
+    return [
+        StarredMessageResponse(
+            starred_at=starred_message.created_at,
+            message=message,
+        )
+        for starred_message, message in starred_messages
+    ]
+
+@router.post(
+    "/{conversation_id}/messages/{message_id}/pin",
+    response_model=PinnedMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def pin_message(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    payload: PinMessageRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        pinned_message, message = await MessageService.pin_message(
+            db,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            sender=current_user,
+            scope=payload.scope,
+        )
+
+        await db.commit()
+
+        return PinnedMessageResponse(
+            pinned_at=pinned_message.created_at,
+            scope=pinned_message.scope,
+            message=message,
+        )
+
+    except ConversationAccessError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except MessageNotFoundError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except PinPermissionError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+    except InvalidMessageError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        raise
+
+@router.get(
+    "/{conversation_id}/pins",
+    response_model=list[PinnedMessageResponse],
+)
+async def get_pinned_messages(
+    conversation_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        pinned_messages = await MessageService.get_pinned_messages(
+            db,
+            conversation_id=conversation_id,
+            sender=current_user,
+        )
+
+        return [
+            PinnedMessageResponse(
+                pinned_at=pinned_message.created_at,
+                scope=pinned_message.scope,
+                message=message,
+            )
+            for pinned_message, message in pinned_messages
+        ]
+
+    except ConversationAccessError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+@router.delete(
+    "/{conversation_id}/pins/{scope}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def unpin_message(
+    conversation_id: uuid.UUID,
+    scope: Literal["personal", "group"],
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        await MessageService.unpin_message(
+            db,
+            conversation_id=conversation_id,
+            sender=current_user,
+            scope=scope,
+        )
+
+        await db.commit()
+
+        return None
+
+    except ConversationAccessError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except PinPermissionError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+    except InvalidMessageError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
 

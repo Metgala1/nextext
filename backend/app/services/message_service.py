@@ -4,8 +4,21 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.message import Message
+from app.models.pinned_message import PinnedMessage
+from app.models.starred_message import StarredMessage
 from app.models.user import User
+from app.repositories.conversation_member_repository import (
+    ConversationMemberRepository,
+)
+from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
+from app.repositories.pinned_message_repository import (
+    PinnedMessageRepository,
+    PinScope,
+)
+from app.repositories.starred_message_repository import (
+    StarredMessageRepository,
+)
 from app.schemas.message import MessageHistoryResponse
 from app.services.conversation_service import ConversationService
 from app.utils.message_cursor import (
@@ -29,6 +42,9 @@ class MessageNotFoundError(Exception):
 class MessageOwnershipError(Exception):
     pass
 
+class PinPermissionError(Exception):
+    pass
+
 class MessageService:
 
     @staticmethod
@@ -41,23 +57,57 @@ class MessageService:
         reply_to_message_id: uuid.UUID | None = None,
     ) -> Message:
 
-        # 1. Confirm that the sender is an active conversation member.
-        conversation = await ConversationService.get_user_conversation(
+        # 1. Retrieve the conversation without requiring active membership.
+        conversation = await ConversationRepository.get_by_id(
             db,
             conversation_id,
-            sender.id,
         )
 
         if conversation is None:
             raise ConversationAccessError("Conversation not found.")
 
-        # 2. Validate the message content.
+        # 2. Apply the correct access rules for each conversation type.
+        if conversation.type == "direct":
+
+            # Only the two original participants can send messages.
+            is_participant = sender.id in {
+                conversation.user_low_id,
+                conversation.user_high_id,
+            }
+
+            if not is_participant:
+                raise ConversationAccessError(
+                    "Conversation not found."
+                )
+
+        elif conversation.type == "group":
+
+            # Former group members cannot automatically rejoin.
+            active_membership = (
+                await ConversationRepository.get_user_conversation(
+                    db,
+                    conversation_id,
+                    sender.id,
+                )
+            )
+
+            if active_membership is None:
+                raise ConversationAccessError(
+                    "Conversation not found."
+                )
+
+        else:
+            raise ConversationAccessError(
+                "Conversation not found."
+            )
+
+        # 3. Validate the message content.
         if content is None or not content.strip():
             raise InvalidMessageError(
                 "Message content cannot be empty."
             )
 
-        # 3. Validate the original message if this is a reply.
+        # 4. Validate the original message if this is a reply.
         if reply_to_message_id is not None:
             original_message = await MessageRepository.get_by_id(
                 db,
@@ -71,7 +121,14 @@ class MessageService:
             ):
                 raise MessageNotFoundError("Reply target not found.")
 
-        # 4. Save the message.
+        # 5. Restore both participants if this is a direct conversation.
+        if conversation.type == "direct":
+            await ConversationService.restore_direct_memberships(
+                db,
+                conversation,
+            )
+
+        # 6. Save the message.
         message = await MessageRepository.create(
             db,
             conversation_id=conversation_id,
@@ -80,13 +137,16 @@ class MessageService:
             reply_to_message_id=reply_to_message_id,
         )
 
+        # 7. Retrieve the message with its reply preview.
         message_with_reply = await MessageRepository.get_with_reply(
             db,
             message.id,
         )
 
         if message_with_reply is None:
-            raise RuntimeError("Created message could not be retrieved.")
+            raise RuntimeError(
+                "Created message could not be retrieved."
+            )
 
         return message_with_reply
    
@@ -256,4 +316,335 @@ class MessageService:
             messages=messages,
             next_cursor=next_cursor,
             has_more=has_more,
+        )
+    
+    @staticmethod
+    async def forward_message(
+        db: AsyncSession,
+        *,
+        source_conversation_id: uuid.UUID,
+        message_id: uuid.UUID,
+        sender: User,
+        destination_user_id: uuid.UUID,
+    ) -> Message:
+
+        # 1. Verify that the sender can access the source conversation.
+        source_conversation = (
+            await ConversationService.get_user_conversation(
+                db,
+                source_conversation_id,
+                sender.id,
+            )
+        )
+
+        if source_conversation is None:
+            raise ConversationAccessError(
+                "Source conversation not found."
+            )
+
+        # 2. Retrieve the original message.
+        original_message = await MessageRepository.get_by_id(
+            db,
+            message_id,
+        )
+
+        if (
+            original_message is None
+            or original_message.conversation_id != source_conversation_id
+            or original_message.deleted_at is not None
+        ):
+            raise MessageNotFoundError("Message not found.")
+
+        # 3. Ensure the original message has forwardable content.
+        if (
+            original_message.content is None
+            or not original_message.content.strip()
+        ):
+            raise InvalidMessageError(
+                "This message cannot be forwarded."
+            )
+
+        # 4. Find or create the destination direct conversation.
+        destination_conversation, _, _ = (
+            await ConversationService.get_or_create_direct(
+                db,
+                sender,
+                destination_user_id,
+            )
+        )
+
+        # 5. Restore both participants' memberships.
+        await ConversationService.restore_direct_memberships(
+            db,
+            destination_conversation,
+        )
+
+        # 6. Create an independent copy of the original message.
+        forwarded_message = await MessageRepository.create(
+            db,
+            conversation_id=destination_conversation.id,
+            sender_id=sender.id,
+            content=original_message.content,
+            is_forwarded=True,
+        )
+
+        # 7. Retrieve and return the saved message.
+        result = await MessageRepository.get_with_reply(
+            db,
+            forwarded_message.id,
+        )
+
+        if result is None:
+            raise RuntimeError(
+                "Forwarded message could not be retrieved."
+            )
+
+        return result
+    
+    @staticmethod
+    async def star_message(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        message_id: uuid.UUID,
+        user: User
+    ) -> tuple[StarredMessage, Message]:
+        
+        #1. Retriev the message.
+        message = await MessageRepository.get_by_id(
+            db,
+            message_id
+        )
+        
+        if (
+            message is None
+            or message.conversation_id != conversation_id
+            or message.deleted_at is not None
+        ):
+            raise MessageNotFoundError(
+                "Message not found"
+            )
+        #2. Verify active conversation membership
+        conversation = await ConversationRepository.get_user_conversation(
+            db,
+            conversation_id,
+            user.id
+        )
+        
+        if conversation is None:
+            raise ConversationAccessError("Conversation not found.")
+        
+        starred_message =  await StarredMessageRepository.star_message(
+            db,
+            user_id=user.id,
+            message_id=message_id
+        )
+        
+        return starred_message, message
+    
+    @staticmethod
+    async def unstar_message(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        message_id: uuid.UUID,
+        user: User,
+    ) -> bool:
+
+        # 1. Retrieve the message.
+        message = await MessageRepository.get_by_id(
+            db,
+            message_id,
+        )
+
+        if (
+            message is None
+            or message.conversation_id != conversation_id
+            or message.deleted_at is not None
+        ):
+            raise MessageNotFoundError("Message not found.")
+
+        # 2. Verify active conversation membership.
+        conversation = await ConversationService.get_user_conversation(
+            db,
+            conversation_id,
+            user.id,
+        )
+
+        if conversation is None:
+            raise ConversationAccessError("Conversation not found.")
+
+        # 3. Remove the user's star.
+        return await StarredMessageRepository.unstar_message(
+            db,
+            user_id=user.id,
+            message_id=message_id,
+        )
+        
+    @staticmethod
+    async def get_starred_messages(
+        db: AsyncSession,
+        *,
+        user: User,
+    ) -> list[tuple[StarredMessage, Message]]:
+
+        return await StarredMessageRepository.get_starred_messages(
+            db,
+            user_id=user.id,
+        )
+    
+    @staticmethod
+    async def pin_message(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        message_id: uuid.UUID,
+        sender: User,
+        scope: PinScope,
+    ) -> tuple[PinnedMessage, Message]:
+
+        # 1. Confirm the user has active access to the conversation.
+        conversation = await ConversationService.get_user_conversation(
+            db,
+            conversation_id,
+            sender.id,
+        )
+
+        if conversation is None:
+            raise ConversationAccessError("Conversation not found.")
+
+        # 2. Retrieve the membership record to check the user's role.
+        membership = await ConversationMemberRepository.get_membership(
+            db,
+            conversation_id,
+            sender.id,
+        )
+
+        if membership is None or membership.left_at is not None:
+            raise ConversationAccessError("Conversation not found.")
+
+        # 3. Retrieve the message.
+        message = await MessageRepository.get_by_id(
+            db,
+            message_id,
+        )
+
+        if (
+            message is None
+            or message.conversation_id != conversation_id
+            or message.deleted_at is not None
+        ):
+            raise MessageNotFoundError("Message not found.")
+
+        # 4. Apply conversation-specific pin permissions.
+        if conversation["type"] == "direct":
+
+            if scope != "personal":
+                raise InvalidMessageError(
+                    "Direct conversations only support personal pins."
+                )
+
+        elif conversation["type"] == "group":
+
+            if scope == "group" and membership.role != "admin":
+                raise PinPermissionError(
+                    "Only group admins can create shared pins."
+                )
+
+        else:
+            raise ConversationAccessError("Conversation not found.")
+
+        # 5. Determine the pin owner.
+        user_id = sender.id if scope == "personal" else None
+
+        # 6. Create or replace the pin.
+        pinned_message = await PinnedMessageRepository.pin_message(
+            db,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            scope=scope,
+            user_id=user_id,
+            pinned_by_user_id=sender.id,
+        )
+
+        return pinned_message, message
+        
+    @staticmethod
+    async def get_pinned_messages(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        sender: User,
+    ) -> list[tuple[PinnedMessage, Message]]:
+
+        # 1. Verify active conversation membership.
+        conversation = await ConversationService.get_user_conversation(
+            db,
+            conversation_id,
+            sender.id,
+        )
+
+        if conversation is None:
+            raise ConversationAccessError("Conversation not found.")
+
+        # 2. Retrieve only pins visible to this user.
+        return await PinnedMessageRepository.get_visible_pins(
+            db,
+            conversation_id=conversation_id,
+            user_id=sender.id,
+        )
+    
+    @staticmethod
+    async def unpin_message(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        sender: User,
+        scope: PinScope,
+    ) -> bool:
+
+        # 1. Verify active conversation membership.
+        conversation = await ConversationService.get_user_conversation(
+            db,
+            conversation_id,
+            sender.id,
+        )
+
+        if conversation is None:
+            raise ConversationAccessError("Conversation not found.")
+
+        # 2. Retrieve the user's active membership.
+        membership = await ConversationMemberRepository.get_membership(
+            db,
+            conversation_id,
+            sender.id,
+        )
+
+        if membership is None or membership.left_at is not None:
+            raise ConversationAccessError("Conversation not found.")
+
+        # 3. Apply conversation-specific permissions.
+        if conversation["type"] == "direct":
+
+            if scope != "personal":
+                raise InvalidMessageError(
+                    "Direct conversations only support personal pins."
+                )
+
+        elif conversation["type"] == "group":
+
+            if scope == "group" and membership.role != "admin":
+                raise PinPermissionError(
+                    "Only group admins can remove shared pins."
+                )
+
+        else:
+            raise ConversationAccessError("Conversation not found.")
+
+        # 4. Remove the pin from the requested scope.
+        return await PinnedMessageRepository.unpin_message(
+            db,
+            conversation_id=conversation_id,
+            scope=scope,
+            user_id=sender.id if scope == "personal" else None,
         )
