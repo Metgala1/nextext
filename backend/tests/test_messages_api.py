@@ -2888,3 +2888,122 @@ async def test_new_shared_group_pin_replaces_previous_pin(
     assert pins[0]["scope"] == "group"
     assert pins[0]["message"]["id"] == second_message_id
     assert pins[0]["message"]["content"] == "Updated announcement."
+    
+
+async def test_edit_message_broadcasts_updated_event(
+    api_client, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    import app.api.messages as messages_api
+
+    alice = await register_and_login(
+        api_client, "+237699300051", "edit_alice"
+    )
+    bob = await register_user(
+        api_client, "+237699300052", "edit_bob"
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300052"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Original message"},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    broadcast_mock = AsyncMock()
+    monkeypatch.setattr(
+        messages_api,
+        "broadcast_conversation_event",
+        broadcast_mock,
+    )
+
+    response = await api_client.patch(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}",
+        json={"content": "Edited message"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["content"] == "Edited message"
+
+    broadcast_mock.assert_awaited_once()
+
+    call = broadcast_mock.await_args
+    assert call.kwargs["conversation_id"] == uuid.UUID(conversation_id)
+    assert call.kwargs["exclude_user_id"] == uuid.UUID(alice["id"])
+    assert call.kwargs["payload"]["event"] == "message.updated"
+    assert call.kwargs["payload"]["message"]["id"] == message_id
+    assert call.kwargs["payload"]["message"]["content"] == "Edited message"
+    
+
+async def test_delete_message_broadcasts_deleted_event(
+    api_client, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    import app.api.messages as messages_api
+
+    alice = await register_and_login(
+        api_client, "+237699300061", "delete_alice"
+    )
+    bob = await register_user(
+        api_client, "+237699300062", "delete_bob"
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300062"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Message to delete"},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    broadcast_mock = AsyncMock()
+    monkeypatch.setattr(
+        messages_api,
+        "broadcast_conversation_event",
+        broadcast_mock,
+    )
+
+    response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}"
+    )
+
+    assert response.status_code == 204
+    assert response.content == b""
+
+    broadcast_mock.assert_awaited_once()
+
+    call = broadcast_mock.await_args
+    assert call.kwargs["conversation_id"] == uuid.UUID(conversation_id)
+    assert call.kwargs["exclude_user_id"] == uuid.UUID(alice["id"])
+    assert call.kwargs["payload"]["event"] == "message.deleted"
+    assert call.kwargs["payload"]["message_id"] == message_id
+

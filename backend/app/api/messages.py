@@ -136,7 +136,6 @@ async def get_message_history(
             detail=str(error),
         ) from error
 
-
 @router.patch(
     "/{conversation_id}/messages/{message_id}",
     response_model=MessageResponse,
@@ -160,11 +159,28 @@ async def update_message(
 
         await db.commit()
 
-        return message
+        response = MessageResponse.model_validate(message)
+
+        try:
+            await broadcast_conversation_event(
+                conversation_id=conversation_id,
+                payload={
+                    "event": "message.updated",
+                    "conversation_id": str(conversation_id),
+                    "message": response.model_dump(mode="json"),
+                },
+                exclude_user_id=current_user.id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to broadcast updated message %s",
+                message.id,
+            )
+
+        return response
 
     except ConversationAccessError as error:
         await db.rollback()
-
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error),
@@ -172,7 +188,6 @@ async def update_message(
 
     except MessageNotFoundError as error:
         await db.rollback()
-
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error),
@@ -180,7 +195,6 @@ async def update_message(
 
     except MessageOwnershipError as error:
         await db.rollback()
-
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(error),
@@ -188,7 +202,6 @@ async def update_message(
 
     except InvalidMessageError as error:
         await db.rollback()
-
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
@@ -218,6 +231,22 @@ async def delete_message(
         )
 
         await db.commit()
+
+        try:
+            await broadcast_conversation_event(
+                conversation_id=conversation_id,
+                payload={
+                    "event": "message.deleted",
+                    "conversation_id": str(conversation_id),
+                    "message_id": str(message_id),
+                },
+                exclude_user_id=current_user.id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to broadcast deleted message %s",
+                message_id,
+            )
 
         return None
 
