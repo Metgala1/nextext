@@ -1,4 +1,4 @@
-
+import asyncio
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -142,3 +142,185 @@ def test_closes_connection_when_session_becomes_invalid(monkeypatch):
 
     assert not manager.is_connected(user.id)
     assert user.id not in manager.active_sessions
+    
+
+def test_authorized_user_can_join_and_leave_room(monkeypatch):
+    user = SimpleNamespace(id=uuid4())
+    session = SimpleNamespace(id=uuid4())
+    conversation_id = uuid4()
+
+    async def fake_auth(websocket, db):
+        return user, session
+
+    async def fake_get_user_conversation(db, conversation_id, user_id):
+        return SimpleNamespace(id=conversation_id)
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "get_current_websocket_auth",
+        fake_auth,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ConversationRepository,
+        "get_user_conversation",
+        fake_get_user_conversation,
+    )
+
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/ws",
+        headers={"origin": "http://localhost:3000"},
+    ) as websocket:
+        websocket.send_json({
+            "event": "conversation.join",
+            "conversation_id": str(conversation_id),
+        })
+
+        response = websocket.receive_json()
+
+        assert response["event"] == "conversation.joined"
+        assert user.id in manager.active_rooms[conversation_id]
+
+        websocket.send_json({
+            "event": "conversation.leave",
+            "conversation_id": str(conversation_id),
+        })
+
+        response = websocket.receive_json()
+
+        assert response["event"] == "conversation.left"
+        assert conversation_id not in manager.active_rooms
+        
+
+def test_unauthorized_user_cannot_join_room(monkeypatch):
+    user = SimpleNamespace(id=uuid4())
+    session = SimpleNamespace(id=uuid4())
+    conversation_id = uuid4()
+
+    async def fake_auth(websocket, db):
+        return user, session
+
+    async def fake_get_user_conversation(db, conversation_id, user_id):
+        return None
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "get_current_websocket_auth",
+        fake_auth,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ConversationRepository,
+        "get_user_conversation",
+        fake_get_user_conversation,
+    )
+
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/ws",
+        headers={"origin": "http://localhost:3000"},
+    ) as websocket:
+        websocket.send_json({
+            "event": "conversation.join",
+            "conversation_id": str(conversation_id),
+        })
+
+        response = websocket.receive_json()
+
+        assert response["event"] == "error"
+        assert response["code"] == "conversation_access_denied"
+        assert conversation_id not in manager.active_rooms
+        
+
+def test_rejects_invalid_conversation_id(monkeypatch):
+    user = SimpleNamespace(id=uuid4())
+    session = SimpleNamespace(id=uuid4())
+
+    async def fake_auth(websocket, db):
+        return user, session
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "get_current_websocket_auth",
+        fake_auth,
+    )
+
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/ws",
+        headers={"origin": "http://localhost:3000"},
+    ) as websocket:
+        websocket.send_json({
+            "event": "conversation.join",
+            "conversation_id": "not-a-valid-uuid",
+        })
+
+        response = websocket.receive_json()
+
+        assert response["event"] == "error"
+        assert response["code"] == "invalid_conversation_id"
+
+
+
+def test_broadcast_conversation_event_syncs_before_broadcast(
+    monkeypatch,
+):
+    conversation_id = uuid4()
+    sender_id = uuid4()
+
+    payload = {
+        "event": "message.created",
+        "conversation_id": str(conversation_id),
+        "message": {"content": "Hello"},
+    }
+
+    execution_order = []
+
+    async def fake_sync(conversation_id):
+        execution_order.append(("sync", conversation_id))
+
+    async def fake_broadcast(**kwargs):
+        execution_order.append(("broadcast", kwargs))
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "synchronize_conversation_room",
+        fake_sync,
+    )
+
+    monkeypatch.setattr(
+        manager,
+        "broadcast_to_room",
+        fake_broadcast,
+    )
+
+    asyncio.run(
+        websocket_routes.broadcast_conversation_event(
+            conversation_id=conversation_id,
+            payload=payload,
+            exclude_user_id=sender_id,
+        )
+    )
+
+    assert execution_order == [
+        ("sync", conversation_id),
+        (
+            "broadcast",
+            {
+                "conversation_id": conversation_id,
+                "message": payload,
+                "exclude_user_id": sender_id,
+            },
+        ),
+    ]

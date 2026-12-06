@@ -122,6 +122,30 @@ class ConnectionManager:
             self.disconnect(user_id, websocket)
 
         return True
+    
+    
+    def sync_room_members(
+        self,
+        conversation_id: uuid.UUID,
+        active_member_ids: set[uuid.UUID],
+    ) -> set[uuid.UUID]:
+        room = self.active_rooms.get(conversation_id)
+
+        if room is None:
+            return set()
+
+        # Find users whose database membership is no longer active.
+        removed_user_ids = room - active_member_ids
+
+        # Remove them from the in-memory room.
+        room.difference_update(removed_user_ids)
+
+        # Remove empty rooms from the registry.
+        if not room:
+            del self.active_rooms[conversation_id]
+
+        return removed_user_ids
+
         
 
 manager = ConnectionManager()

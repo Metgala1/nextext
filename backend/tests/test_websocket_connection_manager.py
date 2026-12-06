@@ -349,3 +349,61 @@ async def test_disconnect_removes_authenticated_session():
     manager.disconnect(user_id, websocket)
 
     assert user_id not in manager.active_sessions
+    
+def test_sync_room_members_removes_inactive_members():
+    manager = ConnectionManager()
+
+    conversation_id = uuid.uuid4()
+    alice_id = uuid.uuid4()
+    bob_id = uuid.uuid4()
+    charlie_id = uuid.uuid4()
+
+    manager.active_rooms[conversation_id] = {
+        alice_id,
+        bob_id,
+        charlie_id,
+    }
+
+    removed_user_ids = manager.sync_room_members(
+        conversation_id=conversation_id,
+        active_member_ids={bob_id, charlie_id},
+    )
+
+    assert removed_user_ids == {alice_id}
+    assert manager.active_rooms[conversation_id] == {
+        bob_id,
+        charlie_id,
+    }
+
+
+def test_sync_room_members_removes_empty_room():
+    manager = ConnectionManager()
+
+    conversation_id = uuid.uuid4()
+    alice_id = uuid.uuid4()
+    bob_id = uuid.uuid4()
+
+    manager.active_rooms[conversation_id] = {
+        alice_id,
+        bob_id,
+    }
+
+    removed_user_ids = manager.sync_room_members(
+        conversation_id=conversation_id,
+        active_member_ids=set(),
+    )
+
+    assert removed_user_ids == {alice_id, bob_id}
+    assert conversation_id not in manager.active_rooms
+
+
+def test_sync_room_members_returns_empty_for_unknown_room():
+    manager = ConnectionManager()
+    conversation_id = uuid.uuid4()
+
+    removed_user_ids = manager.sync_room_members(
+        conversation_id=conversation_id,
+        active_member_ids=set(),
+    )
+
+    assert removed_user_ids == set()

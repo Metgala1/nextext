@@ -94,3 +94,17 @@ class ConversationRepository:
         conversation_id: uuid.UUID
     ) -> Conversation | None:
         return await db.get(Conversation, conversation_id)
+    
+    @staticmethod
+    async def get_active_member_ids(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+    ) -> list[uuid.UUID]:
+        result = await db.execute(
+            select(ConversationMember.user_id).where(
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.left_at.is_(None)
+            )
+        )
+        
+        return list(result.scalars().all())

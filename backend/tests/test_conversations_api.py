@@ -1,8 +1,9 @@
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.models.conversation_member import ConversationMember
 from app.models.user import User
+from app.repositories.conversation_repository import ConversationRepository
 
 
 async def register_user(
@@ -967,4 +968,72 @@ async def test_user_can_reopen_deleted_direct_conversation(
 
     assert membership_count == 2
 
+
+from uuid import UUID
+
+
+async def test_get_active_member_ids_excludes_inactive_members(
+    api_client,
+    db_session,
+):
+    # Create two users and authenticate the first.
+    requester = await register_and_login(
+        api_client,
+        "+237699200091",
+        "active_member_owner",
+    )
+
+    contact_user = await register_user(
+        api_client,
+        "+237699200092",
+        "active_member_contact",
+    )
+
+    # Add the second user as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200092"},
+    )
+    assert contact_response.status_code == 201
+
+    # Create their direct conversation.
+    response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": contact_user["id"]},
+    )
+    assert response.status_code == 200
+
+    conversation_id = UUID(response.json()["id"])
+    requester_id = UUID(requester["id"])
+    contact_user_id = UUID(contact_user["id"])
+
+    # Initially, both users should be active members.
+    active_member_ids = await ConversationRepository.get_active_member_ids(
+        db_session,
+        conversation_id,
+    )
+
+    assert set(active_member_ids) == {
+        requester_id,
+        contact_user_id,
+    }
+
+    # Deactivate the requester's membership.
+    await db_session.execute(
+        update(ConversationMember)
+        .where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == requester_id,
+        )
+        .values(left_at=func.now())
+    )
+    await db_session.flush()
+
+    # The repository should now return only the remaining active member.
+    active_member_ids = await ConversationRepository.get_active_member_ids(
+        db_session,
+        conversation_id,
+    )
+
+    assert active_member_ids == [contact_user_id]
 

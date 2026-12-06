@@ -1,6 +1,7 @@
-
 import asyncio
+import json
 from contextlib import suppress
+from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -9,6 +10,7 @@ from app.dependencies.auth import (
     get_current_websocket_auth,
     is_websocket_session_valid,
 )
+from app.repositories.conversation_repository import ConversationRepository
 from app.websockets.connection_manager import manager
 from app.websockets.security import is_allowed_websocket_origin
 
@@ -35,6 +37,92 @@ async def monitor_websocket_session(
         if not is_valid:
             await websocket.close(code=1008)
             return
+
+async def synchronize_conversation_room(
+    conversation_id: UUID,
+) -> None:
+    async with AsyncSessionLocal() as db:
+        active_member_ids = (
+            await ConversationRepository.get_active_member_ids(
+                db=db,
+                conversation_id=conversation_id,
+            )
+        )
+
+    manager.sync_room_members(
+        conversation_id=conversation_id,
+        active_member_ids=set(active_member_ids),
+    )
+
+async def broadcast_conversation_event(
+    conversation_id: UUID,
+    payload: dict,
+    exclude_user_id: UUID | None = None,
+) -> None:
+    await synchronize_conversation_room(conversation_id)
+
+    await manager.broadcast_to_room(
+        conversation_id=conversation_id,
+        message=payload,
+        exclude_user_id=exclude_user_id,
+    )
+
+async def handle_room_event(
+    websocket: WebSocket,
+    user_id: UUID,
+    payload: dict,
+) -> None:
+    event = payload.get("event")
+
+    if event not in ("conversation.join", "conversation.leave"):
+        await websocket.send_json({
+            "event": "error",
+            "code": "unsupported_event",
+        })
+        return
+
+    conversation_id_value = payload.get("conversation_id")
+
+    try:
+        conversation_id = UUID(str(conversation_id_value))
+    except (ValueError, TypeError, AttributeError):
+        await websocket.send_json({
+            "event": "error",
+            "code": "invalid_conversation_id",
+        })
+        return
+
+    if event == "conversation.join":
+        async with AsyncSessionLocal() as db:
+            conversation = (
+                await ConversationRepository.get_user_conversation(
+                    db=db,
+                    conversation_id=conversation_id,
+                    user_id=user_id,
+                )
+            )
+
+        if conversation is None:
+            await websocket.send_json({
+                "event": "error",
+                "code": "conversation_access_denied",
+            })
+            return
+
+        manager.join_room(conversation_id, user_id)
+
+        await websocket.send_json({
+            "event": "conversation.joined",
+            "conversation_id": str(conversation_id),
+        })
+
+    elif event == "conversation.leave":
+        manager.leave_room(conversation_id, user_id)
+
+        await websocket.send_json({
+            "event": "conversation.left",
+            "conversation_id": str(conversation_id),
+        })
 
 
 @router.websocket("/ws")
@@ -73,7 +161,29 @@ async def websocket_endpoint(websocket: WebSocket):
 
     try:
         while True:
-            await websocket.receive_text()
+            message = await websocket.receive_text()
+            
+            try:
+                payload = json.loads(message)
+            except json.JSONDecodeError:
+                await websocket.send_json({
+                    "event": "error",
+                    "code": "invalid_json"
+                })
+                continue
+            
+            if not isinstance(payload, dict):
+                await websocket.send_json({
+                    "event": "error",
+                    "code": "invalid_payload"
+                })
+                continue
+            
+            await handle_room_event(
+                websocket=websocket,
+                user_id=user.id,
+                payload=payload
+            )
 
     except WebSocketDisconnect:
         pass
