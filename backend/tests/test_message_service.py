@@ -74,7 +74,85 @@ async def test_active_member_can_send_message(api_client, db_session):
     assert message.content == "Hello Bob!"
     assert message.id is not None
     assert message.created_at is not None
-    
+
+async def test_recipient_can_mark_message_as_delivered(
+    api_client,
+    db_session,
+):
+    # 1. Create Alice and authenticate her.
+    alice_data = await register_and_login(
+        api_client,
+        "+237699300051",
+        "delivery_alice",
+    )
+
+    # 2. Register Bob.
+    bob_data = await register_user(
+        api_client,
+        "+237699300052",
+        "delivery_bob",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300052"},
+    )
+    assert contact_response.status_code == 201
+
+    # 4. Create their direct conversation.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob_data["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = uuid.UUID(conversation_response.json()["id"])
+
+    # 5. Retrieve both database users.
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+    bob = await db_session.get(
+        User,
+        uuid.UUID(bob_data["id"]),
+    )
+
+    assert alice is not None
+    assert bob is not None
+
+    # 6. Alice sends Bob a message.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Hello Bob!",
+    )
+
+    # 7. Bob acknowledges delivery.
+    receipt = await MessageService.mark_message_delivered(
+        db_session,
+        message_id=message.id,
+        user=bob,
+    )
+
+    assert receipt is not None
+    assert receipt.message_id == message.id
+    assert receipt.user_id == bob.id
+    assert receipt.delivered_at is not None
+    assert receipt.read_at is None
+
+    original_delivery_time = receipt.delivered_at
+
+    # 8. Repeated acknowledgement must preserve the timestamp.
+    receipt = await MessageService.mark_message_delivered(
+        db_session,
+        message_id=message.id,
+        user=bob,
+    )
+
+    assert receipt.delivered_at == original_delivery_time
 
 async def test_active_member_can_reply_to_message(
     api_client,
@@ -997,3 +1075,84 @@ async def test_existing_reply_hides_original_content_after_deletion(
     assert stored_reply.reply_to_message.deleted_at is not None
     assert stored_reply.reply_to_message.content is None
 
+async def test_non_member_cannot_mark_message_as_delivered(
+    api_client,
+    db_session,
+):
+    # 1. Create Alice's conversation with Bob.
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300561",
+        bob_phone="+237699300562",
+        alice_username="delivery_owner",
+        bob_username="delivery_bob2",
+    )
+
+    # 2. Register Charlie, who isn't a conversation member.
+    charlie_data = await register_user(
+        api_client,
+        "+237699300563",
+        "delivery_charlie",
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+    charlie = await db_session.get(
+        User,
+        uuid.UUID(charlie_data["id"]),
+    )
+
+    assert alice is not None
+    assert charlie is not None
+
+    # 3. Alice sends Bob a message.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This message is for Bob.",
+    )
+
+    # 4. Charlie attempts to acknowledge it.
+    with pytest.raises(ConversationAccessError):
+        await MessageService.mark_message_delivered(
+            db_session,
+            message_id=message.id,
+            user=charlie,
+        )
+async def test_sender_cannot_mark_own_message_as_delivered(
+    api_client,
+    db_session,
+):
+    # 1. Create Alice's conversation with Bob.
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300571",
+        bob_phone="+237699300572",
+        alice_username="sender_delivery_alice",
+        bob_username="sender_delivery_bob",
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+    assert alice is not None
+
+    # 2. Alice sends a message.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="My own message.",
+    )
+
+    # 3. Alice attempts to acknowledge her own message.
+    with pytest.raises(MessageNotFoundError):
+        await MessageService.mark_message_delivered(
+            db_session,
+            message_id=message.id,
+            user=alice,
+        )

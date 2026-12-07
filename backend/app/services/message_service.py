@@ -4,6 +4,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.message import Message
+from app.models.message_receipt import MessageReceipt
 from app.models.pinned_message import PinnedMessage
 from app.models.starred_message import StarredMessage
 from app.models.user import User
@@ -11,6 +12,9 @@ from app.repositories.conversation_member_repository import (
     ConversationMemberRepository,
 )
 from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.message_receipt_repository import (
+    MessageReceiptRepository,
+)
 from app.repositories.message_repository import MessageRepository
 from app.repositories.pinned_message_repository import (
     PinnedMessageRepository,
@@ -136,8 +140,27 @@ class MessageService:
             content=content.strip(),
             reply_to_message_id=reply_to_message_id,
         )
+        
+        #7. Create delivery receipts for all active recipients
+        
+        active_member_ids = await ConversationRepository.get_active_member_ids(
+            db=db,
+            conversation_id=conversation_id
+        )
+        
+        recipient_ids = [
+            member_id
+            for member_id in active_member_ids
+            if member_id != sender.id
+        ]
+        
+        await MessageReceiptRepository.create_for_recipients(
+            db,
+            message_id=message.id,
+            recipient_ids=recipient_ids,
+        )
 
-        # 7. Retrieve the message with its reply preview.
+        # 8. Retrieve the message with its reply preview.
         message_with_reply = await MessageRepository.get_with_reply(
             db,
             message.id,
@@ -318,6 +341,7 @@ class MessageService:
             has_more=has_more,
         )
     
+   
     @staticmethod
     async def forward_message(
         db: AsyncSession,
@@ -388,7 +412,29 @@ class MessageService:
             is_forwarded=True,
         )
 
-        # 7. Retrieve and return the saved message.
+        # 7. Retrieve active destination conversation members.
+        active_member_ids = (
+            await ConversationRepository.get_active_member_ids(
+                db,
+                destination_conversation.id,
+            )
+        )
+
+        # 8. Exclude the sender from the receipt recipients.
+        recipient_ids = [
+            member_id
+            for member_id in active_member_ids
+            if member_id != sender.id
+        ]
+
+        # 9. Create delivery receipts for the recipients.
+        await MessageReceiptRepository.create_for_recipients(
+            db,
+            message_id=forwarded_message.id,
+            recipient_ids=recipient_ids,
+        )
+
+        # 10. Retrieve and return the saved message.
         result = await MessageRepository.get_with_reply(
             db,
             forwarded_message.id,
@@ -400,6 +446,7 @@ class MessageService:
             )
 
         return result
+
     
     @staticmethod
     async def star_message(
@@ -648,3 +695,45 @@ class MessageService:
             scope=scope,
             user_id=sender.id if scope == "personal" else None,
         )
+
+    @staticmethod
+    async def mark_message_delivered(
+        db: AsyncSession,
+        *,
+        message_id: uuid.UUID,
+        user: User,
+    ) -> MessageReceipt:
+        # 1. Find the message.
+        message = await MessageRepository.get_by_id(
+            db,
+            message_id,
+        )
+
+        if message is None:
+            raise MessageNotFoundError("Message not found.")
+
+        # 2. Verify the user can access the conversation.
+        conversation = await ConversationService.get_user_conversation(
+            db,
+            message.conversation_id,
+            user.id,
+        )
+
+        if conversation is None:
+            raise ConversationAccessError(
+                "Conversation not found."
+            )
+
+        # 3. Mark this user's receipt as delivered.
+        receipt = await MessageReceiptRepository.mark_delivered(
+            db,
+            message_id=message_id,
+            user_id=user.id,
+        )
+
+        if receipt is None:
+            raise MessageNotFoundError(
+                "Message receipt not found."
+            )
+
+        return receipt

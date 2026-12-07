@@ -874,3 +874,270 @@ def test_new_connection_receives_online_contacts_snapshot(monkeypatch):
             "online_users": [str(bob.id)],
         }
 
+async def test_message_delivered_event_notifies_sender(monkeypatch):
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    user_id = uuid4()
+    sender_id = uuid4()
+    message_id = uuid4()
+    
+
+    user = SimpleNamespace(id=user_id)
+    message = SimpleNamespace(sender_id=sender_id)
+    delivered_at = datetime.now(UTC)
+
+    receipt = SimpleNamespace(
+        message_id=message_id,
+        user_id=user_id,
+        delivered_at=delivered_at,
+        read_at=None,
+    )
+
+    class FakeDatabase:
+        async def get(self, model, object_id):
+            assert object_id == user_id
+            return user
+
+        async def commit(self):
+            pass
+
+    class FakeDatabaseContext:
+        async def __aenter__(self):
+            return FakeDatabase()
+
+        async def __aexit__(self, exc_type, exc_value, traceback):
+            return None
+
+    async def fake_mark_delivered(db, *, message_id, user):
+        assert message_id == message_id_value
+        assert user.id == user_id
+        return receipt
+
+    async def fake_get_message(db, requested_message_id):
+        assert requested_message_id == message_id
+        return message
+
+    websocket = SimpleNamespace(
+        send_json=AsyncMock(),
+    )
+
+    sender_notification = AsyncMock()
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeDatabaseContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.MessageService,
+        "mark_message_delivered",
+        fake_mark_delivered,
+    )
+    monkeypatch.setattr(
+        websocket_routes.MessageRepository,
+        "get_by_id",
+        fake_get_message,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        lambda connected_user_id: connected_user_id == sender_id,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        sender_notification,
+    )
+
+    message_id_value = message_id
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=user_id,
+        payload={
+            "event": "message.delivered",
+            "message_id": str(message_id),
+        },
+    )
+
+    # Recipient receives acknowledgement.
+    websocket.send_json.assert_awaited_once_with({
+        "event": "message.delivered.acknowledged",
+        "message_id": str(message_id),
+        "delivered_at": delivered_at.isoformat(),
+    })
+
+    # Original sender receives delivery notification.
+    sender_notification.assert_awaited_once_with(
+        user_id=sender_id,
+        message={
+            "event": "message.delivered",
+            "message_id": str(message_id),
+            "user_id": str(user_id),
+            "delivered_at": delivered_at.isoformat(),
+        },
+    )
+
+async def test_message_delivery_is_saved_when_sender_is_offline(monkeypatch):
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    user_id = uuid4()
+    sender_id = uuid4()
+    message_id = uuid4()
+    delivered_at = datetime.now(UTC)
+
+    user = SimpleNamespace(id=user_id)
+    message = SimpleNamespace(sender_id=sender_id)
+
+    receipt = SimpleNamespace(
+        message_id=message_id,
+        user_id=user_id,
+        delivered_at=delivered_at,
+        read_at=None,
+    )
+
+    class FakeDatabase:
+        committed = False
+
+        async def get(self, model, object_id):
+            return user
+
+        async def commit(self):
+            self.committed = True
+
+    database = FakeDatabase()
+
+    class FakeDatabaseContext:
+        async def __aenter__(self):
+            return database
+
+        async def __aexit__(self, exc_type, exc_value, traceback):
+            return None
+
+    async def fake_mark_delivered(db, *, message_id, user):
+        return receipt
+
+    async def fake_get_message(db, requested_message_id):
+        return message
+
+    websocket = SimpleNamespace(send_json=AsyncMock())
+    sender_notification = AsyncMock()
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeDatabaseContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.MessageService,
+        "mark_message_delivered",
+        fake_mark_delivered,
+    )
+    monkeypatch.setattr(
+        websocket_routes.MessageRepository,
+        "get_by_id",
+        fake_get_message,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        lambda connected_user_id: False,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        sender_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=user_id,
+        payload={
+            "event": "message.delivered",
+            "message_id": str(message_id),
+        },
+    )
+
+    assert database.committed is True
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "message.delivered.acknowledged",
+        "message_id": str(message_id),
+        "delivered_at": delivered_at.isoformat(),
+    })
+
+    sender_notification.assert_not_awaited()
+    
+async def test_message_delivered_rejects_invalid_message_id():
+    from unittest.mock import AsyncMock
+
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=uuid4(),
+        payload={
+            "event": "message.delivered",
+            "message_id": "not-a-valid-uuid",
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_message_id",
+    })
+
+async def test_message_delivered_rejects_user_without_conversation_access(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    user_id = uuid4()
+    message_id = uuid4()
+
+    user = SimpleNamespace(id=user_id)
+
+    class FakeDatabase:
+        async def get(self, model, object_id):
+            return user
+
+    class FakeDatabaseContext:
+        async def __aenter__(self):
+            return FakeDatabase()
+
+        async def __aexit__(self, exc_type, exc_value, traceback):
+            return None
+
+    async def reject_delivery(db, *, message_id, user):
+        raise websocket_routes.ConversationAccessError(
+            "Conversation not found."
+        )
+
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeDatabaseContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.MessageService,
+        "mark_message_delivered",
+        reject_delivery,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=user_id,
+        payload={
+            "event": "message.delivered",
+            "message_id": str(message_id),
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "conversation_access_denied",
+    })

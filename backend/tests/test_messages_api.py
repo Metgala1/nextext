@@ -8,6 +8,7 @@ import app.api.messages as messages_api
 from app.models.conversation import Conversation
 from app.models.conversation_member import ConversationMember
 from app.models.message import Message
+from app.models.message_receipt import MessageReceipt
 
 
 async def register_user(api_client, phone_number: str, username: str):
@@ -1295,6 +1296,31 @@ async def test_user_can_forward_message_to_contact(api_client, db_session):
     assert saved_forwarded is not None
     assert saved_forwarded.is_forwarded is True
     assert saved_forwarded.conversation_id != saved_original.conversation_id
+    
+        # The forwarded message has its own receipt for Carol.
+    forwarded_receipt = await db_session.scalar(
+        select(MessageReceipt).where(
+            MessageReceipt.message_id
+            == uuid.UUID(forwarded_message["id"]),
+            MessageReceipt.user_id == uuid.UUID(carol["id"]),
+        )
+    )
+
+    assert forwarded_receipt is not None
+    assert forwarded_receipt.delivered_at is None
+    assert forwarded_receipt.read_at is None
+
+    # The original message still has its separate receipt for Bob.
+    original_receipt = await db_session.scalar(
+        select(MessageReceipt).where(
+            MessageReceipt.message_id
+            == uuid.UUID(original_message["id"]),
+            MessageReceipt.user_id == uuid.UUID(bob["id"]),
+        )
+    )
+
+    assert original_receipt is not None
+    assert original_receipt.message_id == saved_original.id
     
 async def test_forwarding_reuses_existing_direct_conversation(api_client):
     alice = await register_and_login(
