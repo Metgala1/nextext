@@ -84,3 +84,23 @@ class ContactRepository:
         )
 
         return result.scalar_one_or_none()
+    
+    
+    @staticmethod
+    async def get_contact_owner_ids(
+        db: AsyncSession,
+        contact_user_id: uuid.UUID,
+    ) -> list[uuid.UUID]:
+        result = await db.execute(
+            select(Contact.owner_id)
+            .join(
+                User,
+                Contact.owner_id == User.id,
+            )
+            .where(
+                Contact.contact_user_id == contact_user_id,
+                User.is_active.is_(True),
+            )
+        )
+
+        return list(result.scalars().all())

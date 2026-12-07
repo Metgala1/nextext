@@ -1,3 +1,4 @@
+
 import asyncio
 from types import SimpleNamespace
 from uuid import uuid4
@@ -71,6 +72,11 @@ def test_connects_authenticated_user_and_cleans_up(monkeypatch):
     user = SimpleNamespace(id=uuid4())
     session = SimpleNamespace(id=uuid4())
 
+    presence_events = []
+
+    async def fake_presence_broadcast(user_id, event):
+        presence_events.append((user_id, event))
+
     async def fake_auth(websocket, db):
         return user, session
 
@@ -84,6 +90,11 @@ def test_connects_authenticated_user_and_cleans_up(monkeypatch):
         "get_current_websocket_auth",
         fake_auth,
     )
+    monkeypatch.setattr(
+        websocket_routes,
+        "broadcast_presence_event",
+        fake_presence_broadcast,
+    )
 
     with TestClient(app) as client:
         with client.websocket_connect(
@@ -93,8 +104,17 @@ def test_connects_authenticated_user_and_cleans_up(monkeypatch):
             assert manager.is_connected(user.id)
             assert manager.active_sessions[user.id] == session.id
 
+            assert presence_events == [
+                (user.id, "presence.online"),
+            ]
+
         assert not manager.is_connected(user.id)
         assert user.id not in manager.active_sessions
+
+        assert presence_events == [
+            (user.id, "presence.online"),
+            (user.id, "presence.offline"),
+        ]
 
 
 def test_closes_connection_when_session_becomes_invalid(monkeypatch):
@@ -129,12 +149,12 @@ def test_closes_connection_when_session_becomes_invalid(monkeypatch):
     )
 
     with (
-    TestClient(app) as client,
-    client.websocket_connect(
-        "/api/v1/ws",
-        headers={"origin": "http://localhost:3000"},
-    ) as websocket,
-):
+        TestClient(app) as client,
+        client.websocket_connect(
+            "/api/v1/ws",
+            headers={"origin": "http://localhost:3000"},
+        ) as websocket,
+    ):
         message = websocket.receive()
 
         assert message["type"] == "websocket.close"
@@ -142,7 +162,7 @@ def test_closes_connection_when_session_becomes_invalid(monkeypatch):
 
     assert not manager.is_connected(user.id)
     assert user.id not in manager.active_sessions
-    
+
 
 def test_authorized_user_can_join_and_leave_room(monkeypatch):
     user = SimpleNamespace(id=uuid4())
@@ -194,7 +214,7 @@ def test_authorized_user_can_join_and_leave_room(monkeypatch):
 
         assert response["event"] == "conversation.left"
         assert conversation_id not in manager.active_rooms
-        
+
 
 def test_unauthorized_user_cannot_join_room(monkeypatch):
     user = SimpleNamespace(id=uuid4())
@@ -237,7 +257,7 @@ def test_unauthorized_user_cannot_join_room(monkeypatch):
         assert response["event"] == "error"
         assert response["code"] == "conversation_access_denied"
         assert conversation_id not in manager.active_rooms
-        
+
 
 def test_rejects_invalid_conversation_id(monkeypatch):
     user = SimpleNamespace(id=uuid4())
@@ -270,7 +290,6 @@ def test_rejects_invalid_conversation_id(monkeypatch):
 
         assert response["event"] == "error"
         assert response["code"] == "invalid_conversation_id"
-
 
 
 def test_broadcast_conversation_event_syncs_before_broadcast(
@@ -366,7 +385,6 @@ def test_authorized_user_can_broadcast_typing_events(monkeypatch):
         "/api/v1/ws",
         headers={"origin": "http://localhost:3000"},
     ) as websocket:
-        # Join the conversation first.
         websocket.send_json({
             "event": "conversation.join",
             "conversation_id": str(conversation_id),
@@ -376,13 +394,11 @@ def test_authorized_user_can_broadcast_typing_events(monkeypatch):
 
         assert response["event"] == "conversation.joined"
 
-        # Start typing.
         websocket.send_json({
             "event": "typing.start",
             "conversation_id": str(conversation_id),
         })
 
-        # Stop typing.
         websocket.send_json({
             "event": "typing.stop",
             "conversation_id": str(conversation_id),
@@ -401,7 +417,7 @@ def test_authorized_user_can_broadcast_typing_events(monkeypatch):
     assert stop_call.kwargs["exclude_user_id"] == user.id
     assert stop_call.kwargs["payload"]["event"] == "typing.stopped"
     assert stop_call.kwargs["payload"]["user_id"] == str(user.id)
-    
+
 
 def test_unauthorized_user_cannot_broadcast_typing_events(monkeypatch):
     from unittest.mock import AsyncMock
@@ -482,6 +498,11 @@ def test_member_cannot_broadcast_typing_without_joining_room(monkeypatch):
         fake_auth,
     )
     monkeypatch.setattr(
+        websocket_routes,
+        "ConversationRepository",
+        websocket_routes.ConversationRepository,
+    )
+    monkeypatch.setattr(
         websocket_routes.ConversationRepository,
         "get_user_conversation",
         fake_get_user_conversation,
@@ -507,4 +528,349 @@ def test_member_cannot_broadcast_typing_without_joining_room(monkeypatch):
         assert response["code"] == "conversation_not_joined"
 
     broadcast_mock.assert_not_awaited()
+
+
+async def test_broadcast_presence_event_notifies_online_contact_owners(monkeypatch):
+    user_id = uuid4()
+
+    alice_id = uuid4()
+    charlie_id = uuid4()
+    david_id = uuid4()
+
+    recipient_ids = [alice_id, charlie_id, david_id]
+    online_users = {alice_id, david_id}
+
+    sent_messages = []
+
+    async def fake_get_contact_owner_ids(db, contact_user_id):
+        assert contact_user_id == user_id
+        return recipient_ids
+
+    def fake_is_connected(recipient_id):
+        return recipient_id in online_users
+
+    async def fake_send_personal_message(message, user_id):
+        sent_messages.append((user_id, message))
+        return True
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ContactRepository,
+        "get_contact_owner_ids",
+        fake_get_contact_owner_ids,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        fake_is_connected,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        fake_send_personal_message,
+    )
+
+    await websocket_routes.broadcast_presence_event(
+        user_id=user_id,
+        event="presence.online",
+    )
+
+    assert len(sent_messages) == 2
+
+    assert sent_messages == [
+        (
+            alice_id,
+            {
+                "event": "presence.online",
+                "user_id": str(user_id),
+            },
+        ),
+        (
+            david_id,
+            {
+                "event": "presence.online",
+                "user_id": str(user_id),
+            },
+        ),
+    ]
+
+
+async def test_presence_broadcast_continues_when_recipient_send_fails(monkeypatch):
+    user_id = uuid4()
+    alice_id = uuid4()
+    charlie_id = uuid4()
+
+    sent_messages = []
+
+    async def fake_get_contact_owner_ids(db, contact_user_id):
+        return [alice_id, charlie_id]
+
+    def fake_is_connected(recipient_id):
+        return True
+
+    async def fake_send_personal_message(message, user_id):
+        if user_id == alice_id:
+            raise RuntimeError("Socket connection failed")
+
+        sent_messages.append((user_id, message))
+        return True
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ContactRepository,
+        "get_contact_owner_ids",
+        fake_get_contact_owner_ids,
+    )
+    monkeypatch.setattr(manager, "is_connected", fake_is_connected)
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        fake_send_personal_message,
+    )
+
+    await websocket_routes.broadcast_presence_event(
+        user_id=user_id,
+        event="presence.online",
+    )
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0][0] == charlie_id
+    assert sent_messages[0][1]["event"] == "presence.online"
+    
+
+def test_old_socket_disconnect_does_not_broadcast_user_offline(monkeypatch):
+    user = SimpleNamespace(id=uuid4())
+    session = SimpleNamespace(id=uuid4())
+
+    presence_events = []
+
+    async def fake_auth(websocket, db):
+        return user, session
+
+    async def fake_presence_broadcast(user_id, event):
+        presence_events.append((user_id, event))
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "get_current_websocket_auth",
+        fake_auth,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "broadcast_presence_event",
+        fake_presence_broadcast,
+    )
+
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/ws",
+        headers={"origin": "http://localhost:3000"},
+    ) as old_socket:
+
+        assert manager.is_connected(user.id)
+
+        # A second connection replaces the first one.
+        with client.websocket_connect(
+            "/api/v1/ws",
+            headers={"origin": "http://localhost:3000"},
+        ):
+            assert manager.is_connected(user.id)
+
+            # Only the first connection established the user's
+            # online status.
+            assert presence_events == [
+                (user.id, "presence.online"),
+            ]
+
+            # Disconnect the old socket while the new one remains.
+            old_socket.close()
+
+            # The user must remain online.
+            assert manager.is_connected(user.id)
+
+            # The old socket must not announce the user offline.
+            assert presence_events == [
+                (user.id, "presence.online"),
+            ]
+
+        # The replacement socket has now disconnected.
+        assert not manager.is_connected(user.id)
+
+        assert presence_events == [
+            (user.id, "presence.online"),
+            (user.id, "presence.offline"),
+        ]
+
+
+async def test_presence_snapshot_includes_only_online_contacts(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    user_id = uuid4()
+
+    bob = SimpleNamespace(id=uuid4())
+    charlie = SimpleNamespace(id=uuid4())
+    david = SimpleNamespace(id=uuid4())
+
+    contacts = [
+        (SimpleNamespace(), bob),
+        (SimpleNamespace(), charlie),
+        (SimpleNamespace(), david),
+    ]
+
+    online_users = {bob.id, david.id}
+
+    async def fake_get_by_owner(db, owner_id):
+        assert owner_id == user_id
+        return contacts
+
+    def fake_is_connected(contact_user_id):
+        return contact_user_id in online_users
+
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ContactRepository,
+        "get_by_owner",
+        fake_get_by_owner,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        fake_is_connected,
+    )
+
+    await websocket_routes.send_presence_snapshot(
+        user_id=user_id,
+        websocket=websocket,
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "presence.snapshot",
+        "online_users": [
+            str(bob.id),
+            str(david.id),
+        ],
+    })
+
+
+async def test_presence_snapshot_returns_empty_list_when_no_contacts_online(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    user_id = uuid4()
+
+    bob = SimpleNamespace(id=uuid4())
+    charlie = SimpleNamespace(id=uuid4())
+
+    async def fake_get_by_owner(db, owner_id):
+        return [
+            (SimpleNamespace(), bob),
+            (SimpleNamespace(), charlie),
+        ]
+
+    def fake_is_connected(contact_user_id):
+        return False
+
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ContactRepository,
+        "get_by_owner",
+        fake_get_by_owner,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        fake_is_connected,
+    )
+
+    await websocket_routes.send_presence_snapshot(
+        user_id=user_id,
+        websocket=websocket,
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "presence.snapshot",
+        "online_users": [],
+    })
+
+
+
+def test_new_connection_receives_online_contacts_snapshot(monkeypatch):
+    alice = SimpleNamespace(id=uuid4())
+    session = SimpleNamespace(id=uuid4())
+    bob = SimpleNamespace(id=uuid4())
+
+    async def fake_auth(websocket, db):
+        return alice, session
+
+    async def fake_get_by_owner(db, owner_id):
+        assert owner_id == alice.id
+        return [(SimpleNamespace(), bob)]
+
+    async def fake_presence_broadcast(user_id, event):
+        pass
+
+    def fake_is_connected(user_id):
+        return user_id == bob.id
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "get_current_websocket_auth",
+        fake_auth,
+    )
+    monkeypatch.setattr(
+        websocket_routes.ContactRepository,
+        "get_by_owner",
+        fake_get_by_owner,
+    )
+    monkeypatch.setattr(
+        websocket_routes,
+        "broadcast_presence_event",
+        fake_presence_broadcast,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        fake_is_connected,
+    )
+
+    with TestClient(app) as client, client.websocket_connect(
+        "/api/v1/ws",
+        headers={"origin": "http://localhost:3000"},
+    ) as websocket:
+        snapshot = websocket.receive_json()
+
+        assert snapshot == {
+            "event": "presence.snapshot",
+            "online_users": [str(bob.id)],
+        }
 

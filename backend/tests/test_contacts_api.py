@@ -1,9 +1,12 @@
 
+from uuid import UUID
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.db.database import get_db
 from app.main import app
+from app.repositories.contact_repository import ContactRepository
 
 
 @pytest.fixture
@@ -308,3 +311,44 @@ async def test_contacts_require_authentication(api_client):
     assert get_response.status_code == 401
     assert post_response.status_code == 401
     assert delete_response.status_code == 401
+
+async def test_get_contact_owner_ids_for_user(api_client, db_session):
+    alice = await register_and_login(
+        api_client,
+        "+237699100201",
+        "presence_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699100202",
+        "presence_bob",
+    )
+
+    alice_contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699100202"},
+    )
+    assert alice_contact_response.status_code == 201
+
+    charlie = await register_and_login(
+        api_client,
+        "+237699100203",
+        "presence_charlie",
+    )
+
+    charlie_contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699100202"},
+    )
+    assert charlie_contact_response.status_code == 201
+
+    owner_ids = await ContactRepository.get_contact_owner_ids(
+        db_session,
+        UUID(bob["id"]),
+    )
+
+    assert set(owner_ids) == {
+        UUID(alice["id"]),
+        UUID(charlie["id"]),
+    }

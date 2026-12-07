@@ -1,5 +1,7 @@
+
 import asyncio
 import json
+import logging
 from contextlib import suppress
 from uuid import UUID
 
@@ -10,14 +12,65 @@ from app.dependencies.auth import (
     get_current_websocket_auth,
     is_websocket_session_valid,
 )
+from app.repositories.contact_repository import ContactRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.websockets.connection_manager import manager
 from app.websockets.security import is_allowed_websocket_origin
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 SESSION_VALIDATION_INTERVAL = 30
 
+
+async def broadcast_presence_event(
+    user_id: UUID,
+    event: str,
+) -> None:
+    async with AsyncSessionLocal() as db:
+        recipient_ids = await ContactRepository.get_contact_owner_ids(
+            db=db,
+            contact_user_id=user_id,
+        )
+
+    payload = {
+        "event": event,
+        "user_id": str(user_id),
+    }
+
+    for recipient_id in recipient_ids:
+        if not manager.is_connected(recipient_id):
+            continue
+
+        try:
+            await manager.send_personal_message(
+                message=payload,
+                user_id=recipient_id,
+            )
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            # A recipient may disconnect while we are sending.
+            continue
+
+async def send_presence_snapshot(
+    user_id: UUID,
+    websocket: WebSocket,
+) -> None:
+    async with AsyncSessionLocal() as db:
+        contacts = await ContactRepository.get_by_owner(
+            db=db,
+            owner_id=user_id,
+        )
+
+    online_users = [
+        str(contact_user.id)
+        for _, contact_user in contacts
+        if manager.is_connected(contact_user.id)
+    ]
+
+    await websocket.send_json({
+        "event": "presence.snapshot",
+        "online_users": online_users,
+    })
 
 async def monitor_websocket_session(
     websocket: WebSocket,
@@ -38,6 +91,7 @@ async def monitor_websocket_session(
             await websocket.close(code=1008)
             return
 
+
 async def synchronize_conversation_room(
     conversation_id: UUID,
 ) -> None:
@@ -54,6 +108,7 @@ async def synchronize_conversation_room(
         active_member_ids=set(active_member_ids),
     )
 
+
 async def broadcast_conversation_event(
     conversation_id: UUID,
     payload: dict,
@@ -66,6 +121,7 @@ async def broadcast_conversation_event(
         message=payload,
         exclude_user_id=exclude_user_id,
     )
+
 
 async def handle_room_event(
     websocket: WebSocket,
@@ -173,6 +229,7 @@ async def handle_room_event(
             exclude_user_id=user_id,
         )
 
+
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     origin = websocket.headers.get("origin")
@@ -193,11 +250,39 @@ async def websocket_endpoint(websocket: WebSocket):
 
     user, session = authentication
 
+    was_connected = manager.is_connected(user.id)
+    
+    # Accept and register the WebSocket first.
     await manager.connect(
         user.id,
         websocket,
         session.id,
     )
+
+
+    try:
+        await send_presence_snapshot(
+            user_id=user.id,
+            websocket=websocket
+        )
+
+    except Exception:
+        logger.exception(
+            "Failed to send presence snapshot for user %s",
+            user.id
+        )
+
+    if not was_connected:
+        try:
+            await broadcast_presence_event(
+                user_id=user.id,
+                event="presence.online",
+            )
+        except Exception:
+            logger.exception(
+                "Failed to broadcast online presence for user %s",
+                user.id,
+            )
 
     validation_task = asyncio.create_task(
         monitor_websocket_session(
@@ -210,27 +295,27 @@ async def websocket_endpoint(websocket: WebSocket):
     try:
         while True:
             message = await websocket.receive_text()
-            
+
             try:
                 payload = json.loads(message)
             except json.JSONDecodeError:
                 await websocket.send_json({
                     "event": "error",
-                    "code": "invalid_json"
+                    "code": "invalid_json",
                 })
                 continue
-            
+
             if not isinstance(payload, dict):
                 await websocket.send_json({
                     "event": "error",
-                    "code": "invalid_payload"
+                    "code": "invalid_payload",
                 })
                 continue
-            
+
             await handle_room_event(
                 websocket=websocket,
                 user_id=user.id,
-                payload=payload
+                payload=payload,
             )
 
     except WebSocketDisconnect:
@@ -242,4 +327,21 @@ async def websocket_endpoint(websocket: WebSocket):
         with suppress(asyncio.CancelledError):
             await validation_task
 
+        # Only the currently registered socket can announce offline.
+        is_current_connection = (
+            manager.active_connections.get(user.id) is websocket
+        )
+
         manager.disconnect(user.id, websocket)
+
+        if is_current_connection:
+            try:
+                await broadcast_presence_event(
+                    user_id=user.id,
+                    event="presence.offline",
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to broadcast offline presence for user %s",
+                    user.id,
+                )
