@@ -19,6 +19,15 @@ class FakeSessionContext:
     async def __aexit__(self, exc_type, exc_value, traceback):
         return None
 
+class FakeSessionContextWithDB:
+    def __init__(self, db):
+        self.db = db
+
+    async def __aenter__(self):
+        return self.db
+
+    async def __aexit__(self, exc_type, exc_value, traceback):
+        return None
 
 def test_rejects_untrusted_origin(monkeypatch):
     monkeypatch.setattr(
@@ -1141,3 +1150,294 @@ async def test_message_delivered_rejects_user_without_conversation_access(
         "event": "error",
         "code": "conversation_access_denied",
     })
+
+
+@pytest.mark.asyncio
+async def test_message_read_event_notifies_sender(monkeypatch):
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    user_id = uuid4()
+    sender_id = uuid4()
+    message_id = uuid4()
+    read_at = datetime.now(UTC)
+
+    receipt = SimpleNamespace(read_at=read_at)
+    message = SimpleNamespace(sender_id=sender_id)
+
+    db = SimpleNamespace(
+        get=AsyncMock(return_value=SimpleNamespace(id=user_id)),
+        commit=AsyncMock(),
+    )
+
+    websocket = SimpleNamespace(
+        send_json=AsyncMock(),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        lambda: FakeSessionContext(),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes.MessageService,
+        "mark_message_read",
+        AsyncMock(return_value=receipt),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes.MessageRepository,
+        "get_by_id",
+        AsyncMock(return_value=message),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes.manager,
+        "is_connected",
+        lambda connected_user_id: connected_user_id == sender_id,
+    )
+
+    send_personal_message = AsyncMock()
+
+    monkeypatch.setattr(
+        websocket_routes.manager,
+        "send_personal_message",
+        send_personal_message,
+    )
+
+    # Capture the fake database used by the handler.
+    async def fake_get_db():
+        return db
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        lambda: FakeSessionContextWithDB(db),
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=user_id,
+        payload={
+            "event": "message.read",
+            "message_id": str(message_id),
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "message.read.acknowledged",
+        "message_id": str(message_id),
+        "read_at": read_at.isoformat(),
+    })
+
+    send_personal_message.assert_awaited_once_with(
+        user_id=sender_id,
+        message={
+            "event": "message.read",
+            "message_id": str(message_id),
+            "user_id": str(user_id),
+            "read_at": read_at.isoformat(),
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_message_read_is_saved_when_sender_is_offline(monkeypatch):
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    user_id = uuid4()
+    sender_id = uuid4()
+    message_id = uuid4()
+    read_at = datetime.now(UTC)
+
+    receipt = SimpleNamespace(read_at=read_at)
+    message = SimpleNamespace(sender_id=sender_id)
+
+    db = SimpleNamespace(
+        get=AsyncMock(return_value=SimpleNamespace(id=user_id)),
+        commit=AsyncMock(),
+    )
+
+    websocket = SimpleNamespace(
+        send_json=AsyncMock(),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        lambda: FakeSessionContextWithDB(db),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes.MessageService,
+        "mark_message_read",
+        AsyncMock(return_value=receipt),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes.MessageRepository,
+        "get_by_id",
+        AsyncMock(return_value=message),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes.manager,
+        "is_connected",
+        lambda connected_user_id: False,
+    )
+
+    send_personal_message = AsyncMock()
+
+    monkeypatch.setattr(
+        websocket_routes.manager,
+        "send_personal_message",
+        send_personal_message,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=user_id,
+        payload={
+            "event": "message.read",
+            "message_id": str(message_id),
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "message.read.acknowledged",
+        "message_id": str(message_id),
+        "read_at": read_at.isoformat(),
+    })
+
+    db.commit.assert_awaited_once()
+    send_personal_message.assert_not_awaited()
+
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_message_read_rejects_invalid_message_id():
+    from unittest.mock import AsyncMock
+
+    websocket = SimpleNamespace(
+        send_json=AsyncMock(),
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=uuid4(),
+        payload={
+            "event": "message.read",
+            "message_id": "not-a-valid-uuid",
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_message_id",
+    })
+
+
+@pytest.mark.asyncio
+async def test_message_read_rejects_user_without_conversation_access(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    user_id = uuid4()
+    message_id = uuid4()
+
+    db = SimpleNamespace(
+        get=AsyncMock(return_value=SimpleNamespace(id=user_id)),
+        commit=AsyncMock(),
+    )
+
+    websocket = SimpleNamespace(
+        send_json=AsyncMock(),
+    )
+
+    mark_message_read = AsyncMock(
+        side_effect=websocket_routes.ConversationAccessError,
+    )
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        lambda: FakeSessionContextWithDB(db),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes.MessageService,
+        "mark_message_read",
+        mark_message_read,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=user_id,
+        payload={
+            "event": "message.read",
+            "message_id": str(message_id),
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "conversation_access_denied",
+    })
+
+    mark_message_read.assert_awaited_once()
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_message_read_rejects_undelivered_message(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    user_id = uuid4()
+    message_id = uuid4()
+
+    db = SimpleNamespace(
+        get=AsyncMock(return_value=SimpleNamespace(id=user_id)),
+        commit=AsyncMock(),
+    )
+
+    websocket = SimpleNamespace(
+        send_json=AsyncMock(),
+    )
+
+    mark_message_read = AsyncMock(
+        side_effect=websocket_routes.InvalidMessageError(
+            "Message must be delivered before it can be read."
+        ),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        lambda: FakeSessionContextWithDB(db),
+    )
+
+    monkeypatch.setattr(
+        websocket_routes.MessageService,
+        "mark_message_read",
+        mark_message_read,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=user_id,
+        payload={
+            "event": "message.read",
+            "message_id": str(message_id),
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "message_not_delivered",
+    })
+
+    db.commit.assert_not_awaited()

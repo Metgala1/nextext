@@ -737,3 +737,66 @@ class MessageService:
             )
 
         return receipt
+    
+    @staticmethod
+    async def mark_message_read(
+        db: AsyncSession,
+        *,
+        message_id: uuid.UUID,
+        user: User,
+    ) -> MessageReceipt:
+        # 1. Find the message.
+        message = await MessageRepository.get_by_id(
+            db,
+            message_id,
+        )
+
+        if message is None:
+            raise MessageNotFoundError("Message not found.")
+
+        # 2. Verify the user can access the conversation.
+        conversation = await ConversationService.get_user_conversation(
+            db,
+            message.conversation_id,
+            user.id,
+        )
+
+        if conversation is None:
+            raise ConversationAccessError(
+                "Conversation not found."
+            )
+
+        # 3. Mark this user's receipt as read.
+        receipt = await MessageReceiptRepository.mark_read(
+            db,
+            message_id=message_id,
+            user_id=user.id,
+        )
+
+        if receipt is None:
+            raise MessageNotFoundError(
+                "Message receipt not found."
+            )
+
+        # 4. A message must be delivered before it can be read.
+        if receipt.delivered_at is None:
+            raise InvalidMessageError(
+                "Message must be delivered before it can be read."
+            )
+
+        # 5. Advance the conversation-level read position.
+        membership = (
+            await ConversationMemberRepository.advance_last_read_at(
+                db,
+                conversation_id=message.conversation_id,
+                user_id=user.id,
+                read_at=receipt.read_at,
+            )
+        )
+
+        if membership is None:
+            raise ConversationAccessError(
+                "Active conversation membership not found."
+            )
+
+        return receipt

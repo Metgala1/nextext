@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -81,6 +82,35 @@ class ConversationMemberRepository:
 
         return True
 
+    @staticmethod
+    async def advance_last_read_at(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+        read_at: datetime,
+    ) -> ConversationMember | None:
+        result = await db.execute(
+            select(ConversationMember).where(
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.user_id == user_id,
+                ConversationMember.left_at.is_(None),
+            )
+        )
+
+        membership = result.scalar_one_or_none()
+
+        if membership is None:
+            return None
+
+        if (
+            membership.last_read_at is None
+            or read_at > membership.last_read_at
+        ):
+            membership.last_read_at = read_at
+            await db.flush()
+
+        return membership
     
     @staticmethod
     async def get_participants_for_conversations(

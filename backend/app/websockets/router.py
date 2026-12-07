@@ -18,6 +18,7 @@ from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
 from app.services.message_service import (
     ConversationAccessError,
+    InvalidMessageError,
     MessageNotFoundError,
     MessageService,
 )
@@ -58,6 +59,7 @@ async def broadcast_presence_event(
             # A recipient may disconnect while we are sending.
             continue
 
+
 async def send_presence_snapshot(
     user_id: UUID,
     websocket: WebSocket,
@@ -79,10 +81,11 @@ async def send_presence_snapshot(
         "online_users": online_users,
     })
 
+
 async def monitor_websocket_session(
     websocket: WebSocket,
-    user_id,
-    session_id,
+    user_id: UUID,
+    session_id: UUID,
 ) -> None:
     while True:
         await asyncio.sleep(SESSION_VALIDATION_INTERVAL)
@@ -130,7 +133,6 @@ async def broadcast_conversation_event(
     )
 
 
-
 async def handle_room_event(
     websocket: WebSocket,
     user_id: UUID,
@@ -144,6 +146,7 @@ async def handle_room_event(
         "typing.start",
         "typing.stop",
         "message.delivered",
+        "message.read",
     )
 
     if event not in supported_events:
@@ -166,7 +169,6 @@ async def handle_room_event(
             return
 
         async with AsyncSessionLocal() as db:
-            # Retrieve the authenticated user.
             user = await db.get(User, user_id)
 
             if user is None:
@@ -195,7 +197,6 @@ async def handle_room_event(
                 })
                 return
 
-            # Retrieve the message sender before committing.
             message = await MessageRepository.get_by_id(
                 db,
                 message_id,
@@ -207,19 +208,16 @@ async def handle_room_event(
                 else None
             )
 
-            # Persist the receipt before sending notifications.
             await db.commit()
 
             delivered_at = receipt.delivered_at.isoformat()
 
-        # Confirm delivery acknowledgement to the recipient.
         await websocket.send_json({
             "event": "message.delivered.acknowledged",
             "message_id": str(message_id),
             "delivered_at": delivered_at,
         })
 
-        # Notify the original sender if they are connected.
         if sender_id is not None and manager.is_connected(sender_id):
             try:
                 await manager.send_personal_message(
@@ -234,6 +232,99 @@ async def handle_room_event(
             except (WebSocketDisconnect, RuntimeError, OSError):
                 logger.warning(
                     "Could not notify sender %s about delivery "
+                    "of message %s",
+                    sender_id,
+                    message_id,
+                )
+
+        return
+
+    # Handle read acknowledgements separately because they
+    # also require a message_id, not a conversation_id.
+    if event == "message.read":
+        try:
+            message_id = UUID(str(payload.get("message_id")))
+        except (ValueError, TypeError, AttributeError):
+            await websocket.send_json({
+                "event": "error",
+                "code": "invalid_message_id",
+            })
+            return
+
+        async with AsyncSessionLocal() as db:
+            user = await db.get(User, user_id)
+
+            if user is None:
+                await websocket.send_json({
+                    "event": "error",
+                    "code": "user_not_found",
+                })
+                return
+
+            try:
+                receipt = await MessageService.mark_message_read(
+                    db,
+                    message_id=message_id,
+                    user=user,
+                )
+            except ConversationAccessError:
+                await websocket.send_json({
+                    "event": "error",
+                    "code": "conversation_access_denied",
+                })
+                return
+            except MessageNotFoundError:
+                await websocket.send_json({
+                    "event": "error",
+                    "code": "message_receipt_not_found",
+                })
+                return
+            except InvalidMessageError:
+                await websocket.send_json({
+                    "event": "error",
+                    "code": "message_not_delivered",
+                })
+                return
+
+            message = await MessageRepository.get_by_id(
+                db,
+                message_id,
+            )
+
+            sender_id = (
+                message.sender_id
+                if message is not None
+                else None
+            )
+
+            # Persist both the per-message read receipt and the
+            # conversation-level read cursor before notifying anyone.
+            await db.commit()
+
+            read_at = receipt.read_at.isoformat()
+
+        # Confirm the read acknowledgement to the recipient.
+        await websocket.send_json({
+            "event": "message.read.acknowledged",
+            "message_id": str(message_id),
+            "read_at": read_at,
+        })
+
+        # Notify the original sender if they are connected.
+        if sender_id is not None and manager.is_connected(sender_id):
+            try:
+                await manager.send_personal_message(
+                    user_id=sender_id,
+                    message={
+                        "event": "message.read",
+                        "message_id": str(message_id),
+                        "user_id": str(user_id),
+                        "read_at": read_at,
+                    },
+                )
+            except (WebSocketDisconnect, RuntimeError, OSError):
+                logger.warning(
+                    "Could not notify sender %s about read "
                     "of message %s",
                     sender_id,
                     message_id,
@@ -286,7 +377,6 @@ async def handle_room_event(
         })
 
     elif event in ("typing.start", "typing.stop"):
-        # The user must belong to this active conversation.
         async with AsyncSessionLocal() as db:
             conversation = (
                 await ConversationRepository.get_user_conversation(
@@ -303,7 +393,6 @@ async def handle_room_event(
             })
             return
 
-        # The user must also have joined the WebSocket room.
         if user_id not in manager.active_rooms.get(
             conversation_id,
             set(),
@@ -352,7 +441,7 @@ async def websocket_endpoint(websocket: WebSocket):
     user, session = authentication
 
     was_connected = manager.is_connected(user.id)
-    
+
     # Accept and register the WebSocket first.
     await manager.connect(
         user.id,
@@ -360,17 +449,15 @@ async def websocket_endpoint(websocket: WebSocket):
         session.id,
     )
 
-
     try:
         await send_presence_snapshot(
             user_id=user.id,
-            websocket=websocket
+            websocket=websocket,
         )
-
     except Exception:
         logger.exception(
             "Failed to send presence snapshot for user %s",
-            user.id
+            user.id,
         )
 
     if not was_connected:

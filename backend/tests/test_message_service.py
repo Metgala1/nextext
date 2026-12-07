@@ -1156,3 +1156,242 @@ async def test_sender_cannot_mark_own_message_as_delivered(
             message_id=message.id,
             user=alice,
         )
+async def test_recipient_can_mark_message_as_read(
+    api_client,
+    db_session,
+):
+    from sqlalchemy import select
+
+    from app.models.conversation_member import ConversationMember
+
+    # 1. Create Alice and authenticate her.
+    alice_data = await register_and_login(
+        api_client,
+        "+237699300061",
+        "read_alice",
+    )
+
+    # 2. Register Bob.
+    bob_data = await register_user(
+        api_client,
+        "+237699300062",
+        "read_bob",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300062"},
+    )
+    assert response.status_code == 201
+
+    # 4. Create their direct conversation.
+    response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob_data["id"]},
+    )
+    assert response.status_code == 200
+
+    conversation_id = uuid.UUID(response.json()["id"])
+
+    # 5. Retrieve both users.
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+    bob = await db_session.get(
+        User,
+        uuid.UUID(bob_data["id"]),
+    )
+
+    assert alice is not None
+    assert bob is not None
+
+    # 6. Alice sends Bob a message.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Hello Bob!",
+    )
+
+    # 7. Bob acknowledges delivery first.
+    delivered_receipt = await MessageService.mark_message_delivered(
+        db_session,
+        message_id=message.id,
+        user=bob,
+    )
+
+    assert delivered_receipt.delivered_at is not None
+
+    # 8. Bob marks the message as read.
+    receipt = await MessageService.mark_message_read(
+        db_session,
+        message_id=message.id,
+        user=bob,
+    )
+
+    assert receipt.read_at is not None
+    assert receipt.delivered_at is not None
+
+    original_read_time = receipt.read_at
+
+    # 9. Verify the conversation-level read position.
+    result = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == bob.id,
+        )
+    )
+
+    membership = result.scalar_one()
+
+    assert membership.last_read_at == receipt.read_at
+
+    # 10. Repeated acknowledgement must preserve the timestamp.
+    receipt = await MessageService.mark_message_read(
+        db_session,
+        message_id=message.id,
+        user=bob,
+    )
+
+    assert receipt.read_at == original_read_time
+    assert membership.last_read_at == original_read_time
+    
+async def test_message_cannot_be_marked_read_before_delivery(
+    api_client,
+    db_session,
+):
+    import pytest
+
+    from app.services.message_service import InvalidMessageError
+
+    # 1. Create Alice and Bob with a direct conversation.
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300071",
+        bob_phone="+237699300072",
+        alice_username="read_before_delivery_alice",
+        bob_username="read_before_delivery_bob",
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+    from sqlalchemy import select
+
+    result = await db_session.execute(
+        select(User).where(
+            User.username == "read_before_delivery_bob"
+        )
+    )
+
+    bob = result.scalar_one_or_none()
+    assert alice is not None
+    assert bob is not None
+
+    # 2. Alice sends Bob a message.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This message has not been delivered yet.",
+    )
+
+    # 3. Bob attempts to mark it as read without acknowledging delivery.
+    with pytest.raises(InvalidMessageError):
+        await MessageService.mark_message_read(
+            db_session,
+            message_id=message.id,
+            user=bob,
+        )
+
+async def test_non_member_cannot_mark_message_as_read(
+    api_client,
+    db_session,
+):
+    import pytest
+
+    from app.services.message_service import ConversationAccessError
+
+    # 1. Create Alice and Bob's direct conversation.
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300081",
+        bob_phone="+237699300082",
+        alice_username="read_auth_alice",
+        bob_username="read_auth_bob",
+    )
+
+    # 2. Register Charlie, who is not part of their conversation.
+    charlie_data = await register_user(
+        api_client,
+        "+237699300083",
+        "read_auth_charlie",
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+    charlie = await db_session.get(
+        User,
+        uuid.UUID(charlie_data["id"]),
+    )
+
+    assert alice is not None
+    assert charlie is not None
+
+    # 3. Alice sends Bob a message.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This message is private.",
+    )
+
+    # 4. Charlie attempts to mark it as read.
+    with pytest.raises(ConversationAccessError):
+        await MessageService.mark_message_read(
+            db_session,
+            message_id=message.id,
+            user=charlie,
+        )
+
+async def test_sender_cannot_mark_own_message_as_read(
+    api_client,
+    db_session,
+):
+    import pytest
+
+    from app.services.message_service import MessageNotFoundError
+
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300091",
+        bob_phone="+237699300092",
+        alice_username="read_sender_alice",
+        bob_username="read_sender_bob",
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="My own message.",
+    )
+
+    with pytest.raises(MessageNotFoundError):
+        await MessageService.mark_message_read(
+            db_session,
+            message_id=message.id,
+            user=alice,
+        )
