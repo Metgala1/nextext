@@ -21,7 +21,12 @@ import {
   deleteConversation
 } from "@/lib/conversations-api";
 
-import { sendMessage } from "@/lib/messages-api";
+import {
+  sendMessage,
+  getConversationMessages,
+} from "@/lib/messages-api";
+
+import { mapApiMessageToUI } from "@/lib/message-mappers";
 
 
 import {
@@ -161,6 +166,8 @@ const currentUserId = currentUser.id;
 const [conversations, setConversations] = useState<Conversation[]>([]);
 const [isConversationsLoading, setIsConversationsLoading] = useState(true);
 const [conversationsError, setConversationsError] = useState<string | null>(null);
+const [selectedDraftContact, setSelectedDraftContact] =
+  useState<ContactResponse | null>(null);
 
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
@@ -169,6 +176,77 @@ const [conversationsError, setConversationsError] = useState<string | null>(null
   const selectedConversation = conversations.find(
     (chat) => chat.id === selectedConversationId,
   );
+
+  const selectedDraftName = selectedDraftContact
+  ? selectedDraftContact.display_name?.trim() ||
+    selectedDraftContact.username
+  : "";
+
+  const selectedDraftInitials = selectedDraftName
+    ? getInitials(selectedDraftName)
+    : "";
+
+  const hasActiveChat = Boolean(
+    selectedConversation || selectedDraftContact,
+  );
+
+  async function handleLoadOlderMessages(): Promise<void> {
+  if (!selectedConversationId) return;
+  if (isMessagesLoading || isLoadingOlderMessages) return;
+
+  const conversationId = selectedConversationId;
+  const cursor = messageCursors[conversationId];
+
+  if (!cursor || !messageHasMore[conversationId]) return;
+
+  setIsLoadingOlderMessages(true);
+
+  try {
+    const response = await getConversationMessages(
+      conversationId,
+      50,
+      cursor,
+    );
+
+    const olderMessages = response.messages.map((message) =>
+      mapApiMessageToUI(message, currentUserId),
+    );
+
+    setConversationMessages((previous) => {
+      const existingMessages = previous[conversationId] ?? [];
+
+      const existingIds = new Set(
+        existingMessages.map((message) => message.id),
+      );
+
+      const uniqueOlderMessages = olderMessages.filter(
+        (message) => !existingIds.has(message.id),
+      );
+
+      return {
+        ...previous,
+        [conversationId]: [
+          ...uniqueOlderMessages,
+          ...existingMessages,
+        ],
+      };
+    });
+
+    setMessageCursors((previous) => ({
+      ...previous,
+      [conversationId]: response.next_cursor,
+    }));
+
+    setMessageHasMore((previous) => ({
+      ...previous,
+      [conversationId]: response.has_more,
+    }));
+  } catch (error) {
+    console.error("Failed to load older messages:", error);
+  } finally {
+    setIsLoadingOlderMessages(false);
+  }
+}
 
   const [isEditGroupNameOpen, setIsEditGroupNameOpen] = useState(false);
   const selectedConversationParticipants = selectedConversation
@@ -258,20 +336,32 @@ const [conversationsError, setConversationsError] = useState<string | null>(null
     Record<string, Message[]>
   >({});
 
+  const [messageCursors, setMessageCursors] = useState<
+    Record<string, string | null>
+  >({});
+
+  const [messageHasMore, setMessageHasMore] = useState<
+    Record<string, boolean>
+  >({});
+
+  const [isLoadingOlderMessages, setIsLoadingOlderMessages] =
+    useState(false);
+
+  const [isMessagesLoading, setIsMessagesLoading] = useState(false);
+
   // Starred messages screen state
   const [isStarredMessagesOpen, setIsStarredMessagesOpen] = useState(false);
 
   const messages =
-    selectedConversation &&
-    !clearedConversationIds.includes(selectedConversation.id)
-      ? (
-          conversationMessages[selectedConversation.id] ??
-          getSampleMessages(selectedConversation.id, selectedConversation.name)
-        ).map((message) => ({
+  selectedConversation &&
+  !clearedConversationIds.includes(selectedConversation.id)
+    ? (conversationMessages[selectedConversation.id] ?? []).map(
+        (message) => ({
           ...message,
           status: message.status ?? "sent",
-        }))
-      : [];
+        }),
+      )
+    : [];
 
   const matchingMessages = messages.filter((message) =>
     message.text.toLowerCase().includes(searchQuery.trim().toLowerCase()),
@@ -1060,66 +1150,41 @@ const handleStatusReaction = useCallback(
     navigateToSection("Messages");
   }
 
- async function handleSelectDirectContact(contactUserId: string) {
-  try {
-    const response = await createOrGetDirectConversation(contactUserId);
+function handleSelectDirectContact(contactUserId: string) {
+  // First, check whether this contact already has a conversation
+  // in the user's current conversation list.
+  const existingConversation = conversations.find(
+    (conversation) =>
+      conversation.type === "direct" &&
+      conversation.participants.some(
+        (participant) => participant.id === contactUserId,
+      ),
+  );
 
-    // Convert backend participants into the frontend format.
-    const participants: ConversationParticipant[] =
-      response.participants.map((participant) => {
-        const name =
-          participant.display_name?.trim() || participant.username;
-
-        return {
-          id: participant.id,
-          name,
-          initials: getInitials(name),
-        };
-      });
-
-    // Find the selected contact in the backend response.
-    const contact = participants.find(
-      (participant) => participant.id === contactUserId,
-    );
-
-    if (!contact) {
-      throw new Error("Selected contact was not found in the conversation.");
-    }
-
-    // Convert the backend response into our frontend conversation model.
-    const newConversation: Conversation = {
-      id: response.id,
-      type: "direct",
-      name: contact.name,
-      initials: contact.initials,
-      participants,
-      lastMessage: "No messages yet",
-      timestamp: new Date(response.created_at).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      unread: 0,
-      isOnline: false,
-      lastSeen: null,
-    };
-
-    // Update the conversation list without creating duplicates.
-    setConversations((previous) => {
-      const existing = previous.some(
-        (conversation) => conversation.id === newConversation.id,
-      );
-
-      if (existing) return previous;
-
-      return [newConversation, ...previous];
-    });
-
+  // Reuse an existing conversation if we already have one.
+  if (existingConversation) {
+    setSelectedDraftContact(null);
     setIsNewDirectConversationOpen(false);
     navigateToSection("Messages");
-    handleSelectConversation(response.id);
-  } catch (error) {
-    console.error("Failed to open direct conversation:", error);
+    handleSelectConversation(existingConversation.id);
+    return;
   }
+
+  // Otherwise, select the contact as a draft.
+  const contact = availableContacts.find(
+    (item) => item.contact_user_id === contactUserId,
+  );
+
+  if (!contact) {
+    console.error("Selected contact was not found.");
+    return;
+  }
+
+  setSelectedConversationId(null);
+  setSelectedDraftContact(contact);
+  setReplyingToMessage(null);
+  setIsNewDirectConversationOpen(false);
+  navigateToSection("Messages");
 }
 
   function handleStartEditing(message: Message) {
@@ -1593,13 +1658,84 @@ const handleStatusReaction = useCallback(
   }
 
   
+
 async function handleSendMessage(text: string): Promise<void> {
-  if (!selectedConversation) return;
+  let conversationId: string;
+  let conversationName: string;
 
-  const conversationId = selectedConversation.id;
+  if (selectedConversation) {
+    // Existing conversation: reuse its ID.
+    conversationId = selectedConversation.id;
+    conversationName = selectedConversation.name;
+  } else if (selectedDraftContact) {
+    // Draft chat: create or retrieve the conversation only now.
+    const response = await createOrGetDirectConversation(
+      selectedDraftContact.contact_user_id,
+    );
 
-  // Ask FastAPI to save the message first.
+    const participants: ConversationParticipant[] =
+      response.participants.map((participant) => {
+        const name =
+          participant.display_name?.trim() || participant.username;
+
+        return {
+          id: participant.id,
+          name,
+          initials: getInitials(name),
+        };
+      });
+
+    const contact = participants.find(
+      (participant) =>
+        participant.id === selectedDraftContact.contact_user_id,
+    );
+
+    if (!contact) {
+      throw new Error("Selected contact was not found in the conversation.");
+    }
+
+    const newConversation: Conversation = {
+      id: response.id,
+      type: "direct",
+      name: contact.name,
+      initials: contact.initials,
+      participants,
+      lastMessage: "No messages yet",
+      timestamp: new Date(response.created_at).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      unread: 0,
+      isOnline: false,
+      lastSeen: null,
+    };
+
+    // Add it only if it isn't already in the conversation list.
+    setConversations((previous) => {
+      const existing = previous.some(
+        (conversation) => conversation.id === response.id,
+      );
+
+      if (existing) return previous;
+
+      return [newConversation, ...previous];
+    });
+
+    conversationId = response.id;
+    conversationName = contact.name;
+
+    // Convert the draft into a real selected conversation.
+    setSelectedConversationId(response.id);
+    setSelectedDraftContact(null);
+  } else {
+    return;
+  }
+
+  // The same message service handles both cases.
   const savedMessage = await sendMessage(conversationId, text);
+
+  // Keep the remainder of your existing function below this point.
+
 
   // Convert the backend response into our frontend Message format.
   const newMessage: Message = {
@@ -1630,13 +1766,11 @@ async function handleSendMessage(text: string): Promise<void> {
   setReplyingToMessage(null);
 
   setConversationMessages((previousMessages) => {
-    const existingMessages =
-      previousMessages[conversationId] ??
-      getSampleMessages(conversationId, selectedConversation.name);
+  const existingMessages = previousMessages[conversationId] ?? [];
 
-    return {
-      ...previousMessages,
-      [conversationId]: [...existingMessages, newMessage],
+  return {
+    ...previousMessages,
+    [conversationId]: [...existingMessages, newMessage],
     };
   });
 
@@ -1991,6 +2125,88 @@ useEffect(() => {
   };
 }, [isLoading, loadConversations]);
 
+useEffect(() => {
+  if (!selectedConversationId || !currentUserId) {
+    setIsMessagesLoading(false);
+    return;
+  }
+
+  const conversationId = selectedConversationId;
+  const userId = currentUserId;
+
+  let isActive = true;
+
+  async function loadMessages() {
+  setIsMessagesLoading(true);
+
+  try {
+    const response = await getConversationMessages(
+      conversationId,
+      50,
+    );
+
+    const mappedMessages = response.messages.map((message) =>
+      mapApiMessageToUI(message, userId),
+    );
+
+    if (!isActive) return;
+
+    // Save pagination metadata for loading older messages.
+    setMessageCursors((previous) => ({
+      ...previous,
+      [conversationId]: response.next_cursor,
+    }));
+
+    setMessageHasMore((previous) => ({
+      ...previous,
+      [conversationId]: response.has_more,
+    }));
+
+    // Merge the fetched history with existing messages.
+    setConversationMessages((previous) => {
+      const existingMessages = previous[conversationId] ?? [];
+
+      const existingIds = new Set(
+        mappedMessages.map((message) => message.id),
+      );
+
+      const messagesMissingFromHistory = existingMessages.filter(
+        (message) => !existingIds.has(message.id),
+      );
+
+      return {
+        ...previous,
+        [conversationId]: [
+          ...mappedMessages,
+          ...messagesMissingFromHistory,
+        ],
+      };
+    });
+
+    console.log("INITIAL HISTORY PAGINATION:", {
+      conversationId,
+      messageCount: response.messages.length,
+      nextCursor: response.next_cursor,
+      hasMore: response.has_more,
+    });
+  } catch (error) {
+    if (!isActive) return;
+
+    console.error("Failed to load conversation messages:", error);
+  } finally {
+    if (isActive) {
+      setIsMessagesLoading(false);
+    }
+  }
+}
+
+  void loadMessages();
+
+  return () => {
+    isActive = false;
+  };
+}, [selectedConversationId, currentUserId]);
+
 
 if (isLoading || !isAuthenticated || !minDelayDone) {
   return (
@@ -2004,544 +2220,568 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
       </main>
     </AppShell>
   );
-}
-  return (
-    <AppShell>
-      <main className="flex h-screen overflow-hidden">
-        <ConfirmationModal
-          isOpen={confirmationAction !== null}
-          title={
-            confirmationAction === "clear"
-              ? "Clear conversation?"
-              : confirmationAction === "block"
-                ? "Block contact?"
-                : confirmationAction === "unblock"
-                  ? "Unblock contact?"
-                  : "Delete conversation?"
-          }
-          description={
-            confirmationAction === "clear"
-              ? `This will remove the displayed messages with ${selectedConversation?.name}. This demo action does not permanently delete server data.`
-              : confirmationAction === "block"
-                ? `Are you sure you want to block ${selectedConversation?.name}? This is currently a frontend demonstration.`
-                : confirmationAction === "unblock"
-                  ? `Are you sure you want to unblock ${selectedConversation?.name}?`
-                  : `This will remove ${selectedConversation?.name} from your conversation list. You will leave this conversation, but the other participant's copy will remain.`
-          }
-          confirmLabel={
-            confirmationAction === "clear"
-              ? "Clear conversation"
-              : confirmationAction === "block"
-                ? "Block contact"
-                : confirmationAction === "unblock"
-                  ? "Unblock contact"
-                  : "Delete conversation"
-          }
-          destructive={confirmationAction !== "unblock"}
-          onConfirm={handleConfirmAction}
-          onCancel={() => setConfirmationAction(null)}
+} 
+return (
+  <AppShell>
+    <main className="flex h-screen overflow-hidden">
+      <ConfirmationModal
+        isOpen={confirmationAction !== null}
+        title={
+          confirmationAction === "clear"
+            ? "Clear conversation?"
+            : confirmationAction === "block"
+              ? "Block contact?"
+              : confirmationAction === "unblock"
+                ? "Unblock contact?"
+                : "Delete conversation?"
+        }
+        description={
+          confirmationAction === "clear"
+            ? `This will remove the displayed messages with ${selectedConversation?.name}. This demo action does not permanently delete server data.`
+            : confirmationAction === "block"
+              ? `Are you sure you want to block ${selectedConversation?.name}? This is currently a frontend demonstration.`
+              : confirmationAction === "unblock"
+                ? `Are you sure you want to unblock ${selectedConversation?.name}?`
+                : `This will remove ${selectedConversation?.name} from your conversation list. You will leave this conversation, but the other participant's copy will remain.`
+        }
+        confirmLabel={
+          confirmationAction === "clear"
+            ? "Clear conversation"
+            : confirmationAction === "block"
+              ? "Block contact"
+              : confirmationAction === "unblock"
+                ? "Unblock contact"
+                : "Delete conversation"
+        }
+        destructive={confirmationAction !== "unblock"}
+        onConfirm={handleConfirmAction}
+        onCancel={() => setConfirmationAction(null)}
+      />
+
+      {messageToForward && (
+        <ForwardMessageDialog
+          message={messageToForward.message}
+          conversations={conversations}
+          onClose={() => setMessageToForward(null)}
+          onForward={handleForwardMessage}
         />
+      )}
 
-        {messageToForward && (
-          <ForwardMessageDialog
-            message={messageToForward.message}
-            conversations={conversations}
-            onClose={() => setMessageToForward(null)}
-            onForward={handleForwardMessage}
-          />
-        )}
-
-        {messageToDelete && (
-          <div
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
-            role="presentation"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) {
-                setMessageToDelete(null);
-              }
-            }}
+      {messageToDelete && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setMessageToDelete(null);
+            }
+          }}
+        >
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-message-title"
+            aria-describedby="delete-message-description"
+            className="w-full max-w-sm rounded-xl border border-border bg-surface p-5 shadow-2xl"
           >
-            <section
-              role="alertdialog"
-              aria-modal="true"
-              aria-labelledby="delete-message-title"
-              aria-describedby="delete-message-description"
-              className="w-full max-w-sm rounded-xl border border-border bg-surface p-5 shadow-2xl"
+            <h2
+              id="delete-message-title"
+              className="text-lg font-semibold text-foreground"
             >
-              <h2
-                id="delete-message-title"
-                className="text-lg font-semibold text-foreground"
+              Delete message?
+            </h2>
+
+            <p
+              id="delete-message-description"
+              className="mt-2 text-sm text-text-secondary"
+            >
+              This message will be removed from this conversation. This action
+              cannot be undone.
+            </p>
+
+            <div className="mt-5 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setMessageToDelete(null)}
+                className="rounded-lg border border-border px-4 py-2 text-sm text-foreground transition-colors hover:bg-surface-elevated"
               >
-                Delete message?
-              </h2>
+                Cancel
+              </button>
 
-              <p
-                id="delete-message-description"
-                className="mt-2 text-sm text-text-secondary"
+              <button
+                type="button"
+                onClick={handleDeleteMessage}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700"
               >
-                This message will be removed from this conversation. This action
-                cannot be undone.
-              </p>
+                Delete
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
-              <div className="mt-5 flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setMessageToDelete(null)}
-                  className="rounded-lg border border-border px-4 py-2 text-sm text-foreground transition-colors hover:bg-surface-elevated"
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDeleteMessage}
-                  className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700"
-                >
-                  Delete
-                </button>
-              </div>
-            </section>
-          </div>
-        )}
-
-        <NavigationRail
-          onCreateGroup={() => setIsCreateGroupOpen(true)}
-          activeItem={activeNavigationItem}
-          onNavigate={(item) => {
+      <NavigationRail
+        onCreateGroup={() => setIsCreateGroupOpen(true)}
+        activeItem={activeNavigationItem}
+        onNavigate={(item) => {
           setIsStatusPrivacyOpen(false);
+
           if (item === "Group" || item === "Starred Messages") {
             return;
           }
-          navigateToSection(item);
-          }}
-          onOpenStarredMessages={handleOpenStarredMessages}
-        />
 
-        {activeNavigationItem === "Starred Messages" ? (
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <StarredMessages
-              messages={starredMessages}
-              onBack={handleCloseStarredMessages}
-              onSelectMessage={(conversationId, messageId) => {
-                setPendingMessageId(messageId);
+          navigateToSection(item);
+        }}
+        onOpenStarredMessages={handleOpenStarredMessages}
+      />
+
+      {activeNavigationItem === "Starred Messages" ? (
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <StarredMessages
+            messages={starredMessages}
+            onBack={handleCloseStarredMessages}
+            onSelectMessage={(conversationId, messageId) => {
+              setPendingMessageId(messageId);
+              handleSelectConversation(conversationId);
+              setIsStarredMessagesOpen(false);
+              navigateToSection("Messages");
+            }}
+          />
+        </div>
+      ) : activeNavigationItem === "Contacts" ? (
+        <div className="flex min-w-0 flex-1 overflow-hidden">
+          <ContactsScreen
+            onViewDetails={(contact) => {
+              setSelectedContactDetails(contact);
+            }}
+            refreshKey={contactsRefreshKey}
+          />
+
+          {selectedContactDetails && (
+            <ContactDetails
+              name={
+                selectedContactDetails.display_name?.trim() ||
+                selectedContactDetails.username
+              }
+              username={selectedContactDetails.username}
+              phoneNumber={selectedContactDetails.phone_number}
+              initials={(
+                selectedContactDetails.display_name?.trim() ||
+                selectedContactDetails.username
+              )
+                .split(/\s+/)
+                .map((part) => part[0])
+                .join("")
+                .slice(0, 2)
+                .toUpperCase()}
+              onClose={() => setSelectedContactDetails(null)}
+              onRemove={async () => {
+                await removeContact(selectedContactDetails.id);
+
+                setSelectedContactDetails(null);
+                setContactsRefreshKey((previous) => previous + 1);
+              }}
+            />
+          )}
+        </div>
+      ) : activeNavigationItem === "Calls" ? (
+        <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
+          {incomingCall ? (
+            <IncomingCallScreen
+              call={incomingCall}
+              onAccept={handleAcceptIncomingCall}
+              onDecline={handleDeclineIncomingCall}
+            />
+          ) : activeCall ? (
+            <ActiveCallScreen
+              call={activeCall}
+              onEnd={handleEndCall}
+            />
+          ) : selectedCallDetails ? (
+            <CallDetailsScreen
+              call={selectedCallDetails}
+              onClose={() => setSelectedCallDetails(null)}
+              onCall={(call) => {
+                setSelectedCallDetails(null);
+                startCall(
+                  call.conversationId,
+                  call.participantName,
+                  call.participantInitials,
+                  call.type,
+                );
+              }}
+              onViewConversation={(conversationId) => {
+                setSelectedCallDetails(null);
                 handleSelectConversation(conversationId);
-                setIsStarredMessagesOpen(false);
                 navigateToSection("Messages");
               }}
             />
-          </div>
-        ) : activeNavigationItem === "Contacts" ? (
-            <div className="flex min-w-0 flex-1 overflow-hidden">
-              <ContactsScreen
-                onViewDetails={(contact) => {
-                  setSelectedContactDetails(contact);
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={simulateIncomingCall}
+                className="mb-4 rounded-default border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-elevated"
+              >
+                Simulate incoming call
+              </button>
+
+              <CallHistoryScreen
+                onViewDetails={setSelectedCallDetails}
+                onClearHistory={() => setIsClearCallHistoryOpen(true)}
+                onDeleteCall={handleDeleteCall}
+                calls={callHistory.filter(
+                  (call) =>
+                    call.status === "completed" ||
+                    call.status === "missed" ||
+                    call.status === "declined",
+                )}
+                onCall={(call) => {
+                  startCall(
+                    call.conversationId,
+                    call.participantName,
+                    call.participantInitials,
+                    call.type,
+                  );
                 }}
-                refreshKey={contactsRefreshKey}
+                onSelectConversation={(conversationId) => {
+                  handleSelectConversation(conversationId);
+                  navigateToSection("Messages");
+                }}
               />
-              
+            </>
+          )}
+        </div>
+      ) : activeNavigationItem === "Status" ? (
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+          {isCreatingTextStatus ? (
+            <CreateTextStatus
+              onBack={() => setIsCreatingTextStatus(false)}
+              onPublish={handlePublishTextStatus}
+            />
+          ) : (
+            <StatusListScreen
+              statusGroups={statusGroups}
+              currentUserId={currentUserId}
+              onCreateStatus={() => setIsCreatingTextStatus(true)}
+              onSelectStatus={setSelectedStatusGroup}
+              onOpenPrivacy={() => setIsStatusPrivacyOpen(true)}
+            />
+          )}
 
-              
-              {selectedContactDetails && (
-                <ContactDetails
-                  name={
-                    selectedContactDetails.display_name?.trim() ||
-                    selectedContactDetails.username
+          {activeStatusGroup !== null && (
+            <StatusViewer
+              onReact={handleStatusReaction}
+              onReply={handleStatusReply}
+              onViewStatus={handleViewStatus}
+              group={activeStatusGroup}
+              onClose={() => setSelectedStatusGroup(null)}
+            />
+          )}
+        </div>
+      ) : activeNavigationItem === "Broadcast" && selectedBroadcast ? (
+        <BroadcastDetailScreen
+          onDelete={() => setIsDeleteBroadcastOpen(true)}
+          onManageRecipients={() => setIsEditBroadcastRecipientsOpen(true)}
+          onRename={() => setIsRenameBroadcastOpen(true)}
+          broadcast={selectedBroadcast}
+          recipients={selectedBroadcastRecipients}
+          messages={broadcastMessages[selectedBroadcast.id] ?? []}
+          onSendMessage={handleSendBroadcastMessage}
+          onBack={() => setSelectedBroadcastId(null)}
+        />
+      ) : activeNavigationItem === "Broadcast" ? (
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <BroadcastListScreen
+            broadcastLists={broadcastLists}
+            onCreateBroadcast={() => setIsCreateBroadcastOpen(true)}
+            onSelectBroadcast={(broadcastId) => {
+              setSelectedBroadcastId(broadcastId);
+            }}
+          />
+        </div>
+      ) : activeNavigationItem === "Settings" ? (
+        <SettingsScreen />
+      ) : (
+        <>
+          <ConversationList
+            onNewConversation={() => setIsNewConversationOpen(true)}
+            selectedConversationId={selectedConversationId}
+            onSelectConversation={handleSelectConversation}
+            conversations={conversations}
+            isLoading={isConversationsLoading}
+            error={conversationsError}
+            onRetry={() => void loadConversations()}
+          />
+
+          <section className="flex h-screen min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-6">
+            <header className="flex items-center justify-between">
+              <h1 className="text-xl font-semibold">
+                {selectedConversation?.name ??
+                  (selectedDraftContact ? selectedDraftName : "NexText")}
+              </h1>
+
+              <ThemeToggle />
+            </header>
+
+            {selectedConversation ? (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <ChatHeader
+                  onStartVideoCall={handleStartVideoCall}
+                  onStartVoiceCall={handleStartVoiceCall}
+                  onViewPinnedMessages={() => setIsPinnedMessagesOpen(true)}
+                  isGroupMuted={
+                    selectedConversation.type === "group"
+                      ? (selectedConversation.isMuted ?? false)
+                      : false
                   }
-                  username={selectedContactDetails.username}
-                  phoneNumber={selectedContactDetails.phone_number}
-                  initials={(
-                    selectedContactDetails.display_name?.trim() ||
-                    selectedContactDetails.username
-                  )
-                    .split(/\s+/)
-                    .map((part) => part[0])
-                    .join("")
-                    .slice(0, 2)
-                    .toUpperCase()}
-                  onClose={() => setSelectedContactDetails(null)}
-                  onRemove={async () => {
-                    await removeContact(selectedContactDetails.id);
-
-                    setSelectedContactDetails(null);
-                    setContactsRefreshKey((previous) => previous + 1);
+                  onToggleGroupMute={handleToggleGroupMute}
+                  isGroupCreator={
+                    selectedConversation.type === "group" &&
+                    selectedConversation.createdBy === currentUserId
+                  }
+                  photoUrl={
+                    selectedConversation.type === "group"
+                      ? selectedConversation.photoUrl
+                      : undefined
+                  }
+                  isGroup={selectedConversation.type === "group"}
+                  memberCount={selectedConversationParticipants.length}
+                  name={selectedConversation.name}
+                  initials={selectedConversation.initials}
+                  onNameClick={() => setIsContactDetailsOpen(true)}
+                  isOnline={selectedConversation.isOnline}
+                  lastSeen={selectedConversation.lastSeen}
+                  onSearch={() => {
+                    setIsSearchOpen(true);
+                    setSearchQuery("");
                   }}
+                  onToggleMute={toggleMuteConversation}
+                  onClearConversation={clearConversation}
+                  isMuted={mutedConversationIds.includes(
+                    selectedConversation.id,
+                  )}
+                  isBlocked={blockedConversationIds.includes(
+                    selectedConversation.id,
+                  )}
+                  onToggleBlock={toggleBlockContact}
+                  onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
+                  onDeleteConversation={requestDeleteConversation}
                 />
-              )}
 
-            </div>
-            ) :  activeNavigationItem === "Calls" ? (
-              <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
-                
-                {incomingCall ? (
-                  <IncomingCallScreen
-                    call={incomingCall}
-                    onAccept={handleAcceptIncomingCall}
-                    onDecline={handleDeclineIncomingCall}
-                  />
-                ) : activeCall ? (
-                  <ActiveCallScreen
-                    call={activeCall}
-                    onEnd={handleEndCall}
-                  />
-                ) : selectedCallDetails ? (
-                  <CallDetailsScreen
-                  call={selectedCallDetails}
-                  onClose={() => setSelectedCallDetails(null)}
-                  onCall={(call) => {
-                    setSelectedCallDetails(null);
-                    startCall(
-                      call.conversationId,
-                      call.participantName,
-                      call.participantInitials,
-                      call.type,
-                    );
-                  }}
-                  onViewConversation={(conversationId) => {
-                    setSelectedCallDetails(null);
-                    handleSelectConversation(conversationId);
-                    navigateToSection("Messages");
-                  }}
-                />
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={simulateIncomingCall}
-                      className="mb-4 rounded-default border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-elevated"
-                    >
-                      Simulate incoming call
-                    </button>
-
-                    <CallHistoryScreen
-                      onViewDetails={setSelectedCallDetails}
-                      onClearHistory={() => setIsClearCallHistoryOpen(true)}
-                      onDeleteCall={handleDeleteCall}
-                      calls={callHistory.filter(
-                        (call) =>
-                          call.status === "completed" ||
-                          call.status === "missed" ||
-                          call.status === "declined",
-                      )}
-                      onCall={(call) => {
-                        startCall(
-                          call.conversationId,
-                          call.participantName,
-                          call.participantInitials,
-                          call.type,
-                        );
-                      }}
-                      onSelectConversation={(conversationId) => {
-                        handleSelectConversation(conversationId);
-                        navigateToSection("Messages");
-                      }}
-                    />
-                  </>
+                {mutedConversationIds.includes(selectedConversation.id) && (
+                  <p className="border-b border-border px-6 py-2 text-xs text-text-secondary">
+                    Notifications are muted for this conversation.
+                  </p>
                 )}
 
-              </div>
-            ) : activeNavigationItem === "Status" ? (
-            <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-              {isCreatingTextStatus ? (
-                <CreateTextStatus
-                  onBack={() => setIsCreatingTextStatus(false)}
-                  onPublish={handlePublishTextStatus}
-                />
-              ) : (
-                <StatusListScreen
-                  statusGroups={statusGroups}
-                  currentUserId={currentUserId}
-                  onCreateStatus={() => setIsCreatingTextStatus(true)}
-                  onSelectStatus={setSelectedStatusGroup}
-                  onOpenPrivacy={() => setIsStatusPrivacyOpen(true)}
-                />
-              )}
+                {blockedConversationIds.includes(selectedConversation.id) && (
+                  <p className="border-b border-border px-6 py-2 text-xs text-red-500">
+                    This contact is blocked in this demo.
+                  </p>
+                )}
 
-              {activeStatusGroup !== null && (
-                <StatusViewer
-                  onReact={handleStatusReaction}
-                  onReply={handleStatusReply}
-                  onViewStatus={handleViewStatus}
-                  group={activeStatusGroup}
-                  onClose={() => setSelectedStatusGroup(null)}
-                />
-              )}
-            </div>
-        ) : activeNavigationItem === "Broadcast" && selectedBroadcast ? (
-          <BroadcastDetailScreen
-            onDelete={() => setIsDeleteBroadcastOpen(true)}
-            onManageRecipients={() => setIsEditBroadcastRecipientsOpen(true)}
-            onRename={() => setIsRenameBroadcastOpen(true)}
-            broadcast={selectedBroadcast}
-            recipients={selectedBroadcastRecipients}
-            messages={broadcastMessages[selectedBroadcast.id] ?? []}
-            onSendMessage={handleSendBroadcastMessage}
-            onBack={() => setSelectedBroadcastId(null)}
-          />
-        ) : activeNavigationItem === "Broadcast" ? (
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <BroadcastListScreen
-              broadcastLists={broadcastLists}
-              onCreateBroadcast={() => setIsCreateBroadcastOpen(true)}
-              onSelectBroadcast={(broadcastId) => {
-                setSelectedBroadcastId(broadcastId);
-              }}
-            />
-          </div>
-        ) :  activeNavigationItem === "Settings" ? (
-          <SettingsScreen />
-        ) : (
-          <>
-            <ConversationList
-              onNewConversation={() => setIsNewConversationOpen(true)}
-              selectedConversationId={selectedConversationId}
-              onSelectConversation={handleSelectConversation}
-              conversations={conversations}
-              isLoading={isConversationsLoading}
-              error={conversationsError}
-              onRetry={() => void loadConversations()}
-            />
-
-            <section className="flex h-screen min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-6">
-              <header className="flex items-center justify-between">
-                <h1 className="text-xl font-semibold">
-                  {selectedConversation?.name ?? "NexText"}
-                </h1>
-
-                <ThemeToggle />
-              </header>
-
-              {selectedConversation ? (
-                <div className="flex flex-1 flex-col overflow-hidden">
-                  <ChatHeader
-                    onStartVideoCall={handleStartVideoCall}
-                    onStartVoiceCall={handleStartVoiceCall}
-                    onViewPinnedMessages={() => setIsPinnedMessagesOpen(true)}
-                    isGroupMuted={
-                      selectedConversation?.type === "group"
-                        ? (selectedConversation.isMuted ?? false)
-                        : false
+                {isSearchOpen && (
+                  <MessageSearch
+                    query={searchQuery}
+                    onQueryChange={handleSearchQueryChange}
+                    resultCount={matchingMessages.length}
+                    currentResult={
+                      matchingMessages.length > 0
+                        ? currentSearchResultIndex + 1
+                        : 0
                     }
-                    onToggleGroupMute={handleToggleGroupMute}
-                    isGroupCreator={
-                      selectedConversation?.type === "group" &&
-                      selectedConversation.createdBy === currentUserId
-                    }
-                    photoUrl={
-                      selectedConversation?.type === "group"
-                        ? selectedConversation.photoUrl
-                        : undefined
-                    }
-                    isGroup={selectedConversation?.type === "group"}
-                    memberCount={selectedConversationParticipants.length}
-                    name={selectedConversation.name}
-                    initials={selectedConversation.initials}
-                    onNameClick={() => setIsContactDetailsOpen(true)}
-                    isOnline={selectedConversation.isOnline}
-                    lastSeen={selectedConversation.lastSeen}
-                    onSearch={() => {
-                      setIsSearchOpen(true);
+                    onPrevious={handlePreviousSearchResult}
+                    onNext={handleNextSearchResult}
+                    onClose={() => {
+                      setIsSearchOpen(false);
                       setSearchQuery("");
+                      setCurrentSearchResultIndex(0);
                     }}
-                    onToggleMute={toggleMuteConversation}
-                    onClearConversation={clearConversation}
-                    isMuted={mutedConversationIds.includes(
-                      selectedConversation.id,
-                    )}
-                    isBlocked={blockedConversationIds.includes(
-                      selectedConversation.id,
-                    )}
-                    onToggleBlock={toggleBlockContact}
-                    onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
-                    onDeleteConversation={requestDeleteConversation}
                   />
+                )}
 
-                  {mutedConversationIds.includes(selectedConversation.id) && (
-                    <p className="border-b border-border px-6 py-2 text-xs text-text-secondary">
-                      Notifications are muted for this conversation.
-                    </p>
-                  )}
+                {pinLimitNotice && (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-3 border-b border-border bg-surface px-5 py-3"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Pin
+                        size={16}
+                        className="shrink-0 text-text-secondary"
+                      />
 
-                  {blockedConversationIds.includes(selectedConversation.id) && (
-                    <p className="border-b border-border px-6 py-2 text-xs text-red-500">
-                      This contact is blocked in this demo.
-                    </p>
-                  )}
+                      <p className="text-sm text-text-secondary">
+                        {pinLimitNotice}
+                      </p>
+                    </div>
 
-                  {isSearchOpen && (
-                    <MessageSearch
-                      query={searchQuery}
-                      onQueryChange={handleSearchQueryChange}
-                      resultCount={matchingMessages.length}
-                      currentResult={
-                        matchingMessages.length > 0
-                          ? currentSearchResultIndex + 1
-                          : 0
-                      }
-                      onPrevious={handlePreviousSearchResult}
-                      onNext={handleNextSearchResult}
-                      onClose={() => {
-                        setIsSearchOpen(false);
-                        setSearchQuery("");
-                        setCurrentSearchResultIndex(0);
-                      }}
-                    />
-                  )}
-
-                  {pinLimitNotice && (
-                    <div
-                      role="alert"
-                      className="flex items-center justify-between gap-3 border-b border-border bg-surface px-5 py-3"
+                    <button
+                      type="button"
+                      onClick={() => setPinLimitNotice(null)}
+                      className="shrink-0 rounded-lg p-1 text-text-secondary transition-colors hover:bg-elevated hover:text-text"
+                      aria-label="Dismiss notification"
                     >
-                      <div className="flex items-center gap-2">
-                        <Pin
-                          size={16}
-                          className="shrink-0 text-text-secondary"
-                        />
+                      <X size={16} />
+                    </button>
+                  </div>
+                )}
 
-                        <p className="text-sm text-text-secondary">
-                          {pinLimitNotice}
-                        </p>
+                {pinnedMessages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPinnedMessagesOpen(true);
+                    }}
+                    className="flex w-full items-center gap-3 border-b border-border bg-surface px-5 py-3 text-left transition-colors hover:bg-elevated"
+                  >
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+                      <Pin size={17} />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-text">
+                          Pinned message
+                        </span>
+
+                        {pinnedMessages.length > 1 && (
+                          <span className="text-xs text-text-secondary">
+                            +{pinnedMessages.length - 1} more
+                          </span>
+                        )}
                       </div>
+
+                      <p className="truncate text-sm text-text-secondary">
+                        {pinnedMessages[0].text}
+                      </p>
+                    </div>
+
+                    <Pin size={15} className="shrink-0 text-text-secondary" />
+                  </button>
+                )}
+
+                {isPinnedMessagesOpen && (
+                  <PinnedMessagesPanel
+                    messages={pinnedMessages}
+                    contactName={selectedConversation.name}
+                    onClose={() => setIsPinnedMessagesOpen(false)}
+                    onSelectMessage={(messageId) => {
+                      setPendingMessageId(messageId);
+                      setIsPinnedMessagesOpen(false);
+                    }}
+                    onUnpin={(messageId) => {
+                      const message = pinnedMessages.find(
+                        (item) => item.id === messageId,
+                      );
+
+                      if (message) {
+                        handleTogglePinMessage(message);
+                      }
+                    }}
+                  />
+                )}
+
+               <MessageList
+                  key={selectedConversation.id}
+                  participants={selectedConversationParticipants}
+                  onPin={handleTogglePinMessage}
+                  onEdit={handleStartEditing}
+                  onDelete={handleRequestMessageDeletion}
+                  onForward={handleOpenForwardDialog}
+                  onStar={handleStarMessage}
+                  onReact={handleReactToMessage}
+                  contactName={selectedConversation.name}
+                  messages={messages}
+                  searchQuery={searchQuery}
+                  activeSearchMessageId={
+                    matchingMessages[currentSearchResultIndex]?.id ?? null
+                  }
+                  onReply={handleReplyToMessage}
+                  jumpToMessageId={pendingMessageId}
+                  onMessageJumped={() => setPendingMessageId(null)}
+                  isGroup={selectedConversation.type === "group"}
+                  currentUserId={currentUserId}
+                  onLoadOlderMessages={handleLoadOlderMessages}
+                  hasOlderMessages={
+                    messageHasMore[selectedConversation.id] ?? false
+                  }
+                  isLoadingOlderMessages={isLoadingOlderMessages}
+                />
+
+                {process.env.NODE_ENV === "development" &&
+                  latestOutgoingMessage && (
+                    <div className="flex items-center gap-2 border-t border-border px-4 py-2">
+                      <span className="text-xs text-text-secondary">
+                        Receipt simulator
+                      </span>
 
                       <button
                         type="button"
-                        onClick={() => setPinLimitNotice(null)}
-                        className="shrink-0 rounded-lg p-1 text-text-secondary transition-colors hover:bg-elevated hover:text-text"
-                        aria-label="Dismiss notification"
+                        disabled={latestOutgoingMessage.status !== "sent"}
+                        onClick={() =>
+                          updateMessageStatus(
+                            latestOutgoingMessage.id,
+                            "delivered",
+                          )
+                        }
+                        className="text-xs text-accent disabled:opacity-40"
                       >
-                        <X size={16} />
+                        Mark delivered
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={
+                          latestOutgoingMessage.status !== "delivered"
+                        }
+                        onClick={() =>
+                          updateMessageStatus(
+                            latestOutgoingMessage.id,
+                            "read",
+                          )
+                        }
+                        className="text-xs text-accent disabled:opacity-40"
+                      >
+                        Mark read
                       </button>
                     </div>
                   )}
 
-                  {pinnedMessages.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsPinnedMessagesOpen(true);
-                      }}
-                      className="flex w-full items-center gap-3 border-b border-border bg-surface px-5 py-3 text-left transition-colors hover:bg-elevated"
-                    >
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-                        <Pin size={17} />
-                      </div>
+                <MessageComposer
+                  editingMessage={messageBeingEdited}
+                  onSaveEdit={handleSaveEdit}
+                  onCancelEdit={handleCancelEditing}
+                  contactName={selectedConversation.name}
+                  onSend={handleSendMessage}
+                  disabled={!selectedConversation || isMessagesLoading}
+                  replyingTo={replyingToMessage}
+                  onCancelReply={() => setReplyingToMessage(null)}
+                />
+              </div>
+            ) : selectedDraftContact ? (
+              <div className="flex flex-1 flex-col overflow-hidden">
+                {/* Draft chat header */}
+                <div className="flex items-center gap-3 border-b border-border px-5 py-4">
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent/10 text-sm font-semibold text-accent">
+                    {selectedDraftInitials}
+                  </div>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-text">
-                            Pinned message
-                          </span>
+                  <div className="min-w-0">
+                    <h2 className="truncate text-sm font-semibold text-text">
+                      {selectedDraftName}
+                    </h2>
 
-                          {pinnedMessages.length > 1 && (
-                            <span className="text-xs text-text-secondary">
-                              +{pinnedMessages.length - 1} more
-                            </span>
-                          )}
-                        </div>
-
-                        <p className="truncate text-sm text-text-secondary">
-                          {pinnedMessages[0].text}
-                        </p>
-                      </div>
-
-                      <Pin size={15} className="shrink-0 text-text-secondary" />
-                    </button>
-                  )}
-
-                  {isPinnedMessagesOpen && (
-                    <PinnedMessagesPanel
-                      messages={pinnedMessages}
-                      contactName={selectedConversation?.name ?? ""}
-                      onClose={() => setIsPinnedMessagesOpen(false)}
-                      onSelectMessage={(messageId) => {
-                        setPendingMessageId(messageId);
-                        setIsPinnedMessagesOpen(false);
-                      }}
-                      onUnpin={(messageId) => {
-                        const message = pinnedMessages.find(
-                          (item) => item.id === messageId,
-                        );
-
-                        if (message) {
-                          handleTogglePinMessage(message);
-                        }
-                      }}
-                    />
-                  )}
-
-                  <MessageList
-                    participants={selectedConversationParticipants}
-                    onPin={handleTogglePinMessage}
-                    onEdit={handleStartEditing}
-                    onDelete={handleRequestMessageDeletion}
-                    onForward={handleOpenForwardDialog}
-                    onStar={handleStarMessage}
-                    onReact={handleReactToMessage}
-                    contactName={selectedConversation.name ?? ""}
-                    messages={messages}
-                    searchQuery={searchQuery}
-                    activeSearchMessageId={
-                      matchingMessages[currentSearchResultIndex]?.id ?? null
-                    }
-                    onReply={handleReplyToMessage}
-                    jumpToMessageId={pendingMessageId}
-                    onMessageJumped={() => setPendingMessageId(null)}
-                    isGroup={selectedConversation?.type === "group"}
-                  />
-
-                  {process.env.NODE_ENV === "development" &&
-                    latestOutgoingMessage && (
-                      <div className="flex items-center gap-2 border-t border-border px-4 py-2">
-                        <span className="text-xs text-text-secondary">
-                          Receipt simulator
-                        </span>
-
-                        <button
-                          type="button"
-                          disabled={latestOutgoingMessage.status !== "sent"}
-                          onClick={() =>
-                            updateMessageStatus(
-                              latestOutgoingMessage.id,
-                              "delivered",
-                            )
-                          }
-                          className="text-xs text-accent disabled:opacity-40"
-                        >
-                          Mark delivered
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={
-                            latestOutgoingMessage.status !== "delivered"
-                          }
-                          onClick={() =>
-                            updateMessageStatus(
-                              latestOutgoingMessage.id,
-                              "read",
-                            )
-                          }
-                          className="text-xs text-accent disabled:opacity-40"
-                        >
-                          Mark read
-                        </button>
-                      </div>
-                    )}
-
-                  <MessageComposer
-                    editingMessage={messageBeingEdited}
-                    onSaveEdit={handleSaveEdit}
-                    onCancelEdit={handleCancelEditing}
-                    contactName={selectedConversation.name ?? ""}
-                    onSend={handleSendMessage}
-                    disabled={!selectedConversation}
-                    replyingTo={replyingToMessage}
-                    onCancelReply={() => setReplyingToMessage(null)}
-                  />
+                    <p className="text-xs text-text-secondary">
+                      Start a new conversation
+                    </p>
+                  </div>
                 </div>
-              ) : (
+
+                {/* Empty draft conversation */}
                 <div className="flex flex-1 items-center justify-center">
-                  <div className="max-w-sm text-center">
+                  <div className="max-w-sm px-5 text-center">
                     <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-default bg-surface-elevated">
                       <MessageSquareText
                         size={26}
@@ -2551,194 +2791,227 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
                     </div>
 
                     <h2 className="text-lg font-semibold">
-                      Your conversations, all in one place
+                      Say hello to {selectedDraftName}
                     </h2>
 
                     <p className="mt-2 text-sm leading-6 text-text-secondary">
-                      Select a conversation to start chatting.
+                      Send your first message to start this conversation.
                     </p>
                   </div>
                 </div>
-              )}
-            </section>
 
-            {isContactDetailsOpen &&
-              selectedConversation &&
-              (selectedConversation.type === "group" ? (
-                <GroupDetails
-                  isMuted={selectedConversation.isMuted ?? false}
-                  onToggleMute={handleToggleGroupMute}
-                  onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
-                  onEditName={() => setIsEditGroupNameOpen(true)}
-                  onEditPhoto={() => setIsEditGroupPhotoOpen(true)}
-                  photoUrl={selectedConversation.photoUrl}
-                  onEditDescription={() => setIsEditGroupDescriptionOpen(true)}
-                  onPromoteMember={handlePromoteGroupMember}
-                  onRemoveMember={handleRemoveGroupMember}
-                  onAddMembers={() => setIsAddGroupMembersOpen(true)}
-                  name={selectedConversation.name}
-                  initials={selectedConversation.initials}
-                  description={selectedConversation.description}
-                  participants={selectedConversationParticipants}
-                  createdBy={selectedConversation.createdBy}
-                  onClose={() => setIsContactDetailsOpen(false)}
+                {/* Temporarily disabled until first-message creation is implemented */}
+                <MessageComposer
+                  editingMessage={null}
+                  onSaveEdit={handleSaveEdit}
+                  onCancelEdit={handleCancelEditing}
+                  contactName={selectedDraftName}
+                  onSend={handleSendMessage}
+                  disabled={false}
+                  replyingTo={null}
+                  onCancelReply={() => setReplyingToMessage(null)}
                 />
-              ) : (
-                <ContactDetails
-                  name={selectedConversation.name}
-                  initials={selectedConversation.initials}
-                  onClose={() => setIsContactDetailsOpen(false)}
-                />
-              ))}
-          </>
-        )}
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center">
+                <div className="max-w-sm text-center">
+                  <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-default bg-surface-elevated">
+                    <MessageSquareText
+                      size={26}
+                      className="text-text-secondary"
+                      aria-hidden="true"
+                    />
+                  </div>
 
-        {isCreateGroupOpen && (
-          <CreateGroupDialog
-            contacts={availableContactParticipants}
-            onClose={() => setIsCreateGroupOpen(false)}
-            onCreate={handleCreateGroup}
-          />
-        )}
+                  <h2 className="text-lg font-semibold">
+                    Your conversations, all in one place
+                  </h2>
 
-        <CreateBroadcastDialog
-          isOpen={isCreateBroadcastOpen}
-          contacts={availableContactParticipants}
-          onClose={() => setIsCreateBroadcastOpen(false)}
-          onCreate={handleCreateBroadcast}
-        />
-
-        <ConfirmationModal
-          isOpen={memberToRemove !== null}
-          title="Remove group member?"
-          description={`Are you sure you want to remove ${memberToRemove?.name ?? "this member"} from this group? They will no longer be able to participate in the conversation.`}
-          confirmLabel="Remove member"
-          destructive
-          onConfirm={confirmRemoveGroupMember}
-          onCancel={() => setMemberToRemove(null)}
-        />
-
-        {isNewConversationOpen && (
-          <NewConversationDialog
-            onClose={() => setIsNewConversationOpen(false)}
-            onSelectType={handleSelectConversationType}
-          />
-        )}
-
-        {isNewDirectConversationOpen && (
-          <NewDirectConversationDialog
-            contacts={availableContacts}
-            onClose={() => setIsNewDirectConversationOpen(false)}
-            onSelectContact={handleSelectDirectContact}
-          />
-        )}
-
-        {isEditGroupDescriptionOpen &&
-          selectedConversation?.type === "group" && (
-            <EditGroupDescriptionDialog
-              initialDescription={selectedConversation.description}
-              onClose={() => setIsEditGroupDescriptionOpen(false)}
-              onSave={handleSaveGroupDescription}
-            />
-          )}
-
-        {isEditGroupPhotoOpen && selectedConversation?.type === "group" && (
-          <EditGroupPhotoDialog
-            onClose={() => setIsEditGroupPhotoOpen(false)}
-            onSave={handleSaveGroupPhoto}
-          />
-        )}
-
-        {selectedConversation?.type === "group" && (
-          <EditGroupNameDialog
-            isOpen={isEditGroupNameOpen}
-            initialName={selectedConversation.name}
-            onSave={handleSaveGroupName}
-            onClose={() => setIsEditGroupNameOpen(false)}
-          />
-        )}
-
-        {isAddGroupMembersOpen && selectedConversation?.type === "group" && (
-          <AddGroupMembersDialog
-            contacts={availableContactParticipants}
-            existingMemberIds={selectedConversationParticipants.map(
-              (participant) => participant.id,
+                  <p className="mt-2 text-sm leading-6 text-text-secondary">
+                    Select a conversation to start chatting.
+                  </p>
+                </div>
+              </div>
             )}
-            onClose={() => setIsAddGroupMembersOpen(false)}
-            onAddMembers={handleAddGroupMembers}
-          />
-        )}
+          </section>
 
-        {selectedBroadcast && (
-          <RenameBroadcastDialog
-            isOpen={isRenameBroadcastOpen}
-            currentName={selectedBroadcast.name}
-            onClose={() => setIsRenameBroadcastOpen(false)}
-            onSave={handleRenameBroadcast}
-          />
-        )}
+          {isContactDetailsOpen &&
+            selectedConversation &&
+            (selectedConversation.type === "group" ? (
+              <GroupDetails
+                isMuted={selectedConversation.isMuted ?? false}
+                onToggleMute={handleToggleGroupMute}
+                onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
+                onEditName={() => setIsEditGroupNameOpen(true)}
+                onEditPhoto={() => setIsEditGroupPhotoOpen(true)}
+                photoUrl={selectedConversation.photoUrl}
+                onEditDescription={() => setIsEditGroupDescriptionOpen(true)}
+                onPromoteMember={handlePromoteGroupMember}
+                onRemoveMember={handleRemoveGroupMember}
+                onAddMembers={() => setIsAddGroupMembersOpen(true)}
+                name={selectedConversation.name}
+                initials={selectedConversation.initials}
+                description={selectedConversation.description}
+                participants={selectedConversationParticipants}
+                createdBy={selectedConversation.createdBy}
+                onClose={() => setIsContactDetailsOpen(false)}
+              />
+            ) : (
+              <ContactDetails
+                name={selectedConversation.name}
+                initials={selectedConversation.initials}
+                onClose={() => setIsContactDetailsOpen(false)}
+              />
+            ))}
+        </>
+      )}
 
-        {selectedBroadcast && (
-          <EditBroadcastRecipientsDialog
-            isOpen={isEditBroadcastRecipientsOpen}
-            contacts={availableContactParticipants}
-            selectedRecipientIds={selectedBroadcast.recipientIds}
-            onClose={() => setIsEditBroadcastRecipientsOpen(false)}
-            onSave={handleUpdateBroadcastRecipients}
-          />
-        )}
-
-        {selectedBroadcast && (
-          <DeleteBroadcastDialog
-            isOpen={isDeleteBroadcastOpen}
-            broadcastName={selectedBroadcast.name}
-            onClose={() => setIsDeleteBroadcastOpen(false)}
-            onConfirm={handleDeleteBroadcast}
-          />
-        )}
-
-        {isStatusPrivacyOpen && (
-          <div className="fixed inset-0 z-[100]">
-           <StatusPrivacyScreen
-              settings={statusPrivacy}
-              contacts={sampleUsers}
-              getVisibleStatuses={getVisibleMyStatuses}
-              onSave={setStatusPrivacy}
-              onBack={() => setIsStatusPrivacyOpen(false)}
-            />
-          </div>
-        )}
-
-          <ConfirmationModal
-            isOpen={callToDelete !== null}
-            title="Delete call history entry?"
-            description="This call will be removed from your history. This action cannot be undone."
-            confirmLabel="Delete call"
-            destructive
-            onConfirm={handleConfirmDeleteCall}
-            onCancel={handleCancelDeleteCall}
-          />
-
-          <ConfirmationModal
-            isOpen={isClearCallHistoryOpen}
-            title="Clear call history?"
-            description="This will permanently remove all call records from your history. This action cannot be undone."
-            confirmLabel="Clear history"
-            destructive
-            onConfirm={handleClearCallHistory}
-            onCancel={handleCancelClearCallHistory}
-          />
-
-        <ConfirmationModal
-          isOpen={isLeaveGroupConfirmationOpen}
-          title="Leave this group?"
-          description="You will no longer receive messages or updates from this group."
-          confirmLabel="Leave group"
-          destructive
-          onConfirm={handleLeaveGroup}
-          onCancel={() => setIsLeaveGroupConfirmationOpen(false)}
+      {isCreateGroupOpen && (
+        <CreateGroupDialog
+          contacts={availableContactParticipants}
+          onClose={() => setIsCreateGroupOpen(false)}
+          onCreate={handleCreateGroup}
         />
-      </main>
-    </AppShell>
-  );
+      )}
+
+      <CreateBroadcastDialog
+        isOpen={isCreateBroadcastOpen}
+        contacts={availableContactParticipants}
+        onClose={() => setIsCreateBroadcastOpen(false)}
+        onCreate={handleCreateBroadcast}
+      />
+
+      <ConfirmationModal
+        isOpen={memberToRemove !== null}
+        title="Remove group member?"
+        description={`Are you sure you want to remove ${memberToRemove?.name ?? "this member"} from this group? They will no longer be able to participate in the conversation.`}
+        confirmLabel="Remove member"
+        destructive
+        onConfirm={confirmRemoveGroupMember}
+        onCancel={() => setMemberToRemove(null)}
+      />
+
+      {isNewConversationOpen && (
+        <NewConversationDialog
+          onClose={() => setIsNewConversationOpen(false)}
+          onSelectType={handleSelectConversationType}
+        />
+      )}
+
+      {isNewDirectConversationOpen && (
+        <NewDirectConversationDialog
+          contacts={availableContacts}
+          onClose={() => setIsNewDirectConversationOpen(false)}
+          onSelectContact={handleSelectDirectContact}
+        />
+      )}
+
+      {isEditGroupDescriptionOpen &&
+        selectedConversation?.type === "group" && (
+          <EditGroupDescriptionDialog
+            initialDescription={selectedConversation.description}
+            onClose={() => setIsEditGroupDescriptionOpen(false)}
+            onSave={handleSaveGroupDescription}
+          />
+        )}
+
+      {isEditGroupPhotoOpen && selectedConversation?.type === "group" && (
+        <EditGroupPhotoDialog
+          onClose={() => setIsEditGroupPhotoOpen(false)}
+          onSave={handleSaveGroupPhoto}
+        />
+      )}
+
+      {selectedConversation?.type === "group" && (
+        <EditGroupNameDialog
+          isOpen={isEditGroupNameOpen}
+          initialName={selectedConversation.name}
+          onSave={handleSaveGroupName}
+          onClose={() => setIsEditGroupNameOpen(false)}
+        />
+      )}
+
+      {isAddGroupMembersOpen && selectedConversation?.type === "group" && (
+        <AddGroupMembersDialog
+          contacts={availableContactParticipants}
+          existingMemberIds={selectedConversationParticipants.map(
+            (participant) => participant.id,
+          )}
+          onClose={() => setIsAddGroupMembersOpen(false)}
+          onAddMembers={handleAddGroupMembers}
+        />
+      )}
+
+      {selectedBroadcast && (
+        <RenameBroadcastDialog
+          isOpen={isRenameBroadcastOpen}
+          currentName={selectedBroadcast.name}
+          onClose={() => setIsRenameBroadcastOpen(false)}
+          onSave={handleRenameBroadcast}
+        />
+      )}
+
+      {selectedBroadcast && (
+        <EditBroadcastRecipientsDialog
+          isOpen={isEditBroadcastRecipientsOpen}
+          contacts={availableContactParticipants}
+          selectedRecipientIds={selectedBroadcast.recipientIds}
+          onClose={() => setIsEditBroadcastRecipientsOpen(false)}
+          onSave={handleUpdateBroadcastRecipients}
+        />
+      )}
+
+      {selectedBroadcast && (
+        <DeleteBroadcastDialog
+          isOpen={isDeleteBroadcastOpen}
+          broadcastName={selectedBroadcast.name}
+          onClose={() => setIsDeleteBroadcastOpen(false)}
+          onConfirm={handleDeleteBroadcast}
+        />
+      )}
+
+      {isStatusPrivacyOpen && (
+        <div className="fixed inset-0 z-[100]">
+          <StatusPrivacyScreen
+            settings={statusPrivacy}
+            contacts={sampleUsers}
+            getVisibleStatuses={getVisibleMyStatuses}
+            onSave={setStatusPrivacy}
+            onBack={() => setIsStatusPrivacyOpen(false)}
+          />
+        </div>
+      )}
+
+      <ConfirmationModal
+        isOpen={callToDelete !== null}
+        title="Delete call history entry?"
+        description="This call will be removed from your history. This action cannot be undone."
+        confirmLabel="Delete call"
+        destructive
+        onConfirm={handleConfirmDeleteCall}
+        onCancel={handleCancelDeleteCall}
+      />
+
+      <ConfirmationModal
+        isOpen={isClearCallHistoryOpen}
+        title="Clear call history?"
+        description="This will permanently remove all call records from your history. This action cannot be undone."
+        confirmLabel="Clear history"
+        destructive
+        onConfirm={handleClearCallHistory}
+        onCancel={handleCancelClearCallHistory}
+      />
+
+      <ConfirmationModal
+        isOpen={isLeaveGroupConfirmationOpen}
+        title="Leave this group?"
+        description="You will no longer receive messages or updates from this group."
+        confirmLabel="Leave group"
+        destructive
+        onConfirm={handleLeaveGroup}
+        onCancel={() => setIsLeaveGroupConfirmationOpen(false)}
+      />
+    </main>
+  </AppShell>
+);
 }

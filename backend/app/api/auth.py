@@ -83,7 +83,8 @@ async def confirm_otp(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
-        
+
+
 @router.post(
     "/register",
     response_model=UserResponse,
@@ -121,7 +122,7 @@ async def register(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
-        
+
 
 @router.post(
     "/login",
@@ -138,9 +139,20 @@ async def login(
                 db,
                 verification_id=request.verification_id,
             )
-         # Close the previous authenticated WebSocket after commit.
+
+        # Close the previous authenticated WebSocket after commit.
         await manager.close_user_connection(result["user"].id)
 
+        # Remove the old cookie scoped to /api/v1.
+        response.delete_cookie(
+            key="nextext_session",
+            path="/api/v1",
+            httponly=True,
+            secure=settings.ENVIRONMENT == "production",
+            samesite="lax",
+        )
+
+        # Set the new cookie for both REST and WebSocket requests.
         response.set_cookie(
             key="nextext_session",
             value=result["access_token"],
@@ -148,7 +160,7 @@ async def login(
             secure=settings.ENVIRONMENT == "production",
             samesite="lax",
             max_age=30 * 24 * 60 * 60,
-            path="/api/v1",
+            path="/",
         )
 
         return {
@@ -162,7 +174,7 @@ async def login(
             detail="Unable to complete login. Please verify your phone number again.",
         ) from error
 
-        
+
 @router.get(
     "/me",
     response_model=UserResponse,
@@ -171,7 +183,6 @@ async def get_me(
     current_user: User = Depends(get_current_user),
 ):
     return current_user
-
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -184,6 +195,17 @@ async def logout(
     await db.commit()
 
     await manager.close_user_connection(current_session.user_id)
+
+    # Remove the new cookie.
+    response.delete_cookie(
+        key="nextext_session",
+        path="/",
+        httponly=True,
+        secure=settings.ENVIRONMENT == "production",
+        samesite="lax",
+    )
+
+    # Also remove any old cookie scoped to /api/v1.
     response.delete_cookie(
         key="nextext_session",
         path="/api/v1",

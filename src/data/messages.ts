@@ -43,6 +43,7 @@ export type Message = {
   editedAt?: string;
   pinnedAt?: string;
   replyToStatusPreview?: StatusReplyPreview;
+  isForwarded?: boolean;
 };
 
 export function getSampleMessages(
