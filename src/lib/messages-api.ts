@@ -80,3 +80,15 @@ export async function editMessage(
     },
   );
 }
+
+export async function deleteMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<void> {
+  return apiRequest<void>(
+    `/api/v1/conversations/${conversationId}/messages/${messageId}`,
+    {
+      method: "DELETE",
+    },
+  );
+}

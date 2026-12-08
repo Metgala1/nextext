@@ -26,6 +26,7 @@ import {
   getConversationMessages,
   editMessage,
   MessageHistoryItem,
+  deleteMessage
 } from "@/lib/messages-api";
 
 import { websocketClient } from "@/lib/websocket/client";
@@ -1326,11 +1327,16 @@ async function handleSaveEdit(
     });
   }
 
-  function handleDeleteMessage() {
-    if (!messageToDelete) return;
+async function handleDeleteMessage(): Promise<void> {
+  if (!messageToDelete) return;
 
-    const { message, conversationId } = messageToDelete;
+  const { message, conversationId } = messageToDelete;
 
+  try {
+    // 1. Delete the message through the backend.
+    await deleteMessage(conversationId, message.id);
+
+    // 2. Remove it from the frontend after successful deletion.
     setConversationMessages((previousMessages) => {
       const existingMessages =
         previousMessages[conversationId] ??
@@ -1349,8 +1355,17 @@ async function handleSaveEdit(
       };
     });
 
+    // 3. Close the delete confirmation.
     setMessageToDelete(null);
+  } catch (error) {
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to delete message. Please try again.",
+    );
   }
+}
+
   function handleOpenForwardDialog(message: Message) {
     if (!selectedConversation) return;
 
