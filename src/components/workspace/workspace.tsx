@@ -24,7 +24,8 @@ import {
 import {
   sendMessage,
   getConversationMessages,
-  MessageHistoryItem
+  editMessage,
+  MessageHistoryItem,
 } from "@/lib/messages-api";
 
 import { websocketClient } from "@/lib/websocket/client";
@@ -1214,20 +1215,25 @@ function handleSelectDirectContact(contactUserId: string) {
     setReplyingToMessage(null);
   }
 
-  function handleSaveEdit(messageId: string, newText: string) {
-    if (!editingConversationId || !messageBeingEdited) return;
+async function handleSaveEdit(
+  messageId: string,
+  newText: string,
+): Promise<void> {
+  if (!editingConversationId || !messageBeingEdited) return;
 
-    const conversationId = editingConversationId;
+  const conversationId = editingConversationId;
 
+  try {
+    // 1. Persist the edit through the backend.
+    const updatedMessage = await editMessage(
+      conversationId,
+      messageId,
+      newText,
+    );
+
+    // 2. Update the frontend only after the backend confirms success.
     setConversationMessages((previousMessages) => {
-      const existingMessages =
-        previousMessages[conversationId] ??
-        getSampleMessages(
-          conversationId,
-          conversations.find(
-            (conversation) => conversation.id === conversationId,
-          )?.name ?? "",
-        );
+      const existingMessages = previousMessages[conversationId] ?? [];
 
       return {
         ...previousMessages,
@@ -1235,17 +1241,25 @@ function handleSelectDirectContact(contactUserId: string) {
           message.id === messageId
             ? {
                 ...message,
-                text: newText,
-                editedAt: new Date().toISOString(),
+                text: updatedMessage.content ?? newText,
+                editedAt: updatedMessage.updated_at,
               }
             : message,
         ),
       };
     });
 
+    // 3. Exit edit mode after successful saving.
     setMessageBeingEdited(null);
     setEditingConversationId(null);
+  } catch (error) {
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to edit message. Please try again.",
+    );
   }
+}
 
   function handleTogglePinMessage(message: Message) {
     if (!selectedConversation) return;
@@ -1880,34 +1894,6 @@ async function handleSendMessage(text: string): Promise<void> {
   },
   [conversations]
 );
-
-  function updateMessageStatus(messageId: string, status: MessageStatus) {
-    if (!selectedConversation) return;
-
-    const conversationId = selectedConversation.id;
-
-    setConversationMessages((previousMessages) => {
-      const existingMessages =
-        previousMessages[conversationId] ??
-        getSampleMessages(conversationId, selectedConversation.name);
-
-      return {
-        ...previousMessages,
-        [conversationId]: existingMessages.map((message) => {
-          if (
-            message.id !== messageId ||
-            (message.senderId
-              ? message.senderId !== currentUserId
-              : message.sender !== "me")
-          ) {
-            return message;
-          }
-
-          return { ...message, status };
-        }),
-      };
-    });
-  }
 
   function getLatestOutgoingMessage() {
     if (!selectedConversation) return null;
@@ -2938,45 +2924,6 @@ return (
                   isLoadingOlderMessages={isLoadingOlderMessages}
                   onMessageRead={handleMarkMessageRead}
                 />
-
-                {process.env.NODE_ENV === "development" &&
-                  latestOutgoingMessage && (
-                    <div className="flex items-center gap-2 border-t border-border px-4 py-2">
-                      <span className="text-xs text-text-secondary">
-                        Receipt simulator
-                      </span>
-
-                      <button
-                        type="button"
-                        disabled={latestOutgoingMessage.status !== "sent"}
-                        onClick={() =>
-                          updateMessageStatus(
-                            latestOutgoingMessage.id,
-                            "delivered",
-                          )
-                        }
-                        className="text-xs text-accent disabled:opacity-40"
-                      >
-                        Mark delivered
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={
-                          latestOutgoingMessage.status !== "delivered"
-                        }
-                        onClick={() =>
-                          updateMessageStatus(
-                            latestOutgoingMessage.id,
-                            "read",
-                          )
-                        }
-                        className="text-xs text-accent disabled:opacity-40"
-                      >
-                        Mark read
-                      </button>
-                    </div>
-                  )}
 
                 <MessageComposer
                   editingMessage={messageBeingEdited}

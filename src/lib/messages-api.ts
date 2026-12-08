@@ -1,14 +1,14 @@
 import { apiRequest } from "./api-client";
 
 export type MessageResponse = {
-    id: string;
-    conversation_id: string;
-    sender_id: string | null;
-    content: string | null;
-    created_at: string;
-    updated_at: string;
-    deleted_at: string | null;
-}
+  id: string;
+  conversation_id: string;
+  sender_id: string | null;
+  content: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+};
 
 export type MessageHistoryItem = {
   id: string;
@@ -37,16 +37,16 @@ export type MessageHistoryResponse = {
 };
 
 export async function sendMessage(
-    conversationId: string,
-    content: string
+  conversationId: string,
+  content: string,
 ): Promise<MessageResponse> {
-    return apiRequest<MessageResponse>(
-      `/api/v1/conversations/${conversationId}/messages`,
-      {
-        method: "POST",
-        body: JSON.stringify({content})
-      }
-    );
+  return apiRequest<MessageResponse>(
+    `/api/v1/conversations/${conversationId}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    },
+  );
 }
 
 export async function getConversationMessages(
@@ -55,14 +55,28 @@ export async function getConversationMessages(
   cursor?: string | null,
 ): Promise<MessageHistoryResponse> {
   const params = new URLSearchParams({
-    limit: String(limit)
-  })
+    limit: String(limit),
+  });
 
-  if(cursor) {
-    params.set("cursor", cursor)
+  if (cursor) {
+    params.set("cursor", cursor);
   }
 
   return apiRequest<MessageHistoryResponse>(
     `/api/v1/conversations/${conversationId}/messages?${params.toString()}`,
+  );
+}
+
+export async function editMessage(
+  conversationId: string,
+  messageId: string,
+  content: string,
+): Promise<MessageResponse> {
+  return apiRequest<MessageResponse>(
+    `/api/v1/conversations/${conversationId}/messages/${messageId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ content }),
+    },
   );
 }
