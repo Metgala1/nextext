@@ -7,7 +7,7 @@ import {
   X,
   Save,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Message } from "@/data/messages";
 
@@ -20,6 +20,7 @@ type MessageComposerProps = {
   editingMessage?: Message | null;
   onSaveEdit: (messageId: string, newText: string) => void;
   onCancelEdit: () => void;
+  onTypingChange: (isTyping: boolean) => void;
 };
 
 export default function MessageComposer({
@@ -31,9 +32,47 @@ export default function MessageComposer({
   editingMessage,
   onSaveEdit,
   onCancelEdit,
+  onTypingChange
 }: MessageComposerProps) {
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isTypingRef = useRef(false);
+
+  const stopTyping = useCallback(() => {
+  if (typingTimerRef.current) {
+    clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = null;
+  }
+
+  if (isTypingRef.current) {
+    isTypingRef.current = false;
+    onTypingChange(false);
+  }
+}, [onTypingChange]);
+
+
+function handleDraftChange(value: string) {
+  setDraft(value);
+
+  if (disabled || editingMessage) return;
+
+  if (!value.trim()) {
+    stopTyping();
+    return;
+  }
+
+  if (!isTypingRef.current) {
+    isTypingRef.current = true;
+    onTypingChange(true);
+  }
+
+  if (typingTimerRef.current) {
+    clearTimeout(typingTimerRef.current);
+  }
+
+  typingTimerRef.current = setTimeout(stopTyping, 2000);
+}
 
   // Jump straight to typing when a reply is started.
   useEffect(() => {
@@ -74,6 +113,14 @@ async function handleSend() {
     setDraft("");
     onCancelEdit();
   }
+
+  useEffect(() => {
+  if (disabled) {
+    stopTyping();
+    }
+
+    return () => stopTyping();
+  }, [disabled, stopTyping]);
 
   return (
     <form
@@ -164,7 +211,7 @@ async function handleSend() {
               placeholder="Write a message..."
               className="w-full min-w-0 bg-transparent py-3 text-sm text-foreground outline-none placeholder:text-text-secondary"
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => handleDraftChange(event.target.value)}
               disabled={disabled}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey) {

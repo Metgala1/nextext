@@ -181,6 +181,13 @@ const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(
   () => new Set(),
 );
 const [reconnectCount, setReconnectCount] = useState(0);
+const [typingUsersByConversation, setTypingUsersByConversation] =
+  useState<Record<string, string[]>>({});
+
+const typingTimeoutsRef = useRef<
+  Map<string, ReturnType<typeof setTimeout>>
+>(new Map());
+
 
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
@@ -1862,6 +1869,25 @@ async function handleSendMessage(text: string): Promise<void> {
   });
 }
 
+const handleTypingChange = useCallback((
+  isTyping: boolean
+) => {
+  if(!selectedConversationId) return
+
+  websocketClient.send({
+    event: isTyping ? "typing.start" : "typing.stop",
+    conversation_id: selectedConversationId
+  })
+
+},[selectedConversationId])
+
+const typingUserIds =
+  selectedConversationId
+    ? typingUsersByConversation[selectedConversationId] ?? []
+    : [];
+
+const isContactTyping = typingUserIds.length > 0;
+
 
 
   const handleStatusReply = useCallback(
@@ -2327,14 +2353,14 @@ useEffect(() => {
         const apiMessage = event.message as MessageHistoryItem;
 
         if (
-            event.event === "message.created" &&
-            apiMessage.sender_id &&
-            apiMessage.sender_id !== currentUserId
-          ) {
-            websocketClient.send({
-              event: "message.delivered",
-              message_id: apiMessage.id,
-            });
+          event.event === "message.created" &&
+          apiMessage.sender_id &&
+          apiMessage.sender_id !== currentUserId
+        ) {
+          websocketClient.send({
+            event: "message.delivered",
+            message_id: apiMessage.id,
+          });
         }
 
         const uiMessage = mapApiMessageToUI(
@@ -2420,7 +2446,7 @@ useEffect(() => {
 
               const currentStatus = message.status ?? "sent";
 
-              // Never downgrade a receipt, e.g. read back to delivered.
+              // Never downgrade a receipt.
               if (statusRank[currentStatus] >= statusRank[newStatus]) {
                 return message;
               }
@@ -2442,45 +2468,155 @@ useEffect(() => {
         break;
       }
 
+      case "typing.started": {
+        // Ignore our own typing notification.
+        if (event.user_id === currentUserId) break;
+
+        const conversationId = event.conversation_id;
+        const userId = event.user_id;
+        const timeoutKey = `${conversationId}:${userId}`;
+
+        // Reset the previous expiration timer.
+        const existingTimeout =
+          typingTimeoutsRef.current.get(timeoutKey);
+
+        if (existingTimeout) {
+          clearTimeout(existingTimeout);
+        }
+
+        // Automatically remove stale typing indicators after 5 seconds.
+        const timeout = setTimeout(() => {
+          setTypingUsersByConversation((previous) => {
+            const currentUsers = previous[conversationId] ?? [];
+            const updatedUsers = currentUsers.filter(
+              (id) => id !== userId,
+            );
+
+            if (updatedUsers.length === currentUsers.length) {
+              return previous;
+            }
+
+            const updated = { ...previous };
+
+            if (updatedUsers.length > 0) {
+              updated[conversationId] = updatedUsers;
+            } else {
+              delete updated[conversationId];
+            }
+
+            return updated;
+          });
+
+          typingTimeoutsRef.current.delete(timeoutKey);
+        }, 5000);
+
+        typingTimeoutsRef.current.set(timeoutKey, timeout);
+
+        // Add the user without creating duplicates.
+        setTypingUsersByConversation((previous) => {
+          const currentUsers = previous[conversationId] ?? [];
+
+          if (currentUsers.includes(userId)) {
+            return previous;
+          }
+
+          return {
+            ...previous,
+            [conversationId]: [...currentUsers, userId],
+          };
+        });
+
+        break;
+      }
+
+      case "typing.stopped": {
+        const conversationId = event.conversation_id;
+        const userId = event.user_id;
+        const timeoutKey = `${conversationId}:${userId}`;
+
+        // Cancel the expiration timer.
+        const existingTimeout =
+          typingTimeoutsRef.current.get(timeoutKey);
+
+        if (existingTimeout) {
+          clearTimeout(existingTimeout);
+          typingTimeoutsRef.current.delete(timeoutKey);
+        }
+
+        // Remove the user from the typing list.
+        setTypingUsersByConversation((previous) => {
+          const currentUsers = previous[conversationId] ?? [];
+          const updatedUsers = currentUsers.filter(
+            (id) => id !== userId,
+          );
+
+          if (updatedUsers.length === currentUsers.length) {
+            return previous;
+          }
+
+          const updated = { ...previous };
+
+          if (updatedUsers.length > 0) {
+            updated[conversationId] = updatedUsers;
+          } else {
+            delete updated[conversationId];
+          }
+
+          return updated;
+        });
+
+        break;
+      }
+
       case "presence.snapshot": {
-      setOnlineUserIds(new Set(event.online_users));
-      break;
+        setOnlineUserIds(new Set(event.online_users));
+        break;
+      }
+
+      case "presence.online": {
+        setOnlineUserIds((previous) => {
+          if (previous.has(event.user_id)) {
+            return previous;
+          }
+
+          const updated = new Set(previous);
+          updated.add(event.user_id);
+
+          return updated;
+        });
+
+        break;
+      }
+
+      case "presence.offline": {
+        setOnlineUserIds((previous) => {
+          if (!previous.has(event.user_id)) {
+            return previous;
+          }
+
+          const updated = new Set(previous);
+          updated.delete(event.user_id);
+
+          return updated;
+        });
+
+        break;
+      }
+    }
+  });
+
+  return () => {
+    unsubscribe();
+
+    // Clear all pending typing timers when the listener is removed.
+    for (const timeout of typingTimeoutsRef.current.values()) {
+      clearTimeout(timeout);
     }
 
-    case "presence.online": {
-      setOnlineUserIds((previous) => {
-        if (previous.has(event.user_id)) {
-          return previous;
-        }
-
-        const updated = new Set(previous);
-        updated.add(event.user_id);
-
-        return updated;
-      });
-
-      break;
-    }
-
-    case "presence.offline": {
-      setOnlineUserIds((previous) => {
-        if (!previous.has(event.user_id)) {
-          return previous;
-        }
-
-        const updated = new Set(previous);
-        updated.delete(event.user_id);
-
-        return updated;
-      });
-
-      break;
-    }
-        }
-      });
-
-  return unsubscribe;
+    typingTimeoutsRef.current.clear();
+  };
 }, [isAuthenticated, currentUserId]);
+
 
 useEffect(() => {
   if (routeConversationId) {
@@ -2825,6 +2961,7 @@ return (
             {selectedConversation ? (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <ChatHeader
+                  isTyping={isContactTyping}
                   onStartVideoCall={handleStartVideoCall}
                   onStartVoiceCall={handleStartVoiceCall}
                   onViewPinnedMessages={() => setIsPinnedMessagesOpen(true)}
@@ -3017,15 +3154,16 @@ return (
                 />
 
                 <MessageComposer
-                  editingMessage={messageBeingEdited}
-                  onSaveEdit={handleSaveEdit}
-                  onCancelEdit={handleCancelEditing}
-                  contactName={selectedConversation.name}
-                  onSend={handleSendMessage}
-                  disabled={!selectedConversation || isMessagesLoading}
-                  replyingTo={replyingToMessage}
-                  onCancelReply={() => setReplyingToMessage(null)}
-                />
+                editingMessage={messageBeingEdited}
+                onSaveEdit={handleSaveEdit}
+                onCancelEdit={handleCancelEditing}
+                contactName={selectedConversation.name}
+                onSend={handleSendMessage}
+                onTypingChange={handleTypingChange}
+                disabled={!selectedConversation || isMessagesLoading}
+                replyingTo={replyingToMessage}
+                onCancelReply={() => setReplyingToMessage(null)}
+              />
               </div>
             ) : selectedDraftContact ? (
               <div className="flex flex-1 flex-col overflow-hidden">
@@ -3077,6 +3215,8 @@ return (
                   disabled={false}
                   replyingTo={null}
                   onCancelReply={() => setReplyingToMessage(null)}
+                  onTypingChange={handleTypingChange}
+
                 />
               </div>
             ) : (

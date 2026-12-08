@@ -1,5 +1,6 @@
 
 "use client";
+
 import { useEffect, useRef, useState } from "react";
 import ConversationMenu from "@/components/conversation-menu";
 import GroupConversationMenu from "@/components/group-conversation-menu";
@@ -15,6 +16,7 @@ type ChatHeaderProps = {
   initials: string;
   onNameClick: () => void;
   isOnline: boolean;
+  isTyping: boolean;
   lastSeen: string | null;
   onSearch: () => void;
   onToggleMute: () => void;
@@ -33,7 +35,6 @@ type ChatHeaderProps = {
   onStartVoiceCall: () => void;
   onStartVideoCall: () => void;
   onDeleteConversation: () => void;
- 
 };
 
 export default function ChatHeader({
@@ -41,6 +42,7 @@ export default function ChatHeader({
   initials,
   onNameClick,
   isOnline,
+  isTyping,
   lastSeen,
   onSearch,
   onToggleMute,
@@ -58,39 +60,38 @@ export default function ChatHeader({
   onViewPinnedMessages,
   onStartVideoCall,
   onStartVoiceCall,
-  onDeleteConversation
-  
+  onDeleteConversation,
 }: ChatHeaderProps) {
-    const [isMenuOpen, setIsMenuOpen] = useState(false);
-    const menuRef = useRef<HTMLDivElement>(null);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-      if (!isMenuOpen) return;
+  useEffect(() => {
+    if (!isMenuOpen) return;
 
-      function handlePointerDown(event: PointerEvent) {
-        if (
-          menuRef.current &&
-          !menuRef.current.contains(event.target as Node)
-        ) {
-          setIsMenuOpen(false);
-        }
+    function handlePointerDown(event: PointerEvent) {
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(event.target as Node)
+      ) {
+        setIsMenuOpen(false);
       }
+    }
 
-      function handleKeyDown(event: KeyboardEvent) {
-        if (event.key === "Escape") {
-          setIsMenuOpen(false);
-        }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setIsMenuOpen(false);
       }
+    }
 
-      document.addEventListener("pointerdown", handlePointerDown);
-      document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
 
-      return () => {
-        document.removeEventListener("pointerdown", handlePointerDown);
-        document.removeEventListener("keydown", handleKeyDown);
-      };
-}, [isMenuOpen]);
-    
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isMenuOpen]);
+
   return (
     <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-border px-6">
       <div
@@ -120,6 +121,13 @@ export default function ChatHeader({
         {isGroup ? (
           <p className="mt-1 truncate text-xs text-text-secondary">
             {memberCount} {memberCount === 1 ? "member" : "members"}
+          </p>
+        ) : isTyping ? (
+          <p
+            className="mt-1 text-xs font-medium text-accent"
+            aria-live="polite"
+          >
+            Typing...
           </p>
         ) : isOnline ? (
           <p className="mt-1 flex items-center gap-1.5 text-xs text-green-500">
@@ -151,16 +159,15 @@ export default function ChatHeader({
         <button
           onClick={onStartVideoCall}
           type="button"
-          aria-label="Start video call" 
+          aria-label="Start video call"
           title="Video call"
           className="flex size-10 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
           <Video size={20} aria-hidden="true" />
         </button>
 
-        
         <div ref={menuRef} className="relative">
-        <button
+          <button
             type="button"
             aria-label="More conversation options"
             aria-haspopup="menu"
@@ -168,9 +175,9 @@ export default function ChatHeader({
             title="More options"
             onClick={() => setIsMenuOpen((open) => !open)}
             className="flex size-10 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
+          >
             <EllipsisVertical size={20} aria-hidden="true" />
-        </button>
+          </button>
 
           {isMenuOpen && (
             isGroup ? (
@@ -204,37 +211,36 @@ export default function ChatHeader({
               />
             ) : (
               <ConversationMenu
-                  onViewDetails={() => {
-                    setIsMenuOpen(false);
-                    onNameClick();
-                  }}
-                  onSearch={() => {
-                    setIsMenuOpen(false);
-                    onSearch();
-                  }}
-                  onToggleMute={() => {
-                    setIsMenuOpen(false);
-                    onToggleMute();
-                  }}
-                  onClearConversation={() => {
-                    setIsMenuOpen(false);
-                    onClearConversation();
-                  }}
-                  onDeleteConversation={() => {
-                    setIsMenuOpen(false);
-                    onDeleteConversation();
-                  }}
-                  isMuted={isMuted}
-                  isBlocked={isBlocked}
-                  onToggleBlock={() => {
-                    setIsMenuOpen(false);
-                    onToggleBlock();
-                  }}
-                />
+                onViewDetails={() => {
+                  setIsMenuOpen(false);
+                  onNameClick();
+                }}
+                onSearch={() => {
+                  setIsMenuOpen(false);
+                  onSearch();
+                }}
+                onToggleMute={() => {
+                  setIsMenuOpen(false);
+                  onToggleMute();
+                }}
+                onClearConversation={() => {
+                  setIsMenuOpen(false);
+                  onClearConversation();
+                }}
+                onDeleteConversation={() => {
+                  setIsMenuOpen(false);
+                  onDeleteConversation();
+                }}
+                isMuted={isMuted}
+                isBlocked={isBlocked}
+                onToggleBlock={() => {
+                  setIsMenuOpen(false);
+                  onToggleBlock();
+                }}
+              />
             )
           )}
         </div>
-
       </div>
     </header>
   );
