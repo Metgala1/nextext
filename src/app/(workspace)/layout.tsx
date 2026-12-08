@@ -1,3 +1,5 @@
+
+import { Suspense } from "react";
 import Workspace from "@/components/workspace/workspace";
 
 export default function WorkspaceLayout({
@@ -7,7 +9,10 @@ export default function WorkspaceLayout({
 }) {
   return (
     <>
-      <Workspace />
+      <Suspense fallback={null}>
+        <Workspace />
+      </Suspense>
+
       {children}
     </>
   );

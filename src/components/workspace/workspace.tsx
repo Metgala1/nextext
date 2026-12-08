@@ -129,6 +129,9 @@ export default function Workspace() {
 const router = useRouter();
 const pathname = usePathname();
 
+const routeConversationId =
+  pathname.match(/^\/messages\/([^/]+)\/?$/)?.[1] ?? null;
+
 const routeToNavigationItem: Record<string, string> = {
   "/messages": "Messages",
   "/contacts": "Contacts",
@@ -177,6 +180,7 @@ const [selectedDraftContact, setSelectedDraftContact] =
 const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(
   () => new Set(),
 );
+const [reconnectCount, setReconnectCount] = useState(0);
 
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
@@ -1166,6 +1170,7 @@ const handleStatusReaction = useCallback(
     navigateToSection("Messages");
   }
 
+
 function handleSelectDirectContact(contactUserId: string) {
   // First, check whether this contact already has a conversation
   // in the user's current conversation list.
@@ -1181,7 +1186,6 @@ function handleSelectDirectContact(contactUserId: string) {
   if (existingConversation) {
     setSelectedDraftContact(null);
     setIsNewDirectConversationOpen(false);
-    navigateToSection("Messages");
     handleSelectConversation(existingConversation.id);
     return;
   }
@@ -1202,6 +1206,7 @@ function handleSelectDirectContact(contactUserId: string) {
   setIsNewDirectConversationOpen(false);
   navigateToSection("Messages");
 }
+
 
   function handleStartEditing(message: Message) {
     if (!selectedConversation) return;
@@ -1630,70 +1635,80 @@ async function handleForwardMessage(
     setConfirmationAction(isCurrentlyBlocked ? "unblock" : "block");
   }
 
-  async function handleConfirmAction() {
-    if (!selectedConversation || !confirmationAction) return;
+ 
+async function handleConfirmAction() {
+  if (!selectedConversation || !confirmationAction) return;
 
-    const conversationId = selectedConversation.id;
+  const conversationId = selectedConversation.id;
 
-    if (confirmationAction === "clear") {
-      setClearedConversationIds((current) =>
-        current.includes(conversationId)
-          ? current
-          : [...current, conversationId],
-      );
-    }
-
-    if (confirmationAction === "block") {
-      setBlockedConversationIds((current) =>
-        current.includes(conversationId)
-          ? current
-          : [...current, conversationId],
-      );
-    }
-
-    if (confirmationAction === "unblock") {
-      setBlockedConversationIds((current) =>
-        current.filter((id) => id !== conversationId),
-      );
-    }
-
-    if (confirmationAction === "delete") {
-      if (selectedConversation.type !== "direct") return;
-
-      try {
-        // 1. Ask the backend to remove the current user's membership.
-        await deleteConversation(conversationId);
-
-        // 2. Find another conversation to display.
-        const nextConversation = conversations.find(
-          (conversation) => conversation.id !== conversationId,
-        );
-
-        // 3. Remove the deleted conversation from the list.
-        setConversations((current) =>
-          current.filter(
-            (conversation) => conversation.id !== conversationId,
-          ),
-        );
-
-        // 4. Select the next conversation, if one exists.
-        setSelectedConversationId(nextConversation?.id ?? null);
-
-        // 5. Clear any reply target from the previous conversation.
-        setReplyingToMessage(null);
-      } catch (error) {
-        window.alert(
-          error instanceof Error
-            ? error.message
-            : "Failed to delete conversation. Please try again.",
-        );
-
-        return;
-      }
-    }
-
-    setConfirmationAction(null);
+  if (confirmationAction === "clear") {
+    setClearedConversationIds((current) =>
+      current.includes(conversationId)
+        ? current
+        : [...current, conversationId],
+    );
   }
+
+  if (confirmationAction === "block") {
+    setBlockedConversationIds((current) =>
+      current.includes(conversationId)
+        ? current
+        : [...current, conversationId],
+    );
+  }
+
+  if (confirmationAction === "unblock") {
+    setBlockedConversationIds((current) =>
+      current.filter((id) => id !== conversationId),
+    );
+  }
+
+  if (confirmationAction === "delete") {
+    if (selectedConversation.type !== "direct") return;
+
+    try {
+      // 1. Ask the backend to remove the current user's membership.
+      await deleteConversation(conversationId);
+
+      // 2. Find another conversation to display.
+      const nextConversation = conversations.find(
+        (conversation) => conversation.id !== conversationId,
+      );
+
+      // 3. Remove the deleted conversation from the list.
+      setConversations((current) =>
+        current.filter(
+          (conversation) => conversation.id !== conversationId,
+        ),
+      );
+
+      // 4. Select the next conversation, if one exists.
+      setSelectedConversationId(nextConversation?.id ?? null);
+      setSelectedDraftContact(null);
+
+      // 5. Clear any reply target from the previous conversation.
+      setReplyingToMessage(null);
+
+      // 6. Replace the URL so browser Back won't reopen the deleted chat.
+      router.replace(
+        nextConversation
+          ? `/messages/${nextConversation.id}`
+          : "/messages",
+      );
+    } catch (error) {
+      window.alert(
+        error instanceof Error
+          ? error.message
+          : "Failed to delete conversation. Please try again.",
+      );
+
+      return;
+    }
+  }
+
+  setConfirmationAction(null);
+}
+
 
   function handleCreateBroadcast(name: string, recipientIds: string[]) {
     const newBroadcast = createBroadcastList({
@@ -1707,6 +1722,7 @@ async function handleForwardMessage(
   }
 
   
+
 
 async function handleSendMessage(text: string): Promise<void> {
   let conversationId: string;
@@ -1776,19 +1792,19 @@ async function handleSendMessage(text: string): Promise<void> {
     // Convert the draft into a real selected conversation.
     setSelectedConversationId(response.id);
     setSelectedDraftContact(null);
+
+    // Update the URL to reflect the newly created conversation.
+    router.push(`/messages/${response.id}`);
   } else {
     return;
   }
 
   // The same message service handles both cases.
   const savedMessage = await sendMessage(
-  conversationId,
-  text,
-  replyingToMessage?.id,
+    conversationId,
+    text,
+    replyingToMessage?.id,
   );
-
-  // Keep the remainder of your existing function below this point.
-
 
   // Convert the backend response into our frontend Message format.
   const newMessage: Message = {
@@ -1819,11 +1835,11 @@ async function handleSendMessage(text: string): Promise<void> {
   setReplyingToMessage(null);
 
   setConversationMessages((previousMessages) => {
-  const existingMessages = previousMessages[conversationId] ?? [];
+    const existingMessages = previousMessages[conversationId] ?? [];
 
-  return {
-    ...previousMessages,
-    [conversationId]: [...existingMessages, newMessage],
+    return {
+      ...previousMessages,
+      [conversationId]: [...existingMessages, newMessage],
     };
   });
 
@@ -1845,6 +1861,7 @@ async function handleSendMessage(text: string): Promise<void> {
     });
   });
 }
+
 
 
   const handleStatusReply = useCallback(
@@ -1939,18 +1956,21 @@ async function handleSendMessage(text: string): Promise<void> {
     );
   }
 
-  function handleSelectConversation(conversationId: string) {
-    setSelectedConversationId(conversationId);
-    setReplyingToMessage(null);
+ function handleSelectConversation(conversationId: string) {
+  setSelectedConversationId(conversationId);
+  setSelectedDraftContact(null);
+  setReplyingToMessage(null);
 
-    setConversations((previousConversations) =>
-      previousConversations.map((conversation) =>
-        conversation.id === conversationId
-          ? { ...conversation, unread: 0 }
-          : conversation,
-      ),
-    );
-  }
+  setConversations((previousConversations) =>
+    previousConversations.map((conversation) =>
+      conversation.id === conversationId
+        ? { ...conversation, unread: 0 }
+        : conversation,
+    ),
+  );
+
+  router.push(`/messages/${conversationId}`);
+}
 
   const latestOutgoingMessage = getLatestOutgoingMessage();
 
@@ -2176,16 +2196,27 @@ useEffect(() => {
 
     if (!isActive) return;
 
-    // Save pagination metadata for loading older messages.
-    setMessageCursors((previous) => ({
-      ...previous,
-      [conversationId]: response.next_cursor,
-    }));
+   setMessageCursors((previous) => {
+      if (Object.hasOwn(previous, conversationId)) {
+        return previous;
+      }
 
-    setMessageHasMore((previous) => ({
-      ...previous,
-      [conversationId]: response.has_more,
-    }));
+      return {
+        ...previous,
+        [conversationId]: response.next_cursor,
+      };
+    });
+
+    setMessageHasMore((previous) => {
+      if (Object.hasOwn(previous, conversationId)) {
+        return previous;
+      }
+
+      return {
+        ...previous,
+        [conversationId]: response.has_more,
+      };
+    });
 
     // Merge the fetched history with existing messages.
     setConversationMessages((previous) => {
@@ -2230,7 +2261,28 @@ useEffect(() => {
   return () => {
     isActive = false;
   };
-}, [selectedConversationId, currentUserId]);
+}, [selectedConversationId, currentUserId, reconnectCount]);
+
+useEffect(() => {
+  let reconnectPending =
+    websocketClient.getState() === "reconnecting";
+
+  const unsubscribe = websocketClient.onStateChange((state) => {
+    if (state === "reconnecting") {
+      reconnectPending = true;
+    }
+
+    if (state === "connected" && reconnectPending) {
+      reconnectPending = false;
+
+      setReconnectCount((previous) => previous + 1);
+
+      console.log("WebSocket reconnected successfully.");
+    }
+  });
+
+  return unsubscribe;
+}, []);
 
 
 // Manage the authenticated user's WebSocket connection.
@@ -2429,6 +2481,19 @@ useEffect(() => {
 
   return unsubscribe;
 }, [isAuthenticated, currentUserId]);
+
+useEffect(() => {
+  if (routeConversationId) {
+    setSelectedConversationId(routeConversationId);
+    setSelectedDraftContact(null);
+    return;
+  }
+
+  if (pathname === "/messages") {
+    setSelectedConversationId(null);
+    setSelectedDraftContact(null);
+  }
+}, [routeConversationId, pathname]);
 
 
 
