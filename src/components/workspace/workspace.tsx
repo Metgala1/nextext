@@ -26,7 +26,8 @@ import {
   getConversationMessages,
   editMessage,
   MessageHistoryItem,
-  deleteMessage
+  deleteMessage,
+  forwardMessage
 } from "@/lib/messages-api";
 
 import { websocketClient } from "@/lib/websocket/client";
@@ -1375,69 +1376,75 @@ async function handleDeleteMessage(): Promise<void> {
     });
   }
 
-  function handleForwardMessage(conversationIds: string[]) {
-    if (!messageToForward) return;
+async function handleForwardMessage(
+  contactUserIds: string[],
+): Promise<void> {
+  if (!messageToForward || !currentUserId) return;
 
-    const { message, conversationId: sourceConversationId } = messageToForward;
+  const {
+    message,
+    conversationId: sourceConversationId,
+  } = messageToForward;
 
-    const forwardedAt = new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+  const failedRecipients: string[] = [];
 
-    setConversationMessages((previousMessages) => {
-      const updatedMessages = { ...previousMessages };
+  for (const contactUserId of contactUserIds) {
+    const contact = availableContacts.find(
+      (item) => item.contact_user_id === contactUserId,
+    );
 
-      for (const recipientId of conversationIds) {
-        const recipient = conversations.find(
-          (conversation) => conversation.id === recipientId,
-        );
+    if (!contact) continue;
 
-        if (!recipient) continue;
-
-        const existingMessages =
-          previousMessages[recipientId] ??
-          getSampleMessages(recipientId, recipient.name);
-
-        const forwardedMessage: Message = {
-          id: crypto.randomUUID(),
-          text: message.text,
-          sender: "me",
-          timestamp: forwardedAt,
-          status: "sent",
-          forwardedFrom: {
-            messageId: message.id,
-            conversationId: sourceConversationId,
-          },
-          senderId: currentUserId,
-        };
-
-        updatedMessages[recipientId] = [...existingMessages, forwardedMessage];
-      }
-
-      return updatedMessages;
-    });
-
-    setConversations((previousConversations) => {
-      const selectedIds = new Set(conversationIds);
-
-      const updatedRecipients = previousConversations
-        .filter((conversation) => selectedIds.has(conversation.id))
-        .map((conversation) => ({
-          ...conversation,
-          lastMessage: message.text,
-          timestamp: forwardedAt,
-        }));
-
-      const remainingConversations = previousConversations.filter(
-        (conversation) => !selectedIds.has(conversation.id),
+    try {
+      const savedMessage = await forwardMessage(
+        sourceConversationId,
+        message.id,
+        contact.contact_user_id,
       );
 
-      return [...updatedRecipients, ...remainingConversations];
-    });
+      // The server creates the actual message ID and conversation ID.
+      const uiMessage = mapApiMessageToUI(
+        {
+          ...savedMessage,
+          delivered_at: null,
+          read_at: null,
+        },
+        currentUserId,
+      );
 
-    setMessageToForward(null);
+      const destinationConversationId = savedMessage.conversation_id;
+
+      setConversationMessages((previous) => {
+        const existing =
+          previous[destinationConversationId] ?? [];
+
+        if (existing.some((item) => item.id === uiMessage.id)) {
+          return previous;
+        }
+
+        return {
+          ...previous,
+          [destinationConversationId]: [
+            ...existing,
+            uiMessage,
+          ],
+        };
+      });
+    } catch {
+      failedRecipients.push(
+        contact.display_name?.trim() || contact.username,
+      );
+    }
   }
+
+  setMessageToForward(null);
+
+  if (failedRecipients.length > 0) {
+    window.alert(
+      `Could not forward to: ${failedRecipients.join(", ")}`,
+    );
+  }
+}
 
   // Open and close starred messages.
   function handleOpenStarredMessages() {
@@ -1774,7 +1781,11 @@ async function handleSendMessage(text: string): Promise<void> {
   }
 
   // The same message service handles both cases.
-  const savedMessage = await sendMessage(conversationId, text);
+  const savedMessage = await sendMessage(
+  conversationId,
+  text,
+  replyingToMessage?.id,
+  );
 
   // Keep the remainder of your existing function below this point.
 
@@ -2483,7 +2494,7 @@ return (
       {messageToForward && (
         <ForwardMessageDialog
           message={messageToForward.message}
-          conversations={conversations}
+          contacts={availableContacts}
           onClose={() => setMessageToForward(null)}
           onForward={handleForwardMessage}
         />

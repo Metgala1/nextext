@@ -3,48 +3,63 @@
 
 import { useMemo, useState } from "react";
 import { Search, X, Send } from "lucide-react";
-import type { Conversation } from "@/data/conversation";
 import type { Message } from "@/data/messages";
+import type { ContactResponse } from "@/lib/contacts-api";
 
 type ForwardMessageDialogProps = {
   message: Message;
-  conversations: Conversation[];
+  contacts: ContactResponse[];
   onClose: () => void;
-  onForward: (conversationIds: string[]) => void;
+  onForward: (contactUserIds: string[]) => void;
 };
+
+function getInitials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
 
 export default function ForwardMessageDialog({
   message,
-  conversations,
+  contacts,
   onClose,
   onForward,
 }: ForwardMessageDialogProps) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedConversationIds, setSelectedConversationIds] =
+  const [selectedContactUserIds, setSelectedContactUserIds] =
     useState<string[]>([]);
 
-  const filteredConversations = useMemo(() => {
+  const filteredContacts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
-    if (!query) return conversations;
+    if (!query) return contacts;
 
-    return conversations.filter((conversation) =>
-      conversation.name.toLowerCase().includes(query)
-    );
-  }, [conversations, searchQuery]);
+    return contacts.filter((contact) => {
+      const name = contact.display_name?.trim() || contact.username;
 
-  function toggleConversation(conversationId: string) {
-    setSelectedConversationIds((previous) =>
-      previous.includes(conversationId)
-        ? previous.filter((id) => id !== conversationId)
-        : [...previous, conversationId]
+      return (
+        name.toLowerCase().includes(query) ||
+        contact.username.toLowerCase().includes(query) ||
+        contact.phone_number.includes(query)
+      );
+    });
+  }, [contacts, searchQuery]);
+
+  function toggleContact(contactUserId: string) {
+    setSelectedContactUserIds((previous) =>
+      previous.includes(contactUserId)
+        ? previous.filter((id) => id !== contactUserId)
+        : [...previous, contactUserId],
     );
   }
 
   function handleForward() {
-    if (selectedConversationIds.length === 0) return;
+    if (selectedContactUserIds.length === 0) return;
 
-    onForward(selectedConversationIds);
+    onForward(selectedContactUserIds);
   }
 
   return (
@@ -98,8 +113,8 @@ export default function ForwardMessageDialog({
             <input
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search conversations"
-              aria-label="Search conversations"
+              placeholder="Search contacts"
+              aria-label="Search contacts"
               className="h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-text-secondary"
             />
           </div>
@@ -110,23 +125,28 @@ export default function ForwardMessageDialog({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
-          {filteredConversations.length === 0 ? (
+          {filteredContacts.length === 0 ? (
             <p className="py-8 text-center text-sm text-text-secondary">
-              No conversations found.
+              {contacts.length === 0
+                ? "You haven't added any NexText contacts yet."
+                : "No contacts found."}
             </p>
           ) : (
             <div className="flex flex-col gap-1">
-              {filteredConversations.map((conversation) => {
-                const isSelected = selectedConversationIds.includes(
-                  conversation.id
-                );
+              {filteredContacts.map((contact) => {
+                const contactUserId = contact.contact_user_id;
+                const isSelected =
+                  selectedContactUserIds.includes(contactUserId);
+
+                const name =
+                  contact.display_name?.trim() || contact.username;
 
                 return (
                   <button
-                    key={conversation.id}
+                    key={contactUserId}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => toggleConversation(conversation.id)}
+                    onClick={() => toggleContact(contactUserId)}
                     className={`flex w-full items-center gap-3 rounded-default p-3 text-left transition-colors ${
                       isSelected
                         ? "bg-accent/10"
@@ -134,12 +154,17 @@ export default function ForwardMessageDialog({
                     }`}
                   >
                     <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-sm font-semibold text-foreground">
-                      {conversation.initials}
+                      {getInitials(name)}
                     </div>
 
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-                      {conversation.name}
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-foreground">
+                        {name}
+                      </p>
+                      <p className="truncate text-xs text-text-secondary">
+                        @{contact.username}
+                      </p>
+                    </div>
 
                     <span
                       className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${
@@ -161,12 +186,12 @@ export default function ForwardMessageDialog({
 
         <footer className="flex items-center justify-between border-t border-border p-4">
           <span className="text-xs text-text-secondary">
-            {selectedConversationIds.length} selected
+            {selectedContactUserIds.length} selected
           </span>
 
           <button
             type="button"
-            disabled={selectedConversationIds.length === 0}
+            disabled={selectedContactUserIds.length === 0}
             onClick={handleForward}
             className="flex items-center gap-2 rounded-default bg-accent px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >

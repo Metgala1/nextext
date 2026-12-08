@@ -10,6 +10,24 @@ export type MessageResponse = {
   deleted_at: string | null;
 };
 
+export type ForwardMessageResponse = {
+  id: string;
+  conversation_id: string;
+  sender_id: string | null;
+  content: string | null;
+  is_forwarded: boolean;
+  reply_to_message_id: string | null;
+  reply_to_message: {
+    id: string;
+    sender_id: string;
+    content: string | null;
+    deleted_at: string | null;
+  } | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+};
+
 export type MessageHistoryItem = {
   id: string;
   conversation_id: string;
@@ -39,12 +57,16 @@ export type MessageHistoryResponse = {
 export async function sendMessage(
   conversationId: string,
   content: string,
+  replyToMessageId?: string,
 ): Promise<MessageResponse> {
   return apiRequest<MessageResponse>(
     `/api/v1/conversations/${conversationId}/messages`,
     {
       method: "POST",
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({
+        content,
+        ...(replyToMessageId ? { reply_to_message_id: replyToMessageId } : {}),
+      }),
     },
   );
 }
@@ -89,6 +111,22 @@ export async function deleteMessage(
     `/api/v1/conversations/${conversationId}/messages/${messageId}`,
     {
       method: "DELETE",
+    },
+  );
+}
+
+export async function forwardMessage(
+  sourceConversationId: string,
+  messageId: string,
+  destinationUserId: string,
+): Promise<ForwardMessageResponse> {
+  return apiRequest<ForwardMessageResponse>(
+    `/api/v1/conversations/${sourceConversationId}/messages/${messageId}/forward`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        destination_user_id: destinationUserId,
+      }),
     },
   );
 }

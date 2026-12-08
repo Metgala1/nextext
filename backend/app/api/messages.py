@@ -299,9 +299,31 @@ async def forward_message(
             destination_user_id=request.destination_user_id,
         )
 
+        # 1. Commit the forwarded message and its receipt records.
         await db.commit()
 
-        return message
+        # 2. Convert the saved message into the API response schema.
+        response = MessageResponse.model_validate(message)
+
+        # 3. Notify the destination conversation through WebSocket.
+        try:
+            await broadcast_conversation_event(
+                conversation_id=message.conversation_id,
+                payload={
+                    "event": "message.created",
+                    "conversation_id": str(message.conversation_id),
+                    "message": response.model_dump(mode="json"),
+                },
+                exclude_user_id=current_user.id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to broadcast forwarded message %s",
+                message.id,
+            )
+
+        # 4. Return the saved forwarded message.
+        return response
 
     except ConversationAccessError as error:
         await db.rollback()
