@@ -39,6 +39,7 @@ type MessageListProps = {
   onLoadOlderMessages: () => Promise<void>;
   hasOlderMessages: boolean;
   isLoadingOlderMessages: boolean;
+  onMessageRead: (messageId: string) => boolean;
 };
 
 type ScrollAnchor = {
@@ -135,12 +136,18 @@ export default function MessageList({
   onLoadOlderMessages,
   hasOlderMessages,
   isLoadingOlderMessages,
+  onMessageRead,
 }: MessageListProps) {
   // --------------------------------------------------
   // Scroll references
   // --------------------------------------------------
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const readAcknowledgedMessageIdsRef = useRef<Set<string>>(
+  new Set(),
+  );
+
+  const onMessageReadRef = useRef(onMessageRead);
 
   const hasInitiallyScrolledRef = useRef(false);
   const wasAtBottomRef = useRef(true);
@@ -408,6 +415,71 @@ export default function MessageList({
     setHighlightedMessageId(jumpToMessageId);
     onMessageJumpedRef.current?.();
   }, [jumpToMessageId]);
+
+  useEffect(() => {
+    onMessageReadRef.current = onMessageRead;
+  }, [onMessageRead]);
+
+  useEffect(() => {
+  const container = scrollContainerRef.current;
+
+  if (!container) return;
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting || entry.intersectionRatio < 0.5) {
+          continue;
+        }
+
+        const messageId = (
+          entry.target as HTMLElement
+        ).dataset.messageId;
+
+        if (!messageId) continue;
+
+        const message = messages.find(
+          (item) => item.id === messageId,
+        );
+
+        if (!message) continue;
+
+        const isMine = message.senderId
+          ? message.senderId === currentUserId
+          : message.sender === "me";
+
+        if (isMine) continue;
+
+        if (
+          readAcknowledgedMessageIdsRef.current.has(messageId)
+        ) {
+          continue;
+        }
+
+        const wasSent = onMessageReadRef.current(messageId);
+
+        if (wasSent) {
+          readAcknowledgedMessageIdsRef.current.add(messageId);
+        }
+      }
+    },
+    {
+      root: container,
+      threshold: 0.5,
+    },
+  );
+
+  const messageElements =
+    container.querySelectorAll<HTMLElement>(
+      "[data-message-id]",
+    );
+
+  messageElements.forEach((element) => {
+    observer.observe(element);
+  });
+
+  return () => observer.disconnect();
+}, [messages, currentUserId]);
 
   // Remove the "jumped to" highlight after a few seconds.
   useEffect(() => {
@@ -815,6 +887,7 @@ export default function MessageList({
           <div
             id={`message-${message.id}`}
             key={message.id}
+            data-message-id={message.id}
             onContextMenu={(event) =>
               handleMessageContextMenu(event, message.id)
             }

@@ -26,6 +26,8 @@ export type MessageHistoryItem = {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  delivered_at: string | null;
+  read_at: string | null;
 };
 
 export type MessageHistoryResponse = {

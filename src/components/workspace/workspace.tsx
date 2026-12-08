@@ -24,7 +24,10 @@ import {
 import {
   sendMessage,
   getConversationMessages,
+  MessageHistoryItem
 } from "@/lib/messages-api";
+
+import { websocketClient } from "@/lib/websocket/client";
 
 import { mapApiMessageToUI } from "@/lib/message-mappers";
 
@@ -168,6 +171,9 @@ const [isConversationsLoading, setIsConversationsLoading] = useState(true);
 const [conversationsError, setConversationsError] = useState<string | null>(null);
 const [selectedDraftContact, setSelectedDraftContact] =
   useState<ContactResponse | null>(null);
+const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(
+  () => new Set(),
+);
 
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
@@ -456,6 +462,13 @@ const [selectedDraftContact, setSelectedDraftContact] =
     setSelectedBroadcastId(null);
     setIsDeleteBroadcastOpen(false);
   }
+
+  function handleMarkMessageRead(messageId: string): boolean {
+  return websocketClient.send({
+    event: "message.read",
+    message_id: messageId,
+  });
+}
 
   const [broadcastMessages, setBroadcastMessages] = useState<
     Record<string, BroadcastMessage[]>
@@ -2208,6 +2221,205 @@ useEffect(() => {
 }, [selectedConversationId, currentUserId]);
 
 
+// Manage the authenticated user's WebSocket connection.
+useEffect(() => {
+  if (!isAuthenticated || !currentUserId) {
+    return;
+  }
+
+  websocketClient.connect();
+
+  return () => {
+    websocketClient.disconnect();
+  };
+}, [isAuthenticated, currentUserId]);
+
+
+// Subscribe to the currently selected conversation.
+useEffect(() => {
+  if (
+    !isAuthenticated ||
+    !currentUserId ||
+    !selectedConversationId
+  ) {
+    return;
+  }
+
+  websocketClient.joinRoom(selectedConversationId);
+
+  return () => {
+    websocketClient.leaveRoom(selectedConversationId);
+  };
+}, [isAuthenticated, currentUserId, selectedConversationId]);
+
+
+useEffect(() => {
+  if (!isAuthenticated || !currentUserId) return;
+
+  const unsubscribe = websocketClient.onEvent((event) => {
+    switch (event.event) {
+      case "message.created":
+      case "message.updated": {
+        const apiMessage = event.message as MessageHistoryItem;
+
+        if (
+            event.event === "message.created" &&
+            apiMessage.sender_id &&
+            apiMessage.sender_id !== currentUserId
+          ) {
+            websocketClient.send({
+              event: "message.delivered",
+              message_id: apiMessage.id,
+            });
+        }
+
+        const uiMessage = mapApiMessageToUI(
+          apiMessage,
+          currentUserId,
+        );
+
+        const conversationId = apiMessage.conversation_id;
+
+        setConversationMessages((previous) => {
+          const existingMessages = previous[conversationId] ?? [];
+
+          const existingIndex = existingMessages.findIndex(
+            (message) => message.id === uiMessage.id,
+          );
+
+          // Insert a new message or replace an existing one.
+          if (existingIndex === -1) {
+            return {
+              ...previous,
+              [conversationId]: [...existingMessages, uiMessage],
+            };
+          }
+
+          const updatedMessages = [...existingMessages];
+          updatedMessages[existingIndex] = uiMessage;
+
+          return {
+            ...previous,
+            [conversationId]: updatedMessages,
+          };
+        });
+
+        break;
+      }
+
+      case "message.deleted": {
+        setConversationMessages((previous) => {
+          const existingMessages =
+            previous[event.conversation_id] ?? [];
+
+          const updatedMessages = existingMessages.filter(
+            (message) => message.id !== event.message_id,
+          );
+
+          if (updatedMessages.length === existingMessages.length) {
+            return previous;
+          }
+
+          return {
+            ...previous,
+            [event.conversation_id]: updatedMessages,
+          };
+        });
+
+        break;
+      }
+
+      case "message.delivered":
+      case "message.read": {
+        const newStatus: MessageStatus =
+          event.event === "message.read" ? "read" : "delivered";
+
+        const statusRank: Record<MessageStatus, number> = {
+          sent: 0,
+          delivered: 1,
+          read: 2,
+        };
+
+        setConversationMessages((previous) => {
+          let hasChanged = false;
+          const updatedConversations = { ...previous };
+
+          for (const [conversationId, messages] of Object.entries(previous)) {
+            const updatedMessages = messages.map((message) => {
+              // Receipts only update messages sent by the current user.
+              if (
+                message.id !== event.message_id ||
+                message.senderId !== currentUserId
+              ) {
+                return message;
+              }
+
+              const currentStatus = message.status ?? "sent";
+
+              // Never downgrade a receipt, e.g. read back to delivered.
+              if (statusRank[currentStatus] >= statusRank[newStatus]) {
+                return message;
+              }
+
+              hasChanged = true;
+
+              return {
+                ...message,
+                status: newStatus,
+              };
+            });
+
+            updatedConversations[conversationId] = updatedMessages;
+          }
+
+          return hasChanged ? updatedConversations : previous;
+        });
+
+        break;
+      }
+
+      case "presence.snapshot": {
+      setOnlineUserIds(new Set(event.online_users));
+      break;
+    }
+
+    case "presence.online": {
+      setOnlineUserIds((previous) => {
+        if (previous.has(event.user_id)) {
+          return previous;
+        }
+
+        const updated = new Set(previous);
+        updated.add(event.user_id);
+
+        return updated;
+      });
+
+      break;
+    }
+
+    case "presence.offline": {
+      setOnlineUserIds((previous) => {
+        if (!previous.has(event.user_id)) {
+          return previous;
+        }
+
+        const updated = new Set(previous);
+        updated.delete(event.user_id);
+
+        return updated;
+      });
+
+      break;
+    }
+        }
+      });
+
+  return unsubscribe;
+}, [isAuthenticated, currentUserId]);
+
+
+
 if (isLoading || !isAuthenticated || !minDelayDone) {
   return (
     <AppShell>
@@ -2221,6 +2433,15 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
     </AppShell>
   );
 } 
+
+const selectedDirectParticipant =
+  selectedConversation && selectedConversation.type !== "group"
+    ? selectedConversationParticipants.find(
+        (participant) => participant.id !== currentUserId,
+      )
+    : undefined;
+
+
 return (
   <AppShell>
     <main className="flex h-screen overflow-hidden">
@@ -2550,8 +2771,15 @@ return (
                   name={selectedConversation.name}
                   initials={selectedConversation.initials}
                   onNameClick={() => setIsContactDetailsOpen(true)}
-                  isOnline={selectedConversation.isOnline}
-                  lastSeen={selectedConversation.lastSeen}
+                  isOnline={
+                    selectedDirectParticipant
+                      ? onlineUserIds.has(selectedDirectParticipant.id)
+                      : false
+                  }
+                  lastSeen={
+                    selectedDirectParticipant?.lastSeen ??
+                    selectedConversation.lastSeen
+                  }
                   onSearch={() => {
                     setIsSearchOpen(true);
                     setSearchQuery("");
@@ -2708,6 +2936,7 @@ return (
                     messageHasMore[selectedConversation.id] ?? false
                   }
                   isLoadingOlderMessages={isLoadingOlderMessages}
+                  onMessageRead={handleMarkMessageRead}
                 />
 
                 {process.env.NODE_ENV === "development" &&

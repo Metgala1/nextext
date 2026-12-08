@@ -11,6 +11,12 @@ export function mapApiMessageToUI(
 
   const reply = apiMessage.reply_to_message;
 
+  const messageStatus: MessageStatus = apiMessage.read_at
+    ? "read"
+    : apiMessage.delivered_at
+      ? "delivered"
+      : "sent";
+
   return {
     id: apiMessage.id,
     text: apiMessage.content ?? "",
@@ -36,6 +42,6 @@ export function mapApiMessageToUI(
       ? { editedAt: apiMessage.updated_at }
       : {}),
 
-    ...(isMine ? { status: "sent" as MessageStatus } : {}),
+    ...(isMine ? { status: messageStatus } : {}),
   };
 }

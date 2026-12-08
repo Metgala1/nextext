@@ -23,7 +23,7 @@ from app.repositories.pinned_message_repository import (
 from app.repositories.starred_message_repository import (
     StarredMessageRepository,
 )
-from app.schemas.message import MessageHistoryResponse
+from app.schemas.message import MessageHistoryResponse, MessageResponse
 from app.services.conversation_service import ConversationService
 from app.utils.message_cursor import (
     MessageCursor,
@@ -279,6 +279,7 @@ class MessageService:
             message=message
         )
     
+  
     @staticmethod
     async def get_message_history(
         db: AsyncSession,
@@ -297,6 +298,20 @@ class MessageService:
         if conversation is None:
             raise ConversationAccessError("Conversation not found.")
 
+        # Identify the recipient for direct conversations.
+        recipient_user_id = None
+
+        if conversation["type"] == "direct":
+            recipient_user_id = next(
+                (
+                    participant["id"]
+                    for participant in conversation["participants"]
+                    if participant["id"] != sender.id
+                ),
+                None,
+            )
+
+        # Decode the pagination cursor.
         decoded_cursor = None
 
         if cursor is not None:
@@ -307,9 +322,11 @@ class MessageService:
                     "Invalid message cursor."
                 ) from error
 
+        # Retrieve messages together with receipt timestamps.
         messages = await MessageRepository.get_history(
             db,
             conversation_id=conversation_id,
+            recipient_user_id=recipient_user_id,
             limit=limit,
             cursor=decoded_cursor,
         )
@@ -323,10 +340,21 @@ class MessageService:
         # The API returns oldest-first within each page.
         messages.reverse()
 
+        # Build response objects with persisted receipt information.
+        response_messages = [
+            MessageResponse.model_validate(message).model_copy(
+                update={
+                    "delivered_at": delivered_at,
+                    "read_at": read_at,
+                }
+            )
+            for message, delivered_at, read_at in messages
+        ]
+
         next_cursor = None
 
         if has_more and messages:
-            oldest_message = messages[0]
+            oldest_message = messages[0][0]
 
             next_cursor = encode_cursor(
                 MessageCursor(
@@ -336,10 +364,11 @@ class MessageService:
             )
 
         return MessageHistoryResponse(
-            messages=messages,
+            messages=response_messages,
             next_cursor=next_cursor,
             has_more=has_more,
         )
+
     
    
     @staticmethod

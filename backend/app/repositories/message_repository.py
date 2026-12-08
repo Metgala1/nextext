@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.message import Message
+from app.models.message_receipt import MessageReceipt
 from app.utils.message_cursor import MessageCursor
 
 
@@ -89,11 +90,24 @@ class MessageRepository:
         db: AsyncSession,
         *,
         conversation_id: uuid.UUID,
+        recipient_user_id: uuid.UUID | None,
         limit: int,
         cursor: MessageCursor | None = None,
-    ) -> list[Message]:
+    ) -> list[tuple[Message, datetime | None, datetime | None]]:
+
         statement = (
-            select(Message)
+            select(
+                Message,
+                MessageReceipt.delivered_at,
+                MessageReceipt.read_at,
+            )
+            .outerjoin(
+                MessageReceipt,
+                and_(
+                    MessageReceipt.message_id == Message.id,
+                    MessageReceipt.user_id == recipient_user_id,
+                ),
+            )
             .options(selectinload(Message.reply_to_message))
             .where(
                 Message.conversation_id == conversation_id,
@@ -120,4 +134,4 @@ class MessageRepository:
 
         result = await db.execute(statement)
 
-        return list(result.scalars().all())
+        return list(result.all())
