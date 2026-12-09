@@ -1,4 +1,4 @@
-import type { Message, MessageStatus } from "@/data/messages";
+import type { Message, MessageStatus, MessageReaction } from "@/data/messages";
 import type { MessageHistoryItem } from "@/lib/messages-api";
 
 export function mapApiMessageToUI(
@@ -26,6 +26,14 @@ export function mapApiMessageToUI(
       hour: "2-digit",
       minute: "2-digit",
     }),
+
+    // Convert backend reaction fields to the frontend format.
+    reactions: (apiMessage.reactions ?? []).map(
+      (reaction): MessageReaction => ({
+        emoji: reaction.emoji,
+        userId: reaction.user_id,
+      }),
+    ),
 
     ...(apiMessage.is_forwarded ? { isForwarded: true } : {}),
 

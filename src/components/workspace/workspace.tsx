@@ -27,7 +27,8 @@ import {
   editMessage,
   MessageHistoryItem,
   deleteMessage,
-  forwardMessage
+  forwardMessage,
+  toggleMessageReaction,
 } from "@/lib/messages-api";
 
 import { websocketClient } from "@/lib/websocket/client";
@@ -1426,6 +1427,7 @@ async function handleForwardMessage(
           ...savedMessage,
           delivered_at: null,
           read_at: null,
+          reactions: [],
         },
         currentUserId,
       );
@@ -1482,52 +1484,45 @@ async function handleForwardMessage(
     setCurrentSearchResultIndex(0);
   }
 
-  function handleReactToMessage(messageId: string, emoji: string) {
-    if (!selectedConversation) return;
 
-    const conversationId = selectedConversation.id;
+async function handleReactToMessage(messageId: string, emoji: string) {
+  if (!selectedConversation) return;
 
+  const conversationId = selectedConversation.id;
+
+  try {
+    // Ask the backend to add, remove, or replace the reaction.
+    const updatedReactions = await toggleMessageReaction(
+      conversationId,
+      messageId,
+      emoji,
+    );
+
+    // Use the backend's response as the source of truth.
     setConversationMessages((previousMessages) => {
-      const currentMessages =
-        previousMessages[conversationId] ??
-        getSampleMessages(conversationId, selectedConversation.name);
+      const currentMessages = previousMessages[conversationId] ?? [];
 
       return {
         ...previousMessages,
-
         [conversationId]: currentMessages.map((message) => {
           if (message.id !== messageId) return message;
 
-          const reactions = message.reactions ?? [];
-
-          const existingUserReaction = reactions.find(
-            (reaction) => reaction.userId === currentUserId,
-          );
-
-          // Clicking the same emoji removes the user's reaction.
-          if (existingUserReaction?.emoji === emoji) {
-            return {
-              ...message,
-              reactions: reactions.filter(
-                (reaction) => reaction.userId !== currentUserId,
-              ),
-            };
-          }
-
-          // Otherwise, replace the user's previous reaction.
           return {
             ...message,
-            reactions: [
-              ...reactions.filter(
-                (reaction) => reaction.userId !== currentUserId,
-              ),
-              { emoji, userId:currentUserId },
-            ],
+            reactions: updatedReactions.map((reaction) => ({
+              emoji: reaction.emoji,
+              userId: reaction.user_id,
+            })),
           };
         }),
       };
     });
+  } catch (error) {
+    console.error("Failed to update message reaction:", error);
+    window.alert("Could not update reaction. Please try again.");
   }
+}
+
 
   function handleStarMessage(messageId: string) {
     if (!selectedConversation) return;
@@ -2392,6 +2387,37 @@ useEffect(() => {
 
         break;
       }
+
+
+      case "message.reaction.updated": {
+        setConversationMessages((previousMessages) => {
+          const currentMessages =
+            previousMessages[event.conversation_id];
+
+          // Nothing to update if this conversation isn't loaded.
+          if (!currentMessages) return previousMessages;
+
+          const updatedMessages = currentMessages.map((message) => {
+            if (message.id !== event.message_id) return message;
+
+            return {
+              ...message,
+              reactions: event.reactions.map((reaction) => ({
+                emoji: reaction.emoji,
+                userId: reaction.user_id,
+              })),
+            };
+          });
+
+          return {
+            ...previousMessages,
+            [event.conversation_id]: updatedMessages,
+          };
+        });
+
+        break;
+      }
+
 
       case "inbox.message.created": {
         const inboxMessage = event.message as {

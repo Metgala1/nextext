@@ -1,3 +1,5 @@
+import type { MessageReactionResponse } from "@/lib/messages-api";
+
 export type ConnectionState =
   | "connecting"
   | "connected"
@@ -9,8 +11,7 @@ export type WebSocketEvent =
       event: "message.created";
       message: unknown;
     }
-
-    | {
+  | {
       event: "inbox.message.created";
       conversation_id: string;
       message: unknown;
@@ -62,6 +63,12 @@ export type WebSocketEvent =
   | {
       event: "error";
       code: string;
+    }
+  | {
+      event: "message.reaction.updated";
+      conversation_id: string;
+      message_id: string;
+      reactions: MessageReactionResponse[];
     };
 
 export type WebSocketCommand =

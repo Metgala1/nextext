@@ -1,5 +1,20 @@
 import { apiRequest } from "./api-client";
 
+
+export type MessageReactionSummary = {
+  user_id: string;
+  emoji: string;
+};
+
+export type MessageReactionResponse = {
+  id: string;
+  message_id: string;
+  user_id: string;
+  emoji: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type MessageResponse = {
   id: string;
   conversation_id: string;
@@ -46,6 +61,7 @@ export type MessageHistoryItem = {
   deleted_at: string | null;
   delivered_at: string | null;
   read_at: string | null;
+  reactions: MessageReactionSummary[];
 };
 
 export type MessageHistoryResponse = {
@@ -127,6 +143,21 @@ export async function forwardMessage(
       body: JSON.stringify({
         destination_user_id: destinationUserId,
       }),
+    },
+  );
+}
+
+
+export async function toggleMessageReaction(
+  conversationId: string,
+  messageId: string,
+  emoji: string,
+): Promise<MessageReactionResponse[]> {
+  return apiRequest<MessageReactionResponse[]>(
+    `/api/v1/conversations/${conversationId}/messages/${messageId}/reaction`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ emoji }),
     },
   );
 }
