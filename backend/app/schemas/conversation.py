@@ -5,6 +5,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class LastMessageResponse(BaseModel):
+    id: uuid.UUID
+    sender_id: uuid.UUID | None
+    content: str | None
+    created_at: datetime
+
 class ConversationCreate(BaseModel):
     type: Literal["direct", "group"]
     participant_ids: list[uuid.UUID] = Field(min_length=1)
@@ -49,5 +55,6 @@ class UserConversationResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     participants: list[ConversationParticipantResponse]
+    last_message: LastMessageResponse | None = None
 
     model_config = ConfigDict(from_attributes=True)

@@ -38,10 +38,11 @@ import { mapApiMessageToUI } from "@/lib/message-mappers";
 import {
   getDirectParticipants,
   createGroupConversation,
-  mapApiConversationToUI,
   type Conversation,
   type ConversationParticipant,
 } from "@/data/conversation";
+
+import { mapApiConversationToUI } from "@/lib/conversation-mappers";
 
 import BroadcastListScreen from "@/components/broadcast-list-screen";
 import CreateBroadcastDialog from "@/components/create-broadcast-dialog";
@@ -188,10 +189,15 @@ const typingTimeoutsRef = useRef<
   Map<string, ReturnType<typeof setTimeout>>
 >(new Map());
 
-
-  const [selectedConversationId, setSelectedConversationId] = useState<
+const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
   >(null);
+
+const selectedConversationIdRef = useRef<string | null>(
+  selectedConversationId,
+);
+
+selectedConversationIdRef.current = selectedConversationId;
 
   const selectedConversation = conversations.find(
     (chat) => chat.id === selectedConversationId,
@@ -2369,6 +2375,44 @@ useEffect(() => {
         );
 
         const conversationId = apiMessage.conversation_id;
+
+        if (event.event === "message.created") {
+          const isIncoming = apiMessage.sender_id !== currentUserId;
+
+          const isConversationOpen =
+            selectedConversationIdRef.current === conversationId;
+
+          setConversations((previous) => {
+            const conversation = previous.find(
+              (item) => item.id === conversationId,
+            );
+
+            // Don't create a conversation-list entry if it isn't already loaded.
+            if (!conversation) return previous;
+
+            const updatedConversation = {
+              ...conversation,
+              lastMessage: apiMessage.content ?? "Message",
+              timestamp: new Date(apiMessage.created_at).toLocaleTimeString(
+                [],
+                {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                },
+              ),
+              unread:
+                isIncoming && !isConversationOpen
+                  ? conversation.unread + 1
+                  : conversation.unread,
+            };
+
+            // Move the updated conversation to the top.
+            return [
+              updatedConversation,
+              ...previous.filter((item) => item.id !== conversationId),
+            ];
+          });
+        }
 
         setConversationMessages((previous) => {
           const existingMessages = previous[conversationId] ?? [];

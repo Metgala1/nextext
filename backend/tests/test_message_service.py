@@ -1258,14 +1258,10 @@ async def test_recipient_can_mark_message_as_read(
     assert receipt.read_at == original_read_time
     assert membership.last_read_at == original_read_time
     
-async def test_message_cannot_be_marked_read_before_delivery(
+async def test_message_read_before_delivery_also_marks_it_delivered(
     api_client,
     db_session,
 ):
-    import pytest
-
-    from app.services.message_service import InvalidMessageError
-
     # 1. Create Alice and Bob with a direct conversation.
     alice_data, conversation_id = await create_test_conversation(
         api_client,
@@ -1279,6 +1275,7 @@ async def test_message_cannot_be_marked_read_before_delivery(
         User,
         uuid.UUID(alice_data["id"]),
     )
+
     from sqlalchemy import select
 
     result = await db_session.execute(
@@ -1288,6 +1285,7 @@ async def test_message_cannot_be_marked_read_before_delivery(
     )
 
     bob = result.scalar_one_or_none()
+
     assert alice is not None
     assert bob is not None
 
@@ -1299,13 +1297,17 @@ async def test_message_cannot_be_marked_read_before_delivery(
         content="This message has not been delivered yet.",
     )
 
-    # 3. Bob attempts to mark it as read without acknowledging delivery.
-    with pytest.raises(InvalidMessageError):
-        await MessageService.mark_message_read(
-            db_session,
-            message_id=message.id,
-            user=bob,
-        )
+    # 3. Bob reads the message without a prior delivery acknowledgement.
+    receipt = await MessageService.mark_message_read(
+        db_session,
+        message_id=message.id,
+        user=bob,
+    )
+
+    # 4. Reading must automatically record both delivery and reading.
+    assert receipt is not None
+    assert receipt.delivered_at is not None
+    assert receipt.read_at is not None
 
 async def test_non_member_cannot_mark_message_as_read(
     api_client,

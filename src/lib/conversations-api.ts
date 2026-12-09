@@ -17,6 +17,7 @@ export type CreateDirectConversationRequest = {
 };
 
 
+
 export type ConversationListResponse = {
   id: string;
   type: "direct" | "group";
@@ -29,6 +30,12 @@ export type ConversationListResponse = {
     username: string;
     display_name: string | null;
   }[];
+  last_message: {
+    id: string;
+    sender_id: string | null;
+    content: string | null;
+    created_at: string;
+  } | null;
 };
 
 export async function getConversations() {

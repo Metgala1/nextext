@@ -65,7 +65,6 @@ class MessageReceiptRepository:
         message_id: uuid.UUID,
         user_id: uuid.UUID,
     ) -> MessageReceipt | None:
-
         statement = select(MessageReceipt).where(
             MessageReceipt.message_id == message_id,
             MessageReceipt.user_id == user_id,
@@ -77,14 +76,17 @@ class MessageReceiptRepository:
         if receipt is None:
             return None
 
-        # A message must be delivered before it can be read.
+        # Reading a message also confirms that it was delivered.
+        now = datetime.now(UTC)
+
         if receipt.delivered_at is None:
-            return receipt
+            receipt.delivered_at = now
 
         # Preserve the original read timestamp on retries.
         if receipt.read_at is None:
-            receipt.read_at = datetime.now(UTC)
-            await db.flush()
+            receipt.read_at = now
+
+        await db.flush()
 
         return receipt
 

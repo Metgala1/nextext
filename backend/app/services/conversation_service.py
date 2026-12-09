@@ -11,6 +11,7 @@ from app.repositories.conversation_member_repository import (
     ConversationMemberRepository,
 )
 from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.message_repository import MessageRepository
 from app.repositories.user_repository import UserRepository
 
 
@@ -175,6 +176,7 @@ class ConversationService:
                     "has no membership record."
                 )
 
+    
     @staticmethod
     async def get_user_conversations(
         db: AsyncSession,
@@ -189,7 +191,7 @@ class ConversationService:
             )
         )
 
-        # 2. Avoid unnecessary participant queries when empty.
+        # 2. Avoid unnecessary queries when there are no conversations.
         if not conversations:
             return []
 
@@ -199,7 +201,20 @@ class ConversationService:
             for conversation in conversations
         ]
 
-        # 4. Separate direct and group conversations.
+        # 4. Retrieve the latest non-deleted message for each conversation.
+        latest_message_rows = (
+            await MessageRepository.get_latest_for_conversations(
+                db,
+                conversation_ids,
+            )
+        )
+
+        latest_messages_by_conversation = {
+            row["conversation_id"]: row
+            for row in latest_message_rows
+        }
+
+        # 5. Separate direct and group conversations.
         direct_ids = [
             conversation.id
             for conversation in conversations
@@ -212,7 +227,7 @@ class ConversationService:
             if conversation.type == "group"
         ]
 
-        # 5. Direct conversations retain the identities of former members.
+        # 6. Direct conversations retain the identities of former members.
         direct_rows = (
             await ConversationMemberRepository
             .get_participants_for_conversations(
@@ -222,7 +237,7 @@ class ConversationService:
             )
         )
 
-        # 6. Groups show only their currently active members.
+        # 7. Groups show only their currently active members.
         group_rows = (
             await ConversationMemberRepository
             .get_participants_for_conversations(
@@ -233,7 +248,7 @@ class ConversationService:
 
         participant_rows = direct_rows + group_rows
 
-        # 7. Group participants by conversation.
+        # 8. Group participants by conversation.
         participants_by_conversation = {
             conversation_id: []
             for conversation_id in conversation_ids
@@ -246,7 +261,7 @@ class ConversationService:
                 "display_name": row.display_name,
             })
 
-        # 8. Combine conversation records and participants.
+        # 9. Combine conversation records, participants, and latest messages.
         return [
             {
                 "id": conversation.id,
@@ -258,6 +273,19 @@ class ConversationService:
                 "participants": participants_by_conversation[
                     conversation.id
                 ],
+                "last_message": (
+                    {
+                        "id": latest_message["id"],
+                        "sender_id": latest_message["sender_id"],
+                        "content": latest_message["content"],
+                        "created_at": latest_message["created_at"],
+                    }
+                    if (
+                        latest_message :=
+                        latest_messages_by_conversation.get(conversation.id)
+                    )
+                    else None
+                ),
             }
             for conversation in conversations
         ]

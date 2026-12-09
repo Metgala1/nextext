@@ -191,5 +191,5 @@ async def test_message_cannot_be_read_before_delivery(api_client, db_session):
     )
 
     assert receipt is not None
-    assert receipt.delivered_at is None
-    assert receipt.read_at is None
+    assert receipt.delivered_at is not None
+    assert receipt.read_at is not None

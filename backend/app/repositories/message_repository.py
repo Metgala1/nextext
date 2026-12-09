@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -135,3 +135,47 @@ class MessageRepository:
         result = await db.execute(statement)
 
         return list(result.all())
+    
+    @staticmethod
+    async def get_latest_for_conversations(
+        db: AsyncSession,
+        conversation_ids: list[uuid.UUID],
+    ) -> list[dict]:
+
+        if not conversation_ids:
+            return []
+
+        ranked_messages = (
+            select(
+                Message.id.label("id"),
+                Message.conversation_id.label("conversation_id"),
+                Message.sender_id.label("sender_id"),
+                Message.content.label("content"),
+                Message.created_at.label("created_at"),
+                func.row_number()
+                .over(
+                    partition_by=Message.conversation_id,
+                    order_by=(
+                        Message.created_at.desc(),
+                        Message.id.desc(),
+                    ),
+                )
+                .label("message_rank"),
+            )
+            .where(
+                Message.conversation_id.in_(conversation_ids),
+                Message.deleted_at.is_(None),
+            )
+            .subquery()
+        )
+
+        statement = select(ranked_messages).where(
+            ranked_messages.c.message_rank == 1,
+        )
+
+        result = await db.execute(statement)
+
+        return [
+            dict(row)
+            for row in result.mappings().all()
+        ]
