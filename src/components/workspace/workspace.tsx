@@ -31,6 +31,9 @@ import {
   toggleMessageReaction,
   starMessage,
   unstarMessage,
+  getPinnedMessages,
+  pinMessage,
+  unpinMessage,
   type StarredMessageResponse,
 } from "@/lib/messages-api";
 
@@ -128,7 +131,6 @@ type MessageToForward = {
   conversationId: string;
 };
 
-const MAX_PINNED_MESSAGES = 3;
 
 export default function Workspace() {
 const router = useRouter();
@@ -420,10 +422,6 @@ const messages =
       (a, b) =>
         new Date(b.pinnedAt!).getTime() - new Date(a.pinnedAt!).getTime(),
     );
-
-  const [pinLimitNotice, setPinLimitNotice] = useState<string | null>(null);
-
-
 
   const [isLeaveGroupConfirmationOpen, setIsLeaveGroupConfirmationOpen] =
     useState(false);
@@ -1287,61 +1285,81 @@ async function handleSaveEdit(
   }
 }
 
-  function handleTogglePinMessage(message: Message) {
-    if (!selectedConversation) return;
+async function handleTogglePinMessage(message: Message) {
+  if (!selectedConversation) return;
 
-    const conversationId = selectedConversation.id;
+  const conversationId = selectedConversation.id;
 
-    const existingMessages =
-      conversationMessages[conversationId] ??
-      getSampleMessages(conversationId, selectedConversation.name);
+  const existingMessages =
+    conversationMessages[conversationId] ??
+    getSampleMessages(conversationId, selectedConversation.name);
 
-    const targetMessage = existingMessages.find(
-      (item) => item.id === message.id,
-    );
+  const targetMessage = existingMessages.find(
+    (item) => item.id === message.id,
+  );
 
-    if (!targetMessage) return;
+  if (!targetMessage) return;
 
+  try {
     if (targetMessage.pinnedAt) {
-      setPinLimitNotice(null);
-    } else {
-      const pinnedCount = existingMessages.filter((item) =>
-        Boolean(item.pinnedAt),
-      ).length;
+      // Remove the personal pin on the backend first.
+      await unpinMessage(conversationId, "personal");
 
-      if (pinnedCount >= MAX_PINNED_MESSAGES) {
-        setPinLimitNotice(
-          `You can only pin ${MAX_PINNED_MESSAGES} messages in a conversation. Unpin one to make room.`,
-        );
-        return;
-      }
+      // Update the UI only after the backend succeeds.
+      setConversationMessages((previous) => {
+        const currentMessages =
+          previous[conversationId] ?? [];
 
-      setPinLimitNotice(null);
-    }
-
-    setConversationMessages((previous) => {
-      const currentMessages =
-        previous[conversationId] ??
-        getSampleMessages(conversationId, selectedConversation.name);
-
-      return {
-        ...previous,
-        [conversationId]: currentMessages.map((item) => {
-          if (item.id !== message.id) return item;
-
-          if (item.pinnedAt) {
+        return {
+          ...previous,
+          [conversationId]: currentMessages.map((item) => {
             const { pinnedAt, ...rest } = item;
             return rest;
-          }
+          }),
+        };
+      });
+    } else {
+      // The backend replaces this user's previous personal pin.
+      const response = await pinMessage(
+        conversationId,
+        message.id,
+        "personal",
+      );
 
-          return {
-            ...item,
-            pinnedAt: new Date().toISOString(),
-          };
-        }),
-      };
-    });
+      // Remove the previous pin and apply the new backend timestamp.
+      setConversationMessages((previous) => {
+        const currentMessages =
+          previous[conversationId] ?? [];
+
+        return {
+          ...previous,
+          [conversationId]: currentMessages.map((item) => {
+            const { pinnedAt, ...rest } = item;
+
+            if (item.id === message.id) {
+              return {
+                ...rest,
+                pinnedAt: response.pinned_at,
+              };
+            }
+
+            return rest;
+          }),
+        };
+      });
+    }
+
+  } catch (error) {
+    console.error("Failed to update message pin:", error);
+
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to update pinned message. Please try again.",
+    );
   }
+}
+
 
   function handleRequestMessageDeletion(message: Message) {
     if (!selectedConversation) return;
@@ -2236,13 +2254,20 @@ useEffect(() => {
   setIsMessagesLoading(true);
 
   try {
-    const response = await getConversationMessages(
-      conversationId,
-      50,
-    );
+    const [response, pinnedResponses] = await Promise.all([
+      getConversationMessages(conversationId, 50),
+      getPinnedMessages(conversationId),
+    ]);
 
     const mappedMessages = response.messages.map((message) =>
       mapApiMessageToUI(message, userId),
+    );
+
+    const mappedPinnedMessages = pinnedResponses.map(
+      ({ message, pinned_at }) => ({
+        ...mapApiMessageToUI(message, userId),
+        pinnedAt: pinned_at,
+      }),
     );
 
     if (!isActive) return;
@@ -2270,25 +2295,41 @@ useEffect(() => {
     });
 
     // Merge the fetched history with existing messages.
-    setConversationMessages((previous) => {
-      const existingMessages = previous[conversationId] ?? [];
+  setConversationMessages((previous) => {
+    const existingMessages = previous[conversationId] ?? [];
 
-      const existingIds = new Set(
-        mappedMessages.map((message) => message.id),
-      );
+    const mergedMessages = new Map<string, Message>();
 
-      const messagesMissingFromHistory = existingMessages.filter(
-        (message) => !existingIds.has(message.id),
-      );
+    // First, add messages from the backend history.
+    for (const message of mappedMessages) {
+      mergedMessages.set(message.id, message);
+    }
 
-      return {
-        ...previous,
-        [conversationId]: [
-          ...mappedMessages,
-          ...messagesMissingFromHistory,
-        ],
-      };
-    });
+    // Preserve existing messages that aren't in the fetched history.
+    // Remove their old pin state because the backend is authoritative.
+    for (const message of existingMessages) {
+      if (!mergedMessages.has(message.id)) {
+        const { pinnedAt, ...messageWithoutPin } = message;
+
+        mergedMessages.set(message.id, messageWithoutPin);
+      }
+    }
+
+    // Apply the currently active pins from the backend.
+    for (const pinnedMessage of mappedPinnedMessages) {
+      const existingMessage = mergedMessages.get(pinnedMessage.id);
+
+      mergedMessages.set(pinnedMessage.id, {
+        ...(existingMessage ?? pinnedMessage),
+        pinnedAt: pinnedMessage.pinnedAt,
+      });
+    }
+
+    return {
+      ...previous,
+      [conversationId]: Array.from(mergedMessages.values()),
+    };
+  });
 
     console.log("INITIAL HISTORY PAGINATION:", {
       conversationId,
@@ -3139,33 +3180,6 @@ return (
                       setCurrentSearchResultIndex(0);
                     }}
                   />
-                )}
-
-                {pinLimitNotice && (
-                  <div
-                    role="alert"
-                    className="flex items-center justify-between gap-3 border-b border-border bg-surface px-5 py-3"
-                  >
-                    <div className="flex items-center gap-2">
-                      <Pin
-                        size={16}
-                        className="shrink-0 text-text-secondary"
-                      />
-
-                      <p className="text-sm text-text-secondary">
-                        {pinLimitNotice}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setPinLimitNotice(null)}
-                      className="shrink-0 rounded-lg p-1 text-text-secondary transition-colors hover:bg-elevated hover:text-text"
-                      aria-label="Dismiss notification"
-                    >
-                      <X size={16} />
-                    </button>
-                  </div>
                 )}
 
                 {pinnedMessages.length > 0 && (

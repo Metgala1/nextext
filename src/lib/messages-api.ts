@@ -70,6 +70,16 @@ export type StarredMessageResponse = {
   message: MessageResponse;
 };
 
+// The scope in which a message is pinned.
+export type PinScope = "personal" | "group";
+
+// A pinned message contains its scope, timestamp, and original message.
+export type PinnedMessageResponse = {
+  scope: PinScope;
+  pinned_at: string;
+  message: MessageResponse;
+};
+
 export async function sendMessage(
   conversationId: string,
   content: string,
@@ -187,4 +197,38 @@ export async function unstarMessage(
 
 export async function getStarredMessages(): Promise<StarredMessageResponse[]> {
   return apiRequest<StarredMessageResponse[]>("/api/v1/messages/starred");
+}
+
+export async function pinMessage(
+  conversationId: string,
+  messageId: string,
+  scope: PinScope = "personal",
+): Promise<PinnedMessageResponse> {
+  return apiRequest<PinnedMessageResponse>(
+    `/api/v1/conversations/${conversationId}/messages/${messageId}/pin`,
+    {
+      method: "POST",
+      body: JSON.stringify({ scope }),
+    },
+  );
+}
+
+export async function unpinMessage(
+  conversationId: string,
+  scope: PinScope = "personal",
+): Promise<void> {
+  return apiRequest<void>(
+    `/api/v1/conversations/${conversationId}/pins/${scope}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export async function getPinnedMessages(
+  conversationId: string,
+): Promise<PinnedMessageResponse[]> {
+  return apiRequest<PinnedMessageResponse[]>(
+    `/api/v1/conversations/${conversationId}/pins`,
+  );
 }
