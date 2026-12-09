@@ -1,11 +1,20 @@
 import { apiRequest } from "./api-client";
 
+// A reply preview embedded inside a message response.
+export type MessageReplyPreview = {
+  id: string;
+  sender_id: string | null;
+  content: string | null;
+  deleted_at: string | null;
+};
 
+// Reaction summary included in message history.
 export type MessageReactionSummary = {
   user_id: string;
   emoji: string;
 };
 
+// Full reaction record returned by the reaction endpoint.
 export type MessageReactionResponse = {
   id: string;
   message_id: string;
@@ -15,47 +24,15 @@ export type MessageReactionResponse = {
   updated_at: string;
 };
 
+// Complete message structure returned by the backend.
 export type MessageResponse = {
   id: string;
   conversation_id: string;
   sender_id: string | null;
   content: string | null;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
-};
-
-export type ForwardMessageResponse = {
-  id: string;
-  conversation_id: string;
-  sender_id: string | null;
-  content: string | null;
   is_forwarded: boolean;
   reply_to_message_id: string | null;
-  reply_to_message: {
-    id: string;
-    sender_id: string;
-    content: string | null;
-    deleted_at: string | null;
-  } | null;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
-};
-
-export type MessageHistoryItem = {
-  id: string;
-  conversation_id: string;
-  sender_id: string | null;
-  content: string | null;
-  is_forwarded: boolean;
-  reply_to_message_id: string | null;
-  reply_to_message: {
-    id: string;
-    sender_id: string;
-    content: string | null;
-    deleted_at: string | null;
-  } | null;
+  reply_to_message: MessageReplyPreview | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -64,10 +41,33 @@ export type MessageHistoryItem = {
   reactions: MessageReactionSummary[];
 };
 
+// A forwarded message response has a smaller response structure.
+export type ForwardMessageResponse = {
+  id: string;
+  conversation_id: string;
+  sender_id: string | null;
+  content: string | null;
+  is_forwarded: boolean;
+  reply_to_message_id: string | null;
+  reply_to_message: MessageReplyPreview | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+};
+
+// Message history uses the same complete message structure.
+export type MessageHistoryItem = MessageResponse;
+
 export type MessageHistoryResponse = {
   messages: MessageHistoryItem[];
   next_cursor: string | null;
   has_more: boolean;
+};
+
+// A starred message contains the original message and its star timestamp.
+export type StarredMessageResponse = {
+  starred_at: string;
+  message: MessageResponse;
 };
 
 export async function sendMessage(
@@ -147,7 +147,6 @@ export async function forwardMessage(
   );
 }
 
-
 export async function toggleMessageReaction(
   conversationId: string,
   messageId: string,
@@ -160,4 +159,32 @@ export async function toggleMessageReaction(
       body: JSON.stringify({ emoji }),
     },
   );
+}
+
+export async function starMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<StarredMessageResponse> {
+  return apiRequest<StarredMessageResponse>(
+    `/api/v1/conversations/${conversationId}/messages/${messageId}/star`,
+    {
+      method: "POST",
+    },
+  );
+}
+
+export async function unstarMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<void> {
+  return apiRequest<void>(
+    `/api/v1/conversations/${conversationId}/messages/${messageId}/star`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export async function getStarredMessages(): Promise<StarredMessageResponse[]> {
+  return apiRequest<StarredMessageResponse[]>("/api/v1/messages/starred");
 }

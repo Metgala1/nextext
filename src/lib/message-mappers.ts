@@ -41,7 +41,7 @@ export function mapApiMessageToUI(
       ? {
           replyTo: reply.id,
           replyToText: reply.deleted_at ? "" : (reply.content ?? ""),
-          replyToSenderId: reply.sender_id,
+          ...(reply.sender_id ? { replyToSenderId: reply.sender_id } : {}),
           replyToSender: reply.sender_id === currentUserId ? "me" : "them",
         }
       : {}),

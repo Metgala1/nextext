@@ -29,6 +29,9 @@ import {
   deleteMessage,
   forwardMessage,
   toggleMessageReaction,
+  starMessage,
+  unstarMessage,
+  type StarredMessageResponse,
 } from "@/lib/messages-api";
 
 import { websocketClient } from "@/lib/websocket/client";
@@ -174,7 +177,9 @@ const currentUser = user ?? {
 };
 
 const currentUserId = currentUser.id;
-const [conversations, setConversations] = useState<Conversation[]>([]);
+const [conversations, setConversations] = useState<Conversation[]>([]); 
+const [starredMessageResponses, setStarredMessageResponses] =
+  useState<StarredMessageResponse[]>([]);
 const [isConversationsLoading, setIsConversationsLoading] = useState(true);
 const [conversationsError, setConversationsError] = useState<string | null>(null);
 const [selectedDraftContact, setSelectedDraftContact] =
@@ -379,14 +384,27 @@ selectedConversationIdRef.current = selectedConversationId;
   // Starred messages screen state
   const [isStarredMessagesOpen, setIsStarredMessagesOpen] = useState(false);
 
-  const messages =
+  const starredMessageIds = new Set(
+  starredMessageResponses.map((item) => item.message.id),
+);
+
+const messages =
   selectedConversation &&
   !clearedConversationIds.includes(selectedConversation.id)
     ? (conversationMessages[selectedConversation.id] ?? []).map(
-        (message) => ({
-          ...message,
-          status: message.status ?? "sent",
-        }),
+        (message) => {
+          const isStarred = starredMessageIds.has(message.id);
+
+          return {
+            ...message,
+            status: message.status ?? "sent",
+            starredBy: isStarred
+              ? [currentUserId]
+              : (message.starredBy ?? []).filter(
+                  (userId) => userId !== currentUserId,
+                ),
+          };
+        },
       )
     : [];
 
@@ -405,19 +423,6 @@ selectedConversationIdRef.current = selectedConversationId;
 
   const [pinLimitNotice, setPinLimitNotice] = useState<string | null>(null);
 
-  const starredMessages = conversations.flatMap((conversation) => {
-    const messages =
-      conversationMessages[conversation.id] ??
-      getSampleMessages(conversation.id, conversation.name);
-
-    return messages
-      .filter((message) => message.starredBy?.includes(currentUserId))
-      .map((message) => ({
-        ...message,
-        conversationId: conversation.id,
-        conversationName: conversation.name,
-      }));
-  });
 
 
   const [isLeaveGroupConfirmationOpen, setIsLeaveGroupConfirmationOpen] =
@@ -1468,10 +1473,11 @@ async function handleForwardMessage(
 
   // Open and close starred messages.
   function handleOpenStarredMessages() {
-   navigateToSection("Starred Messages");
+    navigateToSection("Starred Messages");
     setIsStarredMessagesOpen(true);
     setIsContactDetailsOpen(false);
     setIsSearchOpen(false);
+
   }
 
   function handleCloseStarredMessages() {
@@ -1524,37 +1530,55 @@ async function handleReactToMessage(messageId: string, emoji: string) {
 }
 
 
-  function handleStarMessage(messageId: string) {
-    if (!selectedConversation) return;
+  async function handleStarMessage(messageId: string) {
+  if (!selectedConversation || !currentUserId) return;
 
-    const conversationId = selectedConversation.id;
+  const conversationId = selectedConversation.id;
 
-    setConversationMessages((previousMessages) => {
-      const currentMessages =
-        previousMessages[conversationId] ??
-        getSampleMessages(conversationId, selectedConversation.name);
+  // Only allow starring messages that actually exist in loaded API history.
+  const messageExists = (
+    conversationMessages[conversationId] ?? []
+  ).some((message) => message.id === messageId);
 
-      return {
-        ...previousMessages,
+  if (!messageExists) return;
 
-        [conversationId]: currentMessages.map((message) => {
-          if (message.id !== messageId) return message;
+  const isAlreadyStarred = starredMessageResponses.some(
+    (item) => item.message.id === messageId,
+  );
 
-          const starredBy = message.starredBy ?? [];
+  try {
+    if (isAlreadyStarred) {
+      // Remove the star from the backend.
+      await unstarMessage(conversationId, messageId);
 
-          const isStarred = starredBy.includes(currentUserId);
+      setStarredMessageResponses((previous) =>
+        previous.filter((item) => item.message.id !== messageId),
+      );
+    } else {
+      // Save the star in the backend.
+      const response = await starMessage(conversationId, messageId);
 
-          return {
-            ...message,
-            starredBy: isStarred
-              ? starredBy.filter((userId) => userId !== currentUserId)
-              : [...starredBy, currentUserId],
-          };
-        }),
-      };
-    });
+      setStarredMessageResponses((previous) => {
+        // Prevent duplicate entries.
+        const alreadyExists = previous.some(
+          (item) => item.message.id === messageId,
+        );
+
+        if (alreadyExists) return previous;
+
+        return [response, ...previous];
+      });
+    }
+  } catch (error) {
+    console.error("Failed to update starred message:", error);
+
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Could not update starred message. Please try again.",
+    );
   }
-
+}
   function handleNextSearchResult() {
     if (matchingMessages.length === 0) return;
 
@@ -2844,15 +2868,17 @@ return (
       {activeNavigationItem === "Starred Messages" ? (
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <StarredMessages
-            messages={starredMessages}
-            onBack={handleCloseStarredMessages}
-            onSelectMessage={(conversationId, messageId) => {
-              setPendingMessageId(messageId);
-              handleSelectConversation(conversationId);
-              setIsStarredMessagesOpen(false);
-              navigateToSection("Messages");
-            }}
-          />
+          conversations={conversations}
+          currentUserId={currentUserId}
+          onStarredMessagesLoaded={setStarredMessageResponses}
+          onBack={handleCloseStarredMessages}
+          onSelectMessage={(conversationId, messageId) => {
+            setPendingMessageId(messageId);
+            handleSelectConversation(conversationId);
+            setIsStarredMessagesOpen(false);
+            navigateToSection("Messages");
+          }}
+        />
         </div>
       ) : activeNavigationItem === "Contacts" ? (
         <div className="flex min-w-0 flex-1 overflow-hidden">

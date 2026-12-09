@@ -4,7 +4,7 @@ import uuid
 from sqlalchemy import and_, delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from sqlalchemy.orm import selectinload
 from app.models.conversation_member import ConversationMember
 from app.models.message import Message
 from app.models.starred_message import StarredMessage
@@ -73,6 +73,7 @@ class StarredMessageRepository:
 
         return result.scalar_one_or_none() is not None
 
+    
     @staticmethod
     async def get_starred_messages(
         db: AsyncSession,
@@ -98,6 +99,9 @@ class StarredMessageRepository:
             .where(
                 StarredMessage.user_id == user_id,
                 Message.deleted_at.is_(None),
+            )
+            .options(
+                selectinload(Message.reply_to_message),
             )
             .order_by(
                 StarredMessage.created_at.desc(),
