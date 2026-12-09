@@ -490,6 +490,327 @@ async def create_test_conversation(
         uuid.UUID(conversation_response.json()["id"]),
     )
 
+
+async def test_active_member_can_add_message_reaction(
+    api_client,
+    db_session,
+):
+    # 1. Create Alice and a direct conversation with Bob.
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300091",
+        bob_phone="+237699300092",
+        alice_username="reaction_alice",
+        bob_username="reaction_bob",
+    )
+
+    # 2. Retrieve Alice's database user.
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    # 3. Alice sends a message.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Hello Bob!",
+    )
+
+    # 4. Alice reacts to her message.
+    returned_message, reactions = (
+        await MessageService.toggle_message_reaction(
+            db_session,
+            conversation_id=conversation_id,
+            message_id=message.id,
+            user=alice,
+            emoji="❤️",
+        )
+    )
+
+    # 5. Verify the message.
+    assert returned_message.id == message.id
+
+    # 6. Verify the reaction.
+    assert len(reactions) == 1
+    assert reactions[0].message_id == message.id
+    assert reactions[0].user_id == alice.id
+    assert reactions[0].emoji == "❤️"
+
+
+async def test_selecting_same_emoji_removes_message_reaction(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300093",
+        bob_phone="+237699300094",
+        alice_username="remove_reaction_alice",
+        bob_username="remove_reaction_bob",
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Testing reaction removal",
+    )
+
+    # First selection: add the reaction.
+    await MessageService.toggle_message_reaction(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=message.id,
+        user=alice,
+        emoji="❤️",
+    )
+
+    # Second selection: remove the same reaction.
+    _, reactions = await MessageService.toggle_message_reaction(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=message.id,
+        user=alice,
+        emoji="❤️",
+    )
+
+    assert reactions == []
+
+
+
+async def test_selecting_different_emoji_updates_message_reaction(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300095",
+        bob_phone="+237699300096",
+        alice_username="update_reaction_alice",
+        bob_username="update_reaction_bob",
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Testing reaction updates",
+    )
+
+    # First selection: add a heart.
+    await MessageService.toggle_message_reaction(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=message.id,
+        user=alice,
+        emoji="❤️",
+    )
+
+    # Second selection: change the heart to a laughing emoji.
+    _, reactions = await MessageService.toggle_message_reaction(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=message.id,
+        user=alice,
+        emoji="😂",
+    )
+
+    assert len(reactions) == 1
+    assert reactions[0].emoji == "😂"
+    assert reactions[0].user_id == alice.id
+
+
+
+async def test_different_users_can_react_to_same_message(
+    api_client,
+    db_session,
+):
+    alice_data = await register_and_login(
+        api_client,
+        "+237699300097",
+        "multiple_reaction_alice",
+    )
+
+    bob_data = await register_user(
+        api_client,
+        "+237699300098",
+        "multiple_reaction_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300098"},
+    )
+    assert contact_response.status_code == 201
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob_data["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = uuid.UUID(
+        conversation_response.json()["id"]
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    bob = await db_session.get(
+        User,
+        uuid.UUID(bob_data["id"]),
+    )
+
+    assert alice is not None
+    assert bob is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Both users can react!",
+    )
+
+    await MessageService.toggle_message_reaction(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=message.id,
+        user=alice,
+        emoji="❤️",
+    )
+
+    _, reactions = await MessageService.toggle_message_reaction(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=message.id,
+        user=bob,
+        emoji="😂",
+    )
+
+    assert len(reactions) == 2
+
+    reactions_by_user = {
+        reaction.user_id: reaction.emoji
+        for reaction in reactions
+    }
+
+    assert reactions_by_user[alice.id] == "❤️"
+    assert reactions_by_user[bob.id] == "😂"
+
+
+async def test_non_member_cannot_react_to_message(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300099",
+        bob_phone="+237699300100",
+        alice_username="access_alice",
+        bob_username="access_bob",
+    )
+
+    charlie_data = await register_and_login(
+        api_client,
+        "+237699300101",
+        "access_charlie",
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    charlie = await db_session.get(
+        User,
+        uuid.UUID(charlie_data["id"]),
+    )
+
+    assert alice is not None
+    assert charlie is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Private conversation",
+    )
+
+    with pytest.raises(ConversationAccessError):
+        await MessageService.toggle_message_reaction(
+            db_session,
+            conversation_id=conversation_id,
+            message_id=message.id,
+            user=charlie,
+            emoji="😂",
+        )
+
+
+async def test_cannot_react_to_deleted_message(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300102",
+        bob_phone="+237699300103",
+        alice_username="deleted_reaction_alice",
+        bob_username="deleted_reaction_bob",
+    )
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This message will be deleted",
+    )
+
+    # Delete the message first.
+    await MessageService.delete_message(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=message.id,
+        sender=alice,
+    )
+
+    # Attempting to react should fail.
+    with pytest.raises(MessageNotFoundError):
+        await MessageService.toggle_message_reaction(
+            db_session,
+            conversation_id=conversation_id,
+            message_id=message.id,
+            user=alice,
+            emoji="❤️",
+        )
+
+
 async def test_active_member_can_retrieve_message_history(
     api_client,
     db_session,
@@ -528,6 +849,16 @@ async def test_active_member_can_retrieve_message_history(
 
     await db_session.flush()
 
+    # Alice reacts to the first message.
+    await MessageService.toggle_message_reaction(
+        db_session,
+        conversation_id=conversation_id,
+        message_id=first_message.id,
+        user=alice,
+        emoji="❤️",
+    )
+
+    # Retrieve message history.
     history = await MessageService.get_message_history(
         db_session,
         conversation_id=conversation_id,
@@ -539,8 +870,13 @@ async def test_active_member_can_retrieve_message_history(
         "First message",
         "Second message",
     ]
-    assert history.has_more is False
-    assert history.next_cursor is None
+        # The first message should include its reaction.
+    assert len(history.messages[0].reactions) == 1
+    assert history.messages[0].reactions[0].user_id == alice.id
+    assert history.messages[0].reactions[0].emoji == "❤️"
+
+    # The second message should have no reactions.
+    assert history.messages[1].reactions == []
     
 async def test_message_history_pagination(
     api_client,

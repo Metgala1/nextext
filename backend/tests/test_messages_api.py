@@ -623,6 +623,17 @@ async def test_user_can_retrieve_message_history(
             2026, 12, 5, 10, 30, number, tzinfo=UTC
         )
         await db_session.flush()
+    
+        # Alice reacts to the first message.
+    reaction_response = await api_client.put(
+        (
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{sent_messages[0]['id']}/reaction"
+        ),
+        json={"emoji": "❤️"},
+    )
+
+    assert reaction_response.status_code == 200
 
     response = await api_client.get(
         f"/api/v1/conversations/{conversation_id}/messages"
@@ -643,6 +654,14 @@ async def test_user_can_retrieve_message_history(
 
     assert data["has_more"] is False
     assert data["next_cursor"] is None
+    
+        # First message includes its reaction.
+    assert len(data["messages"][0]["reactions"]) == 1
+    assert data["messages"][0]["reactions"][0]["emoji"] == "❤️"
+
+    # Other messages have no reactions.
+    assert data["messages"][1]["reactions"] == []
+    assert data["messages"][2]["reactions"] == []
 
 
 async def test_message_history_pagination(
@@ -3033,3 +3052,433 @@ async def test_delete_message_broadcasts_deleted_event(
     assert call.kwargs["payload"]["event"] == "message.deleted"
     assert call.kwargs["payload"]["message_id"] == message_id
 
+
+async def test_user_can_react_to_message(api_client, monkeypatch):
+    # 1. Register Alice and log her in.
+    alice = await register_and_login(
+        api_client,
+        "+237699300111",
+        "reaction_api_alice",
+    )
+
+    # 2. Register Bob.
+    bob = await register_user(
+        api_client,
+        "+237699300112",
+        "reaction_api_bob",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300112"},
+    )
+    assert contact_response.status_code == 201
+
+    # 4. Alice opens a direct conversation with Bob.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    # 5. Alice sends a message.
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Testing API reactions"},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # 6. Mock the WebSocket broadcast function.
+    broadcast_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        messages_api,
+        "broadcast_conversation_event",
+        broadcast_mock,
+    )
+
+    # 7. Alice reacts to the message.
+    response = await api_client.put(
+        (
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{message_id}/reaction"
+        ),
+        json={"emoji": "❤️"},
+    )
+
+    # 8. Verify the HTTP response.
+    assert response.status_code == 200
+
+    reactions = response.json()
+
+    assert len(reactions) == 1
+    assert reactions[0]["message_id"] == message_id
+    assert reactions[0]["user_id"] == alice["id"]
+    assert reactions[0]["emoji"] == "❤️"
+
+    # 9. Verify the WebSocket event.
+    broadcast_mock.assert_awaited_once()
+
+    call = broadcast_mock.await_args
+
+    assert call.kwargs["conversation_id"] == uuid.UUID(conversation_id)
+    assert call.kwargs["exclude_user_id"] == uuid.UUID(alice["id"])
+    assert call.kwargs["payload"]["event"] == "message.reaction.updated"
+    assert call.kwargs["payload"]["message_id"] == message_id
+    assert call.kwargs["payload"]["reactions"][0]["emoji"] == "❤️"
+
+
+async def test_unauthenticated_user_cannot_react_to_message(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300113",
+        "unauth_reaction_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300114",
+        "unauth_reaction_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300114"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Authentication test"},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Remove Alice's authentication session.
+    api_client.cookies.clear()
+
+    response = await api_client.put(
+        (
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{message_id}/reaction"
+        ),
+        json={"emoji": "❤️"},
+    )
+
+    assert response.status_code == 401
+
+
+async def test_non_member_cannot_react_to_message(api_client):
+    # Alice creates a conversation with Bob.
+    await register_and_login(
+        api_client,
+        "+237699300115",
+        "nonmember_reaction_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300116",
+        "nonmember_reaction_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300116"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Private conversation"},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Charlie registers and logs in but isn't a conversation member.
+    await register_and_login(
+        api_client,
+        "+237699300117",
+        "nonmember_reaction_charlie",
+    )
+
+    response = await api_client.put(
+        (
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{message_id}/reaction"
+        ),
+        json={"emoji": "😂"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Conversation not found."
+
+
+async def test_deleted_message_cannot_be_reacted_to(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client,
+        "+237699300118",
+        "deleted_api_reaction_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300119",
+        "deleted_api_reaction_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300119"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This message will be deleted"},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # Delete the message through the existing API.
+    delete_response = await api_client.delete(
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{message_id}"
+        
+    )
+    assert delete_response.status_code == 204
+
+    # Attempt to react to the deleted message.
+    response = await api_client.put(
+        (
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{message_id}/reaction"
+        ),
+        json={"emoji": "❤️"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Message not found."
+
+
+async def test_user_can_remove_reaction_through_api(api_client):
+    await register_and_login(
+        api_client,
+        "+237699300120",
+        "remove_api_reaction_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300121",
+        "remove_api_reaction_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300121"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Testing reaction removal through HTTP"},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    reaction_url = (
+        f"/api/v1/conversations/{conversation_id}"
+        f"/messages/{message_id}/reaction"
+    )
+
+    # First request adds the reaction.
+    first_response = await api_client.put(
+        reaction_url,
+        json={"emoji": "❤️"},
+    )
+
+    assert first_response.status_code == 200
+    assert len(first_response.json()) == 1
+
+    # Second request with the same emoji removes it.
+    second_response = await api_client.put(
+        reaction_url,
+        json={"emoji": "❤️"},
+    )
+
+    assert second_response.status_code == 200
+    assert second_response.json() == []
+
+
+async def test_user_can_change_reaction_through_api(api_client):
+    alice = await register_and_login(
+        api_client,
+        "+237699300122",
+        "change_api_reaction_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300123",
+        "change_api_reaction_bob",
+    )
+
+    await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300123"},
+    )
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Testing emoji changes"},
+    )
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    reaction_url = (
+        f"/api/v1/conversations/{conversation_id}"
+        f"/messages/{message_id}/reaction"
+    )
+
+    # First request adds a heart.
+    first_response = await api_client.put(
+        reaction_url,
+        json={"emoji": "❤️"},
+    )
+    assert first_response.status_code == 200
+
+    # Second request changes it to a laughing emoji.
+    second_response = await api_client.put(
+        reaction_url,
+        json={"emoji": "😂"},
+    )
+
+    assert second_response.status_code == 200
+
+    reactions = second_response.json()
+
+    assert len(reactions) == 1
+    assert reactions[0]["user_id"] == alice["id"]
+    assert reactions[0]["emoji"] == "😂"
+
+
+async def test_reaction_emoji_must_be_valid(api_client):
+    _, conversation_id = await create_message_conversation(
+        api_client,
+        alice_phone="+237699300201",
+        bob_phone="+237699300202",
+        alice_username="validation_alice",
+        bob_username="validation_bob",
+    )
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Testing reaction validation"},
+    )
+
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # An empty emoji should be rejected.
+    empty_response = await api_client.put(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/reaction",
+        json={"emoji": ""},
+    )
+
+    assert empty_response.status_code == 422
+
+    # An emoji value longer than 32 characters should be rejected.
+    oversized_response = await api_client.put(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/reaction",
+        json={"emoji": "a" * 33},
+    )
+
+    assert oversized_response.status_code == 422
+
+
+async def test_reaction_succeeds_when_broadcast_fails(
+    api_client,
+    monkeypatch,
+):
+    _, conversation_id = await create_message_conversation(
+        api_client,
+        alice_phone="+237699300301",
+        bob_phone="+237699300302",
+        alice_username="broadcast_alice",
+        bob_username="broadcast_bob",
+    )
+
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Testing broadcast failure"},
+    )
+
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    monkeypatch.setattr(
+        messages_api,
+        "broadcast_conversation_event",
+        AsyncMock(side_effect=RuntimeError("WebSocket unavailable")),
+    )
+
+    response = await api_client.put(
+        f"/api/v1/conversations/{conversation_id}/messages/{message_id}/reaction",
+        json={"emoji": "🔥"},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["emoji"] == "🔥"

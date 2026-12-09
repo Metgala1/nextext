@@ -4,6 +4,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.message import Message
+from app.models.message_reaction import MessageReaction
 from app.models.message_receipt import MessageReceipt
 from app.models.pinned_message import PinnedMessage
 from app.models.starred_message import StarredMessage
@@ -12,6 +13,9 @@ from app.repositories.conversation_member_repository import (
     ConversationMemberRepository,
 )
 from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.message_reaction_repository import (
+    MessageReactionRepository,
+)
 from app.repositories.message_receipt_repository import (
     MessageReceiptRepository,
 )
@@ -23,7 +27,11 @@ from app.repositories.pinned_message_repository import (
 from app.repositories.starred_message_repository import (
     StarredMessageRepository,
 )
-from app.schemas.message import MessageHistoryResponse, MessageResponse
+from app.schemas.message import (
+    MessageHistoryResponse,
+    MessageReactionSummary,
+    MessageResponse,
+)
 from app.services.conversation_service import ConversationService
 from app.utils.message_cursor import (
     MessageCursor,
@@ -280,6 +288,7 @@ class MessageService:
         )
     
   
+    
     @staticmethod
     async def get_message_history(
         db: AsyncSession,
@@ -340,17 +349,45 @@ class MessageService:
         # The API returns oldest-first within each page.
         messages.reverse()
 
-        # Build response objects with persisted receipt information.
+        # Collect IDs for all messages in this page.
+        message_ids = [
+            message.id
+            for message, _, _ in messages
+        ]
+
+        # Retrieve all reactions using one database query.
+        reactions = await MessageReactionRepository.get_reactions_for_messages(
+            db,
+            message_ids=message_ids,
+        )
+
+        # Group reactions by their corresponding message.
+        reactions_by_message: dict[
+            uuid.UUID,
+            list[MessageReactionSummary],
+        ] = {
+            message_id: []
+            for message_id in message_ids
+        }
+
+        for reaction in reactions:
+            reactions_by_message[reaction.message_id].append(
+                MessageReactionSummary.model_validate(reaction)
+            )
+
+        # Build response objects with receipt and reaction information.
         response_messages = [
             MessageResponse.model_validate(message).model_copy(
                 update={
                     "delivered_at": delivered_at,
                     "read_at": read_at,
+                    "reactions": reactions_by_message[message.id],
                 }
             )
             for message, delivered_at, read_at in messages
         ]
 
+        # Generate the next pagination cursor.
         next_cursor = None
 
         if has_more and messages:
@@ -368,6 +405,7 @@ class MessageService:
             next_cursor=next_cursor,
             has_more=has_more,
         )
+
 
     
    
@@ -829,3 +867,80 @@ class MessageService:
             )
 
         return receipt
+    
+        
+    @staticmethod
+    async def toggle_message_reaction(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        message_id: uuid.UUID,
+        user: User,
+        emoji: str,
+    ) -> tuple[Message, list[MessageReaction]]:
+
+        # 1. Retrieve and lock the message.
+        message = await MessageRepository.get_by_id_for_update(
+            db,
+            message_id,
+        )
+
+        # 2. Verify the message exists and is valid.
+        if (
+            message is None
+            or message.conversation_id != conversation_id
+            or message.deleted_at is not None
+        ):
+            raise MessageNotFoundError("Message not found.")
+
+        # 3. Verify active conversation membership.
+        conversation = await ConversationService.get_user_conversation(
+            db,
+            conversation_id,
+            user.id,
+        )
+
+        if conversation is None:
+            raise ConversationAccessError("Conversation not found.")
+
+        # 4. Retrieve the user's existing reaction.
+        existing_reaction = (
+            await MessageReactionRepository.get_user_reaction(
+                db,
+                message_id=message_id,
+                user_id=user.id,
+            )
+        )
+
+        # 5. Create, remove, or update the reaction.
+        if existing_reaction is None:
+            await MessageReactionRepository.create_reaction(
+                db,
+                message_id=message_id,
+                user_id=user.id,
+                emoji=emoji,
+            )
+
+        elif existing_reaction.emoji == emoji:
+            await MessageReactionRepository.delete_reaction(
+                db,
+                message_id=message_id,
+                user_id=user.id,
+            )
+
+        else:
+            await MessageReactionRepository.update_reaction(
+                db,
+                reaction=existing_reaction,
+                emoji=emoji,
+            )
+
+        # 6. Retrieve the complete updated reaction list.
+        reactions = await MessageReactionRepository.get_message_reactions(
+            db,
+            message_id=message_id,
+        )
+
+        return message, reactions
+
+            

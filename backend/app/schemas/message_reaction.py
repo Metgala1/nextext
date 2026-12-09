@@ -1,3 +1,4 @@
+
 import uuid
 from datetime import datetime
 
@@ -5,7 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class MessageReactionCreate(BaseModel):
-    message_id: uuid.UUID
     emoji: str = Field(min_length=1, max_length=32)
 
 

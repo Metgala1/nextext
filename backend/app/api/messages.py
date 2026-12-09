@@ -19,6 +19,10 @@ from app.schemas.message import (
     PinnedMessageResponse,
     StarredMessageResponse,
 )
+from app.schemas.message_reaction import (
+    MessageReactionCreate,
+    MessageReactionResponse,
+)
 from app.services.conversation_service import ContactRequiredError
 from app.services.message_service import (
     ConversationAccessError,
@@ -639,3 +643,71 @@ async def unpin_message(
     except Exception:
         await db.rollback()
         raise
+    
+@router.put(
+     "/{conversation_id}/messages/{message_id}/reaction",
+     response_model=list[MessageReactionResponse],
+     status_code=status.HTTP_200_OK,
+)
+async def toggle_message_reaction(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    request: MessageReactionCreate,
+    current_user: User =  Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        _, reactions = await MessageService.toggle_message_reaction(
+            db,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            user=current_user,
+            emoji=request.emoji,
+        )
+
+        await db.commit()
+
+    except ConversationAccessError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except MessageNotFoundError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        raise
+    
+    response = [
+        MessageReactionResponse.model_validate(reaction)
+        for reaction in reactions
+    ]
+    
+    try:
+        await broadcast_conversation_event(
+            conversation_id=conversation_id,
+            payload={
+                "event": "message.reaction.updated",
+                "conversation_id": str(conversation_id),
+                "message_id": str(message_id),
+                "reactions": [
+                    item.model_dump(mode="json")
+                    for item in response
+                ],
+            },
+            exclude_user_id=current_user.id,
+        )
+    except Exception:
+        logger.exception(
+            "Failed to broadcast reaction update for message %s",
+            message_id,
+        )
+
+    return response

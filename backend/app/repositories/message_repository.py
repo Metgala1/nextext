@@ -44,6 +44,20 @@ class MessageRepository:
         return await db.get(Message, message_id)
     
     @staticmethod
+    async def get_by_id_for_update(
+        db: AsyncSession,
+        message_id: uuid.UUID
+    ) -> Message | None:
+        statement = (
+            select(Message)
+            .where(Message.id == message_id)
+            .with_for_update()
+        )
+        result = await db.execute(statement)
+        
+        return result.scalar_one_or_none()
+    
+    @staticmethod
     async def get_with_reply(
         db: AsyncSession,
         message_id: uuid.UUID,

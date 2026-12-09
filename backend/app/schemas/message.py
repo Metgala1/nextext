@@ -5,6 +5,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class MessageReactionSummary(BaseModel):
+    user_id: uuid.UUID
+    emoji: str
+
+    model_config = ConfigDict(from_attributes=True)
+
 class MessageCreate(BaseModel):
     conversation_id: uuid.UUID
     content: str | None = Field(default=None, max_length=10000)
@@ -42,6 +48,7 @@ class MessageResponse(BaseModel):
     deleted_at: datetime | None
     delivered_at: datetime | None = None
     read_at: datetime | None = None
+    reactions: list[MessageReactionSummary] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
     
