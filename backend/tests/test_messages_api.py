@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 from sqlalchemy import select
@@ -3482,3 +3482,120 @@ async def test_reaction_succeeds_when_broadcast_fails(
     assert response.status_code == 200
     assert len(response.json()) == 1
     assert response.json()[0]["emoji"] == "🔥"
+    
+
+
+async def test_clearing_conversation_only_affects_current_user(
+    api_client,
+    db_session,
+):
+    alice_phone = "+237699300121"
+    bob_phone = "+237699300122"
+
+    # 1. Create a direct conversation. Alice is authenticated.
+    alice, conversation_id = await create_message_conversation(
+        api_client,
+        alice_phone=alice_phone,
+        bob_phone=bob_phone,
+        alice_username="clear_alice",
+        bob_username="clear_bob",
+    )
+
+    # 2. Alice sends a message before clearing.
+    old_message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This is an old message."},
+    )
+
+    assert old_message_response.status_code == 201
+
+    old_message_id = uuid.UUID(old_message_response.json()["id"])
+
+    # 3. Alice clears the conversation.
+    clear_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/clear",
+    )
+
+    assert clear_response.status_code == 204
+    assert clear_response.content == b""
+
+    # 4. Retrieve Alice's membership and its clearing timestamp.
+    membership = await db_session.scalar(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id
+            == uuid.UUID(conversation_id),
+            ConversationMember.user_id == uuid.UUID(alice["id"]),
+        )
+    )
+
+    assert membership is not None
+    assert membership.cleared_at is not None
+
+    cleared_at = membership.cleared_at
+
+    # 5. Give the old message a timestamp before the clear boundary.
+    # This makes the test deterministic despite PostgreSQL's
+    # transaction-level now() behavior.
+    old_message = await db_session.get(Message, old_message_id)
+
+    assert old_message is not None
+
+    old_message.created_at = cleared_at - timedelta(seconds=1)
+
+    await db_session.flush()
+
+    # 6. Alice should no longer see the old message.
+    alice_history = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages",
+    )
+
+    assert alice_history.status_code == 200
+    assert alice_history.json()["messages"] == []
+
+    # 7. Bob logs in and should still see the old message.
+    await login_user(api_client, bob_phone)
+
+    bob_history = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages",
+    )
+
+    assert bob_history.status_code == 200
+
+    assert [
+        message["content"]
+        for message in bob_history.json()["messages"]
+    ] == ["This is an old message."]
+
+    # 8. Bob sends a new message after Alice cleared the conversation.
+    new_message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This is a new message."},
+    )
+
+    assert new_message_response.status_code == 201
+
+    new_message_id = uuid.UUID(new_message_response.json()["id"])
+
+    # Give the new message a timestamp after Alice's clear boundary.
+    new_message = await db_session.get(Message, new_message_id)
+
+    assert new_message is not None
+
+    new_message.created_at = cleared_at + timedelta(seconds=1)
+
+    await db_session.flush()
+
+    # 9. Alice logs back in.
+    await login_user(api_client, alice_phone)
+
+    # 10. Alice should see the new message, but not the old one.
+    alice_history = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages",
+    )
+
+    assert alice_history.status_code == 200
+
+    assert [
+        message["content"]
+        for message in alice_history.json()["messages"]
+    ] == ["This is a new message."]

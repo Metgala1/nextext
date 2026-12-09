@@ -352,3 +352,182 @@ async def test_get_contact_owner_ids_for_user(api_client, db_session):
         UUID(alice["id"]),
         UUID(charlie["id"]),
     }
+    
+async def test_block_user_and_get_my_blocked_users(api_client):
+    await register_and_login(
+        api_client,
+        "+237699100301",
+        "block_api_owner",
+    )
+
+    blocked_user = await register_user(
+        api_client,
+        "+237699100302",
+        "block_api_target",
+    )
+
+    # Block the registered user.
+    block_response = await api_client.post(
+        "/api/v1/blocks",
+        json={"blocked_user_id": blocked_user["id"]},
+    )
+
+    assert block_response.status_code == 201
+
+    block_data = block_response.json()
+
+    assert block_data["blocked_user_id"] == blocked_user["id"]
+    assert "id" in block_data
+    assert "created_at" in block_data
+
+    # Retrieve the authenticated user's blocked list.
+    list_response = await api_client.get("/api/v1/blocks")
+
+    assert list_response.status_code == 200
+
+    blocked_users = list_response.json()
+
+    assert len(blocked_users) == 1
+    assert blocked_users[0]["blocked_user_id"] == blocked_user["id"]
+    
+
+async def test_duplicate_block_is_rejected(api_client):
+    await register_and_login(
+        api_client,
+        "+237699100303",
+        "duplicate_block_owner",
+    )
+
+    blocked_user = await register_user(
+        api_client,
+        "+237699100304",
+        "duplicate_block_target",
+    )
+
+    payload = {"blocked_user_id": blocked_user["id"]}
+
+    first_response = await api_client.post(
+        "/api/v1/blocks",
+        json=payload,
+    )
+
+    second_response = await api_client.post(
+        "/api/v1/blocks",
+        json=payload,
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 409
+
+async def test_user_cannot_block_themselves(api_client):
+    user = await register_and_login(
+        api_client,
+        "+237699100305",
+        "self_block_user",
+    )
+
+    response = await api_client.post(
+        "/api/v1/blocks",
+        json={"blocked_user_id": user["id"]},
+    )
+
+    assert response.status_code == 400
+    
+async def test_block_unknown_user_is_rejected(api_client):
+    await register_and_login(
+        api_client,
+        "+237699100306",
+        "unknown_block_owner",
+    )
+
+    response = await api_client.post(
+        "/api/v1/blocks",
+        json={
+            "blocked_user_id": "00000000-0000-0000-0000-000000000001",
+        },
+    )
+
+    assert response.status_code == 404
+    
+async def test_unblock_user(api_client):
+    await register_and_login(
+        api_client,
+        "+237699100307",
+        "unblock_api_owner",
+    )
+
+    blocked_user = await register_user(
+        api_client,
+        "+237699100308",
+        "unblock_api_target",
+    )
+
+    block_response = await api_client.post(
+        "/api/v1/blocks",
+        json={"blocked_user_id": blocked_user["id"]},
+    )
+
+    assert block_response.status_code == 201
+
+    unblock_response = await api_client.delete(
+        f"/api/v1/blocks/{blocked_user['id']}"
+    )
+
+    assert unblock_response.status_code == 204
+
+    list_response = await api_client.get("/api/v1/blocks")
+
+    assert list_response.status_code == 200
+    assert list_response.json() == []
+
+async def test_user_cannot_unblock_another_users_block(api_client):
+    owner_data = await register_and_login(
+        api_client,
+        "+237699100309",
+        "first_block_owner",
+    )
+
+    alice_data = await register_user(
+        api_client,
+        "+237699100310",
+        "first_block_target",
+    )
+
+    # The first user blocks Alice.
+    block_response = await api_client.post(
+        "/api/v1/blocks",
+        json={"blocked_user_id": alice_data["id"]},
+    )
+
+    assert block_response.status_code == 201
+
+    # Authenticate as Alice.
+    await login_user(
+        api_client,
+        "+237699100310",
+    )
+
+    # Alice cannot remove the block created by the first user.
+    unblock_response = await api_client.delete(
+        f"/api/v1/blocks/{owner_data['id']}"
+    )
+
+    assert unblock_response.status_code == 404
+    
+async def test_block_endpoints_require_authentication(api_client):
+    get_response = await api_client.get("/api/v1/blocks")
+
+    post_response = await api_client.post(
+        "/api/v1/blocks",
+        json={
+            "blocked_user_id": "00000000-0000-0000-0000-000000000001",
+        },
+    )
+
+    delete_response = await api_client.delete(
+        "/api/v1/blocks/00000000-0000-0000-0000-000000000001"
+    )
+
+    assert get_response.status_code == 401
+    assert post_response.status_code == 401
+    assert delete_response.status_code == 401

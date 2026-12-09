@@ -23,7 +23,10 @@ from app.schemas.message_reaction import (
     MessageReactionCreate,
     MessageReactionResponse,
 )
-from app.services.conversation_service import ContactRequiredError
+from app.services.conversation_service import (
+    BlockedUserError,
+    ContactRequiredError,
+)
 from app.services.message_service import (
     ConversationAccessError,
     InvalidMessageError,
@@ -380,6 +383,14 @@ async def forward_message(
             detail=str(error),
         ) from error
 
+    except BlockedUserError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found.",
+        ) from error
+
     except ContactRequiredError as error:
         await db.rollback()
 
@@ -387,7 +398,6 @@ async def forward_message(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(error),
         ) from error
-
     except InvalidMessageError as error:
         await db.rollback()
 

@@ -55,6 +55,8 @@ class ConversationMemberRepository:
 
         return True
     
+    
+   
     @staticmethod
     async def restore_membership(
         db: AsyncSession,
@@ -73,14 +75,20 @@ class ConversationMemberRepository:
         if membership is None:
             return False
 
+        # Restore membership if the participant previously left.
         if membership.left_at is None:
             return True
 
         membership.left_at = None
 
+        # Do not reset cleared_at.
+        # It must continue hiding messages from before the clear operation.
+
         await db.flush()
 
         return True
+
+
 
     @staticmethod
     async def advance_last_read_at(

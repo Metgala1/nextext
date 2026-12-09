@@ -141,7 +141,7 @@ async def clear_user_conversation(
     cleared = await ConversationService.clear_user_conversation(
         db=db,
         conversation_id=conversation_id,
-        current_user=current_user.id
+        user_id=current_user.id,
     )
     
     if not cleared:

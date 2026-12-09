@@ -27,6 +27,9 @@ from app.repositories.pinned_message_repository import (
 from app.repositories.starred_message_repository import (
     StarredMessageRepository,
 )
+from app.repositories.user_block_repository import (
+    UserBlockRepository,
+)
 from app.schemas.message import (
     MessageHistoryResponse,
     MessageReactionSummary,
@@ -59,6 +62,7 @@ class PinPermissionError(Exception):
 
 class MessageService:
 
+    
     @staticmethod
     async def send_message(
         db: AsyncSession,
@@ -69,7 +73,7 @@ class MessageService:
         reply_to_message_id: uuid.UUID | None = None,
     ) -> Message:
 
-        # 1. Retrieve the conversation without requiring active membership.
+        # 1. Retrieve the conversation.
         conversation = await ConversationRepository.get_by_id(
             db,
             conversation_id,
@@ -78,16 +82,35 @@ class MessageService:
         if conversation is None:
             raise ConversationAccessError("Conversation not found.")
 
-        # 2. Apply the correct access rules for each conversation type.
+        # 2. Apply access rules for each conversation type.
         if conversation.type == "direct":
 
-            # Only the two original participants can send messages.
+            # Only the original participants can send messages.
             is_participant = sender.id in {
                 conversation.user_low_id,
                 conversation.user_high_id,
             }
 
             if not is_participant:
+                raise ConversationAccessError(
+                    "Conversation not found."
+                )
+
+            # Identify the other participant.
+            other_user_id = (
+                conversation.user_high_id
+                if sender.id == conversation.user_low_id
+                else conversation.user_low_id
+            )
+
+            # Check whether either participant has blocked the other.
+            is_blocked = await UserBlockRepository.exists_between_users(
+                db,
+                sender.id,
+                other_user_id,
+            )
+
+            if is_blocked:
                 raise ConversationAccessError(
                     "Conversation not found."
                 )
@@ -113,7 +136,7 @@ class MessageService:
                 "Conversation not found."
             )
 
-        # 3. Validate the message content.
+        # 3. Validate message content.
         if content is None or not content.strip():
             raise InvalidMessageError(
                 "Message content cannot be empty."
@@ -148,20 +171,19 @@ class MessageService:
             content=content.strip(),
             reply_to_message_id=reply_to_message_id,
         )
-        
-        #7. Create delivery receipts for all active recipients
-        
+
+        # 7. Create delivery receipts for active recipients.
         active_member_ids = await ConversationRepository.get_active_member_ids(
             db=db,
-            conversation_id=conversation_id
+            conversation_id=conversation_id,
         )
-        
+
         recipient_ids = [
             member_id
             for member_id in active_member_ids
             if member_id != sender.id
         ]
-        
+
         await MessageReceiptRepository.create_for_recipients(
             db,
             message_id=message.id,
@@ -180,7 +202,7 @@ class MessageService:
             )
 
         return message_with_reply
-   
+
     @staticmethod
     async def update_message(
         db: AsyncSession,

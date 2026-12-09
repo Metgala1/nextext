@@ -2,12 +2,17 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import select
 
+from app.models.conversation import Conversation
+from app.models.conversation_member import ConversationMember
 from app.models.message import Message
 from app.models.user import User
+from app.models.user_block import UserBlock
 from app.repositories.conversation_member_repository import (
     ConversationMemberRepository,
 )
+from app.services.conversation_service import BlockedUserError
 from app.services.message_service import (
     ConversationAccessError,
     InvalidMessageError,
@@ -15,6 +20,7 @@ from app.services.message_service import (
     MessageOwnershipError,
     MessageService,
 )
+from app.services.user_block_service import UserBlockService
 from tests.helpers import register_and_login, register_user
 
 
@@ -1732,4 +1738,180 @@ async def test_sender_cannot_mark_own_message_as_read(
             db_session,
             message_id=message.id,
             user=alice,
+        )
+
+async def test_users_cannot_message_each_other_when_either_has_blocked(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300101",
+        bob_phone="+237699300102",
+        alice_username="block_alice",
+        bob_username="block_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    conversation = await db_session.get(Conversation, conversation_id)
+
+    assert alice is not None
+    assert conversation is not None
+
+    bob_id = (
+        conversation.user_high_id
+        if conversation.user_low_id == alice.id
+        else conversation.user_low_id
+    )
+
+    # Create an original message before blocking.
+    original_message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This message must survive blocking.",
+    )
+
+    # Alice blocks Bob.
+    alice_block = UserBlock(
+        blocker_id=alice.id,
+        blocked_user_id=bob_id,
+    )
+    db_session.add(alice_block)
+    await db_session.flush()
+
+    # Alice cannot send a message to Bob.
+    with pytest.raises(ConversationAccessError):
+        await MessageService.send_message(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+            content="This should be rejected.",
+        )
+
+    # Remove Alice's block.
+    await db_session.delete(alice_block)
+    await db_session.flush()
+
+    # Bob blocks Alice instead.
+    bob_block = UserBlock(
+        blocker_id=bob_id,
+        blocked_user_id=alice.id,
+    )
+    db_session.add(bob_block)
+    await db_session.flush()
+
+    # Alice still cannot send a message to Bob.
+    with pytest.raises(ConversationAccessError):
+        await MessageService.send_message(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+            content="This should also be rejected.",
+        )
+
+    # Bob unblocks Alice using the actual service.
+    await UserBlockService.unblock_user(
+        db_session,
+        blocker_id=bob_id,
+        blocked_user_id=alice.id,
+    )
+
+    # Alice can send a message again.
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Messaging works again after unblocking.",
+    )
+
+    assert message.content == "Messaging works again after unblocking."
+
+    # The original message still exists after blocking and unblocking.
+    preserved_message = await db_session.get(
+        Message,
+        original_message.id,
+    )
+
+    assert preserved_message is not None
+    assert preserved_message.conversation_id == conversation_id
+    assert preserved_message.content == "This message must survive blocking."
+
+    # Both users remain active members after blocking and unblocking.
+    memberships_result = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+        )
+    )
+
+    memberships = list(memberships_result.scalars().all())
+
+    assert len(memberships) == 2
+
+    for membership in memberships:
+        assert membership.left_at is None
+
+    assert {membership.user_id for membership in memberships} == {
+        alice.id,
+        bob_id,
+    }
+
+async def test_user_cannot_forward_message_to_contact_who_blocked_them(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300111",
+        bob_phone="+237699300112",
+        alice_username="forward_block_alice",
+        bob_username="forward_block_bob",
+    )
+
+    # Register Charlie as Alice's forwarding destination.
+    charlie_data = await register_user(
+        api_client,
+        "+237699300113",
+        "forward_block_charlie",
+    )
+
+    # Alice adds Charlie as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300113"},
+    )
+    assert contact_response.status_code == 201
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+
+    assert alice is not None
+
+    # Alice creates the original message.
+    original_message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="This message must not be forwarded to Charlie.",
+    )
+
+    # Charlie blocks Alice.
+    db_session.add(
+        UserBlock(
+            blocker_id=uuid.UUID(charlie_data["id"]),
+            blocked_user_id=alice.id,
+        )
+    )
+    await db_session.flush()
+
+    # Alice cannot forward to Charlie.
+    with pytest.raises(BlockedUserError):
+        await MessageService.forward_message(
+            db_session,
+            source_conversation_id=conversation_id,
+            message_id=original_message.id,
+            sender=alice,
+            destination_user_id=uuid.UUID(charlie_data["id"]),
         )

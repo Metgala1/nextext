@@ -15,6 +15,9 @@ from app.repositories.message_receipt_repository import (
     MessageReceiptRepository,
 )
 from app.repositories.message_repository import MessageRepository
+from app.repositories.user_block_repository import (
+    UserBlockRepository,
+)
 from app.repositories.user_repository import UserRepository
 
 
@@ -23,6 +26,9 @@ class ContactRequiredError(Exception):
 
 
 class ConversationCreationError(Exception):
+    pass
+
+class BlockedUserError(Exception):
     pass
 
 
@@ -53,7 +59,7 @@ class ConversationService:
                 "You must add this user as a contact before messaging them."
             )
 
-        # 3. Retrieve the recipient and verify that the account is active.
+        # 3. Retrieve recipient and verify account is active.
         contact_user = await UserRepository.get_by_id(
             db,
             contact_user_id,
@@ -64,12 +70,23 @@ class ConversationService:
                 "This contact's account is unavailable."
             )
 
-        # 4. Store the two UUIDs in a consistent order.
+        # 4. Prevent conversations when either user has blocked the other.
+        is_blocked = await UserBlockRepository.exists_between_users(
+            db,
+            requester.id,
+            contact_user.id,
+        )
+        if is_blocked:
+            raise BlockedUserError(
+                "This conversation is unavailable."
+            )
+
+        # 5. Store the two UUIDs in consistent order.
         user_low_id, user_high_id = sorted(
             [requester.id, contact_user.id]
         )
 
-        # 5. Find an existing direct conversation.
+        # 6. Find an existing direct conversation.
         existing = await ConversationRepository.get_direct_by_pair(
             db,
             user_low_id,
@@ -79,8 +96,7 @@ class ConversationService:
         participants = [requester, contact_user]
 
         if existing is not None:
-            # Explicitly starting a conversation from Contacts
-            # restores the requester's membership only.
+            # Restore only the requester's membership.
             await ConversationMemberRepository.restore_membership(
                 db,
                 existing.id,
@@ -89,7 +105,7 @@ class ConversationService:
 
             return existing, participants, False
 
-        # 6. Create the conversation and both memberships atomically.
+        # 7. Create the conversation and both memberships atomically.
         try:
             async with db.begin_nested():
                 conversation = await ConversationRepository.create_direct(
@@ -120,7 +136,6 @@ class ConversationService:
                 None,
             )
 
-            # Another request may have created this same direct conversation.
             if constraint_name == "uq_conversations_direct_pair":
                 existing = await ConversationRepository.get_direct_by_pair(
                     db,
@@ -129,8 +144,6 @@ class ConversationService:
                 )
 
                 if existing is not None:
-                    # The requester explicitly initiated this conversation,
-                    # so restore their membership.
                     await ConversationMemberRepository.restore_membership(
                         db,
                         existing.id,
@@ -385,7 +398,7 @@ class ConversationService:
     @staticmethod
     async def clear_user_conversation(
         db: AsyncSession,
-        conversation_id: uuid.UUID,
+        conversation_id: User,
         user_id: uuid.UUID,
     ) -> bool:
 
