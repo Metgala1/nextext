@@ -11,6 +11,9 @@ from app.repositories.conversation_member_repository import (
     ConversationMemberRepository,
 )
 from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.message_receipt_repository import (
+    MessageReceiptRepository,
+)
 from app.repositories.message_repository import MessageRepository
 from app.repositories.user_repository import UserRepository
 
@@ -201,7 +204,16 @@ class ConversationService:
             for conversation in conversations
         ]
 
-        # 4. Retrieve the latest non-deleted message for each conversation.
+        # 4. Retrieve unread message counts for this user.
+        unread_counts = (
+            await MessageReceiptRepository.get_unread_counts_for_conversations(
+                db,
+                user_id=user_id,
+                conversation_ids=conversation_ids,
+            )
+        )
+
+        # 5. Retrieve the latest non-deleted message for each conversation.
         latest_message_rows = (
             await MessageRepository.get_latest_for_conversations(
                 db,
@@ -214,7 +226,7 @@ class ConversationService:
             for row in latest_message_rows
         }
 
-        # 5. Separate direct and group conversations.
+        # 6. Separate direct and group conversations.
         direct_ids = [
             conversation.id
             for conversation in conversations
@@ -227,7 +239,7 @@ class ConversationService:
             if conversation.type == "group"
         ]
 
-        # 6. Direct conversations retain the identities of former members.
+        # 7. Direct conversations retain the identities of former members.
         direct_rows = (
             await ConversationMemberRepository
             .get_participants_for_conversations(
@@ -237,7 +249,7 @@ class ConversationService:
             )
         )
 
-        # 7. Groups show only their currently active members.
+        # 8. Groups show only their currently active members.
         group_rows = (
             await ConversationMemberRepository
             .get_participants_for_conversations(
@@ -248,7 +260,7 @@ class ConversationService:
 
         participant_rows = direct_rows + group_rows
 
-        # 8. Group participants by conversation.
+        # 9. Group participants by conversation.
         participants_by_conversation = {
             conversation_id: []
             for conversation_id in conversation_ids
@@ -261,7 +273,8 @@ class ConversationService:
                 "display_name": row.display_name,
             })
 
-        # 9. Combine conversation records, participants, and latest messages.
+        # 10. Combine conversation records, participants,
+        # latest messages, and unread counts.
         return [
             {
                 "id": conversation.id,
@@ -273,6 +286,10 @@ class ConversationService:
                 "participants": participants_by_conversation[
                     conversation.id
                 ],
+                "unread_count": unread_counts.get(
+                    conversation.id,
+                    0,
+                ),
                 "last_message": (
                     {
                         "id": latest_message["id"],

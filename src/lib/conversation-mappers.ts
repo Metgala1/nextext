@@ -21,6 +21,7 @@ export type ApiConversation = {
     content: string | null;
     created_at: string;
   } | null;
+  unread_count: number;
 };
 
 function getInitials(name: string): string {
@@ -81,7 +82,7 @@ export function mapApiConversationToUI(
     initials: getInitials(name),
     lastMessage,
     timestamp,
-    unread: 0,
+    unread: data.unread_count,
     isOnline: false,
     lastSeen: null,
     participants,

@@ -132,6 +132,39 @@ async def broadcast_conversation_event(
         exclude_user_id=exclude_user_id,
     )
 
+async def broadcast_inbox_event(
+    conversation_id: UUID,
+    payload: dict,
+    exclude_user_id: UUID | None = None,
+) -> None:
+    async with AsyncSessionLocal() as db:
+        active_member_ids = (
+            await ConversationRepository.get_active_member_ids(
+                db=db,
+                conversation_id=conversation_id,
+            )
+        )
+
+    for recipient_id in active_member_ids:
+        if recipient_id == exclude_user_id:
+            continue
+
+        if not manager.is_connected(recipient_id):
+            continue
+
+        try:
+            await manager.send_personal_message(
+                message=payload,
+                user_id=recipient_id,
+            )
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            logger.warning(
+                "Could not send inbox event to user %s "
+                "for conversation %s",
+                recipient_id,
+                conversation_id,
+            )
+
 
 async def handle_room_event(
     websocket: WebSocket,

@@ -28,7 +28,10 @@ from app.services.message_service import (
     MessageService,
     PinPermissionError,
 )
-from app.websockets.router import broadcast_conversation_event
+from app.websockets.router import (
+    broadcast_conversation_event,
+    broadcast_inbox_event,
+)
 
 router = APIRouter(
     prefix="/conversations",
@@ -77,6 +80,22 @@ async def send_message(
         except Exception:
             logger.exception(
                 "Failed to broadcast message %s",
+                message.id,
+            )
+        
+        try:
+            await broadcast_inbox_event(
+                conversation_id=conversation_id,
+                payload={
+                    "event": "inbox.message.created",
+                    "conversation_id": str(conversation_id),
+                    "message": response.model_dump(mode="json"),
+                },
+                exclude_user_id=current_user.id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to broadcast inbox update for message %s",
                 message.id,
             )
 
@@ -319,6 +338,22 @@ async def forward_message(
         except Exception:
             logger.exception(
                 "Failed to broadcast forwarded message %s",
+                message.id,
+            )
+        
+        try:
+            await broadcast_inbox_event(
+                conversation_id=message.conversation_id,
+                payload={
+                    "event": "inbox.message.created",
+                    "conversation_id": str(message.conversation_id),
+                    "message": response.model_dump(mode="json"),
+                },
+                exclude_user_id=current_user.id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to broadcast forwarded inbox update for message %s",
                 message.id,
             )
 

@@ -22,7 +22,7 @@ export type ConversationListResponse = {
   id: string;
   type: "direct" | "group";
   title: string | null;
-  created_by_id: string;
+  created_by_id: string | null;
   created_at: string;
   updated_at: string;
   participants: {
@@ -36,6 +36,7 @@ export type ConversationListResponse = {
     content: string | null;
     created_at: string;
   } | null;
+  unread_count: number;
 };
 
 export async function getConversations() {

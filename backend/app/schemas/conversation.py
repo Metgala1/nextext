@@ -56,5 +56,6 @@ class UserConversationResponse(BaseModel):
     updated_at: datetime
     participants: list[ConversationParticipantResponse]
     last_message: LastMessageResponse | None = None
+    unread_count: int = 0
 
     model_config = ConfigDict(from_attributes=True)

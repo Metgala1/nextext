@@ -1,4 +1,6 @@
+
 "use client";
+
 import { BellOff } from "lucide-react";
 
 type ConversationItemProps = {
@@ -22,9 +24,10 @@ export default function ConversationItem({
   active = false,
   onClick,
   photoUrl,
-  isMuted
+  isMuted,
 }: ConversationItemProps) {
   const hasUnreadMessages = unread > 0;
+  const unreadLabel = unread > 99 ? "99+" : String(unread);
 
   return (
     <button
@@ -58,16 +61,19 @@ export default function ConversationItem({
             {name}
           </span>
 
-          <span className="shrink-0 text-xs text-text-secondary">
-            {timestamp}
-          </span>
-          {isMuted && (
-            <BellOff
-              size={14}
-              className="shrink-0 text-secondary"
-              aria-label="Notifications muted"
-            />
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-xs text-text-secondary">
+              {timestamp}
+            </span>
+
+            {isMuted && (
+              <BellOff
+                size={14}
+                className="text-text-secondary"
+                aria-label="Notifications muted"
+              />
+            )}
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-2">
@@ -83,10 +89,12 @@ export default function ConversationItem({
 
           {hasUnreadMessages && (
             <span
-              className="size-2 shrink-0 rounded-full bg-accent"
+              className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-white"
               aria-label={`${unread} unread messages`}
               title={`${unread} unread messages`}
-            />
+            >
+              {unreadLabel}
+            </span>
           )}
         </div>
       </div>

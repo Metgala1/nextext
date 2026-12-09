@@ -9,6 +9,12 @@ export type WebSocketEvent =
       event: "message.created";
       message: unknown;
     }
+
+    | {
+      event: "inbox.message.created";
+      conversation_id: string;
+      message: unknown;
+    }
   | {
       event: "message.updated";
       message: unknown;

@@ -2358,17 +2358,6 @@ useEffect(() => {
       case "message.updated": {
         const apiMessage = event.message as MessageHistoryItem;
 
-        if (
-          event.event === "message.created" &&
-          apiMessage.sender_id &&
-          apiMessage.sender_id !== currentUserId
-        ) {
-          websocketClient.send({
-            event: "message.delivered",
-            message_id: apiMessage.id,
-          });
-        }
-
         const uiMessage = mapApiMessageToUI(
           apiMessage,
           currentUserId,
@@ -2376,43 +2365,6 @@ useEffect(() => {
 
         const conversationId = apiMessage.conversation_id;
 
-        if (event.event === "message.created") {
-          const isIncoming = apiMessage.sender_id !== currentUserId;
-
-          const isConversationOpen =
-            selectedConversationIdRef.current === conversationId;
-
-          setConversations((previous) => {
-            const conversation = previous.find(
-              (item) => item.id === conversationId,
-            );
-
-            // Don't create a conversation-list entry if it isn't already loaded.
-            if (!conversation) return previous;
-
-            const updatedConversation = {
-              ...conversation,
-              lastMessage: apiMessage.content ?? "Message",
-              timestamp: new Date(apiMessage.created_at).toLocaleTimeString(
-                [],
-                {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                },
-              ),
-              unread:
-                isIncoming && !isConversationOpen
-                  ? conversation.unread + 1
-                  : conversation.unread,
-            };
-
-            // Move the updated conversation to the top.
-            return [
-              updatedConversation,
-              ...previous.filter((item) => item.id !== conversationId),
-            ];
-          });
-        }
 
         setConversationMessages((previous) => {
           const existingMessages = previous[conversationId] ?? [];
@@ -2436,6 +2388,56 @@ useEffect(() => {
             ...previous,
             [conversationId]: updatedMessages,
           };
+        });
+
+        break;
+      }
+
+      case "inbox.message.created": {
+        const inboxMessage = event.message as {
+          id: string;
+          sender_id: string | null;
+          content: string | null;
+          created_at: string;
+        };
+
+        const isIncoming = inboxMessage.sender_id !== currentUserId;
+        const isConversationOpen =
+          selectedConversationIdRef.current === event.conversation_id;
+
+        // The recipient has received the message, even if
+        // they aren't currently viewing this conversation.
+        websocketClient.send({
+          event: "message.delivered",
+          message_id: inboxMessage.id,
+        });
+
+        setConversations((previous) => {
+          const conversation = previous.find(
+            (item) => item.id === event.conversation_id,
+          );
+
+          if (!conversation) return previous;
+
+          const updatedConversation = {
+            ...conversation,
+            lastMessage: isIncoming
+              ? inboxMessage.content ?? "Message"
+              : `You: ${inboxMessage.content ?? "Message"}`,
+            timestamp: new Date(inboxMessage.created_at).toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            unread:
+              isIncoming && !isConversationOpen
+                ? conversation.unread + 1
+                : conversation.unread,
+          };
+
+          return [
+            updatedConversation,
+            ...previous.filter((item) => item.id !== event.conversation_id),
+          ];
         });
 
         break;
