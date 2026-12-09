@@ -126,3 +126,31 @@ async def delete_user_conversation(
     await db.commit()
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{conversation_id}/clear",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def clear_user_conversation(
+    conversation_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+) -> Response:
+    cleared = await ConversationService.clear_user_conversation(
+        db=db,
+        conversation_id=conversation_id,
+        current_user=current_user.id
+    )
+    
+    if not cleared:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found"
+        )
+    
+    await db.commit()
+    
+    return  Response(status_code=status.HTTP_204_NO_CONTENT)

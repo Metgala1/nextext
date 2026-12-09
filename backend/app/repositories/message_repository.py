@@ -99,6 +99,7 @@ class MessageRepository:
 
         return message
         
+   
     @staticmethod
     async def get_history(
         db: AsyncSession,
@@ -106,6 +107,7 @@ class MessageRepository:
         conversation_id: uuid.UUID,
         recipient_user_id: uuid.UUID | None,
         limit: int,
+        cleared_at: datetime | None = None,
         cursor: MessageCursor | None = None,
     ) -> list[tuple[Message, datetime | None, datetime | None]]:
 
@@ -129,6 +131,13 @@ class MessageRepository:
             )
         )
 
+        # Hide messages sent before or when this user cleared the conversation.
+        if cleared_at is not None:
+            statement = statement.where(
+                Message.created_at > cleared_at
+            )
+
+        # Apply cursor pagination.
         if cursor is not None:
             statement = statement.where(
                 or_(
@@ -140,6 +149,7 @@ class MessageRepository:
                 )
             )
 
+        # Retrieve newest messages first.
         statement = (
             statement
             .order_by(Message.created_at.desc(), Message.id.desc())
@@ -149,6 +159,7 @@ class MessageRepository:
         result = await db.execute(statement)
 
         return list(result.all())
+
     
     @staticmethod
     async def get_latest_for_conversations(

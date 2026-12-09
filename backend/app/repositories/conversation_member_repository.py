@@ -163,3 +163,29 @@ class ConversationMemberRepository:
         )
 
         return result.scalar_one_or_none()
+    
+    @staticmethod
+    async def clear_conversation(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID
+    ) -> ConversationMember | None:
+        result = await db.execute(
+            select(ConversationMember).where(
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.user_id == user_id,
+                ConversationMember.left_at.is_(None)
+            )
+        )
+        
+        membership = result.scalar_one_or_none()
+        
+        if membership is None:
+            return None
+        
+        membership.cleared_at = func.now()
+        
+        await db.flush()
+        
+        return membership

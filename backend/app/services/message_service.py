@@ -289,6 +289,8 @@ class MessageService:
     
   
     
+    
+   
     @staticmethod
     async def get_message_history(
         db: AsyncSession,
@@ -298,6 +300,7 @@ class MessageService:
         limit: int = 50,
         cursor: str | None = None,
     ) -> MessageHistoryResponse:
+        # 1. Verify that the user can access this conversation.
         conversation = await ConversationService.get_user_conversation(
             db,
             conversation_id,
@@ -307,7 +310,16 @@ class MessageService:
         if conversation is None:
             raise ConversationAccessError("Conversation not found.")
 
-        # Identify the recipient for direct conversations.
+        # 2. Retrieve this user's membership and clear timestamp.
+        membership = await ConversationMemberRepository.get_membership(
+            db,
+            conversation_id,
+            sender.id,
+        )
+
+        cleared_at = membership.cleared_at if membership else None
+
+        # 3. Identify the recipient for direct conversations.
         recipient_user_id = None
 
         if conversation["type"] == "direct":
@@ -320,7 +332,7 @@ class MessageService:
                 None,
             )
 
-        # Decode the pagination cursor.
+        # 4. Decode the pagination cursor.
         decoded_cursor = None
 
         if cursor is not None:
@@ -331,37 +343,38 @@ class MessageService:
                     "Invalid message cursor."
                 ) from error
 
-        # Retrieve messages together with receipt timestamps.
+        # 5. Retrieve messages, applying this user's clear timestamp.
         messages = await MessageRepository.get_history(
             db,
             conversation_id=conversation_id,
             recipient_user_id=recipient_user_id,
             limit=limit,
+            cleared_at=cleared_at,
             cursor=decoded_cursor,
         )
 
         has_more = len(messages) > limit
 
-        # Remove the extra message used to determine whether another page exists.
+        # 6. Remove the extra message used for pagination.
         messages = messages[:limit]
 
         # The repository retrieves newest-first.
         # The API returns oldest-first within each page.
         messages.reverse()
 
-        # Collect IDs for all messages in this page.
+        # 7. Collect message IDs.
         message_ids = [
             message.id
             for message, _, _ in messages
         ]
 
-        # Retrieve all reactions using one database query.
+        # 8. Retrieve reactions for this page.
         reactions = await MessageReactionRepository.get_reactions_for_messages(
             db,
             message_ids=message_ids,
         )
 
-        # Group reactions by their corresponding message.
+        # 9. Group reactions by message.
         reactions_by_message: dict[
             uuid.UUID,
             list[MessageReactionSummary],
@@ -375,7 +388,7 @@ class MessageService:
                 MessageReactionSummary.model_validate(reaction)
             )
 
-        # Build response objects with receipt and reaction information.
+        # 10. Build response objects.
         response_messages = [
             MessageResponse.model_validate(message).model_copy(
                 update={
@@ -387,7 +400,7 @@ class MessageService:
             for message, delivered_at, read_at in messages
         ]
 
-        # Generate the next pagination cursor.
+        # 11. Generate the next pagination cursor.
         next_cursor = None
 
         if has_more and messages:
@@ -405,6 +418,7 @@ class MessageService:
             next_cursor=next_cursor,
             has_more=has_more,
         )
+
 
 
     

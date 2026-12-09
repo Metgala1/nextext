@@ -380,3 +380,30 @@ class ConversationService:
             conversation_id,
             user_id,
         )
+    
+    
+    @staticmethod
+    async def clear_user_conversation(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> bool:
+
+        # 1. Verify that the user is an active participant.
+        conversation = await ConversationRepository.get_user_conversation(
+            db,
+            conversation_id,
+            user_id,
+        )
+
+        if conversation is None:
+            return False
+
+        # 2. Record the clearing timestamp for this user's membership.
+        membership = await ConversationMemberRepository.clear_conversation(
+            db,
+            conversation_id=conversation_id,
+            user_id=user_id,
+        )
+
+        return membership is not None
