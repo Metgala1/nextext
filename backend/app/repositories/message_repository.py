@@ -23,12 +23,13 @@ class MessageRepository:
         is_forwarded: bool = False,
     ) -> Message:
         message = Message(
-            conversation_id=conversation_id,
-            sender_id=sender_id,
-            content=content,
-            reply_to_message_id=reply_to_message_id,
-            is_forwarded=is_forwarded,
-        )
+        conversation_id=conversation_id,
+        sender_id=sender_id,
+        content=content,
+        reply_to_message_id=reply_to_message_id,
+        is_forwarded=is_forwarded,
+        created_at=func.statement_timestamp(),
+    )
 
         db.add(message)
         await db.flush()
@@ -164,11 +165,29 @@ class MessageRepository:
     @staticmethod
     async def get_latest_for_conversations(
         db: AsyncSession,
-        conversation_ids: list[uuid.UUID],
+        conversation_clear_timestamps: dict[
+            uuid.UUID,
+            datetime | None,
+        ],
     ) -> list[dict]:
 
-        if not conversation_ids:
+        if not conversation_clear_timestamps:
             return []
+
+        visibility_conditions = []
+
+        for conversation_id, cleared_at in (
+            conversation_clear_timestamps.items()
+        ):
+            condition = Message.conversation_id == conversation_id
+
+            if cleared_at is not None:
+                condition = and_(
+                    condition,
+                    Message.created_at > cleared_at,
+                )
+
+            visibility_conditions.append(condition)
 
         ranked_messages = (
             select(
@@ -188,8 +207,8 @@ class MessageRepository:
                 .label("message_rank"),
             )
             .where(
-                Message.conversation_id.in_(conversation_ids),
                 Message.deleted_at.is_(None),
+                or_(*visibility_conditions),
             )
             .subquery()
         )

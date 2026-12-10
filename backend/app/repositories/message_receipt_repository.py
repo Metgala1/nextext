@@ -2,7 +2,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.message import Message
@@ -109,16 +109,38 @@ class MessageReceiptRepository:
 
         return list(result.scalars().all())
 
+   
     @staticmethod
     async def get_unread_counts_for_conversations(
         db: AsyncSession,
         *,
         user_id: uuid.UUID,
         conversation_ids: list[uuid.UUID],
+        conversation_clear_timestamps: dict[
+            uuid.UUID,
+            datetime | None,
+        ],
     ) -> dict[uuid.UUID, int]:
 
         if not conversation_ids:
             return {}
+
+        visibility_conditions = []
+
+        for conversation_id in conversation_ids:
+            cleared_at = conversation_clear_timestamps.get(
+                conversation_id
+            )
+
+            condition = Message.conversation_id == conversation_id
+
+            if cleared_at is not None:
+                condition = and_(
+                    condition,
+                    Message.created_at > cleared_at,
+                )
+
+            visibility_conditions.append(condition)
 
         statement = (
             select(
@@ -133,7 +155,7 @@ class MessageReceiptRepository:
                 MessageReceipt.user_id == user_id,
                 MessageReceipt.read_at.is_(None),
                 Message.deleted_at.is_(None),
-                Message.conversation_id.in_(conversation_ids),
+                or_(*visibility_conditions),
             )
             .group_by(Message.conversation_id)
         )

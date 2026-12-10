@@ -171,6 +171,28 @@ class ConversationMemberRepository:
         )
 
         return result.scalar_one_or_none()
+
+    @staticmethod
+    async def set_mute_status(
+        db: AsyncSession,
+        *,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+        is_muted: bool,
+    ) -> ConversationMember | None:
+        membership = await ConversationMemberRepository.get_membership(
+            db,
+            conversation_id,
+            user_id,
+        )
+
+        if membership is None or membership.left_at is not None:
+            return None
+
+        membership.is_muted = is_muted
+        await db.flush()
+
+        return membership
     
     @staticmethod
     async def clear_conversation(
@@ -192,8 +214,58 @@ class ConversationMemberRepository:
         if membership is None:
             return None
         
-        membership.cleared_at = func.now()
-        
+        membership.cleared_at = func.statement_timestamp()
+    
         await db.flush()
         
         return membership
+    
+    @staticmethod
+    async def get_mute_statuses(
+        db: AsyncSession,
+        user_id: uuid.UUID,
+       conversation_ids: list[uuid.UUID],
+    ) -> dict[uuid.UUID, bool]:
+        if not conversation_ids:
+            return {}
+        
+        result = await db.execute(
+            select(
+                ConversationMember.conversation_id,
+                ConversationMember.is_muted
+            ).where(
+                ConversationMember.user_id == user_id,
+                ConversationMember.conversation_id.in_(conversation_ids),
+                ConversationMember.left_at.is_(None)
+            )
+        )
+        
+        return {
+            conversation_id: is_muted
+            for conversation_id, is_muted in result.all()
+        }
+        
+    @staticmethod
+    async def get_clear_timestamps(
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        conversation_ids: list[uuid.UUID],
+    ) -> dict[uuid.UUID, datetime | None]:
+        if not conversation_ids:
+            return {}
+
+        result = await db.execute(
+            select(
+                ConversationMember.conversation_id,
+                ConversationMember.cleared_at,
+            ).where(
+                ConversationMember.user_id == user_id,
+                ConversationMember.conversation_id.in_(conversation_ids),
+                ConversationMember.left_at.is_(None),
+            )
+        )
+
+        return {
+            conversation_id: cleared_at
+            for conversation_id, cleared_at in result.all()
+        }

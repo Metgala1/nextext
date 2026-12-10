@@ -2,12 +2,14 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     String,
     UniqueConstraint,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -63,6 +65,13 @@ class ConversationMember(Base):
     nullable=True,
     )
 
+    is_muted: Mapped[bool] = mapped_column(
+    Boolean,
+    default=False,
+    server_default=false(),
+    nullable=False,
+    )
+    
     __table_args__ = (
         UniqueConstraint(
             "conversation_id",

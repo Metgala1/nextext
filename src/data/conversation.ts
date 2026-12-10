@@ -20,6 +20,7 @@ type ConversationBase = {
   unread: number;
   isOnline: boolean;
   lastSeen: string | null;
+  isMuted?: boolean;
 };
 
 export type DirectConversation = ConversationBase & {

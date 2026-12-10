@@ -16,8 +16,6 @@ export type CreateDirectConversationRequest = {
   contact_user_id: string;
 };
 
-
-
 export type ConversationListResponse = {
   id: string;
   type: "direct" | "group";
@@ -37,6 +35,7 @@ export type ConversationListResponse = {
     created_at: string;
   } | null;
   unread_count: number;
+  is_muted: boolean;
 };
 
 export async function getConversations() {
@@ -55,7 +54,6 @@ export async function deleteConversation(conversationId: string) {
   });
 }
 
-
 export async function createOrGetDirectConversation(contactUserId: string) {
   return apiRequest<DirectConversationResponse>(
     "/api/v1/conversations/direct",
@@ -66,4 +64,25 @@ export async function createOrGetDirectConversation(contactUserId: string) {
       }),
     },
   );
+}
+
+export async function updateConversationMute(
+  conversationId: string,
+  isMuted: boolean,
+) {
+  return apiRequest<{ is_muted: boolean }>(
+    `/api/v1/conversations/${conversationId}/mute`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        is_muted: isMuted,
+      }),
+    },
+  );
+}
+
+export async function clearConversation(conversationId: string) {
+  return apiRequest<void>(`/api/v1/conversations/${conversationId}/clear`, {
+    method: "POST",
+  });
 }

@@ -31,6 +31,9 @@ class ConversationResponse(BaseModel):
 class DirectConversationCreate(BaseModel):
     contact_user_id: uuid.UUID
 
+class ConversationMuteUpdate(BaseModel):
+    is_muted: bool
+
 
 class ConversationParticipantResponse(BaseModel):
     id: uuid.UUID
@@ -57,5 +60,6 @@ class UserConversationResponse(BaseModel):
     participants: list[ConversationParticipantResponse]
     last_message: LastMessageResponse | None = None
     unread_count: int = 0
+    is_muted: bool = False
 
     model_config = ConfigDict(from_attributes=True)

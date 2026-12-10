@@ -7,6 +7,8 @@ from app.models.conversation_member import ConversationMember
 from app.models.user import User
 from app.repositories.conversation_repository import ConversationRepository
 
+from app.models.message import Message
+
 
 async def register_user(
     api_client,
@@ -1038,3 +1040,282 @@ async def test_get_active_member_ids_excludes_inactive_members(
 
     assert active_member_ids == [contact_user_id]
 
+
+async def test_conversation_mute_is_persisted_per_participant(
+    api_client,
+    db_session,
+):
+    # Alice creates a direct conversation with Bob.
+    alice = await register_and_login(
+        api_client,
+        "+237699200051",
+        "mute_api_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200052",
+        "mute_api_bob",
+    )
+
+    response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200052"},
+    )
+    assert response.status_code == 201
+
+    response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert response.status_code == 200
+
+    conversation_id = response.json()["id"]
+
+    # Alice mutes the conversation.
+    response = await api_client.patch(
+        f"/api/v1/conversations/{conversation_id}/mute",
+        json={"is_muted": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_muted"] is True
+
+    # Alice's conversation list and details reflect the change.
+    response = await api_client.get("/api/v1/conversations")
+    assert response.status_code == 200
+    assert response.json()[0]["is_muted"] is True
+
+    response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}",
+    )
+    assert response.status_code == 200
+    assert response.json()["is_muted"] is True
+
+    # Bob logs in. His preference must remain unmuted.
+    await login_user(api_client, "+237699200052")
+
+    response = await api_client.get("/api/v1/conversations")
+    assert response.status_code == 200
+    assert response.json()[0]["is_muted"] is False
+
+    # Bob can independently mute the same conversation.
+    response = await api_client.patch(
+        f"/api/v1/conversations/{conversation_id}/mute",
+        json={"is_muted": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_muted"] is True
+
+    # Verify both independent preferences in the database.
+    memberships = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+        )
+    )
+
+    mute_states = {
+        str(member.user_id): member.is_muted
+        for member in memberships.scalars().all()
+    }
+
+    assert mute_states[alice["id"]] is True
+    assert mute_states[bob["id"]] is True
+
+async def test_non_member_cannot_mute_conversation(api_client):
+    # Alice creates a conversation with Bob.
+    await register_and_login(
+        api_client,
+        "+237699200061",
+        "mute_private_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200062",
+        "mute_private_bob",
+    )
+
+    response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200062"},
+    )
+    assert response.status_code == 201
+
+    response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert response.status_code == 200
+
+    conversation_id = response.json()["id"]
+
+    # Charlie is not a participant.
+    await register_user(
+        api_client,
+        "+237699200063",
+        "mute_private_charlie",
+    )
+
+    await login_user(api_client, "+237699200063")
+
+    response = await api_client.patch(
+        f"/api/v1/conversations/{conversation_id}/mute",
+        json={"is_muted": True},
+    )
+
+    assert response.status_code == 404
+    
+
+async def test_clearing_conversation_only_clears_requesting_users_history(
+    api_client,
+    db_session,
+):
+    # 1. Alice registers and logs in.
+    await register_and_login(
+        api_client,
+        "+237699200050",
+        "clear_alice",
+    )
+
+    # 2. Bob registers.
+    bob = await register_user(
+        api_client,
+        "+237699200051",
+        "clear_bob",
+    )
+
+    # 3. Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200051"},
+    )
+
+    assert contact_response.status_code == 201
+
+    # 4. Alice creates a direct conversation with Bob.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    # 5. Alice sends a message.
+    message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This message should disappear for Alice."},
+    )
+
+    assert message_response.status_code == 201
+
+    message_id = message_response.json()["id"]
+
+    # 6. Verify the message exists in the database.
+    saved_message = await db_session.scalar(
+        select(Message).where(
+            Message.id == UUID(message_id)
+        )
+    )
+
+    assert saved_message is not None
+
+    # 7. Bob logs in and verifies he can see the message.
+    await login_user(api_client, "+237699200051")
+
+    bob_history = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages"
+    )
+
+    assert bob_history.status_code == 200
+
+    assert [
+        message["id"]
+        for message in bob_history.json()["messages"]
+    ] == [message_id]
+
+    # 8. Alice logs in and clears the conversation.
+    await login_user(api_client, "+237699200050")
+
+    clear_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/clear"
+    )
+
+    assert clear_response.status_code == 204
+
+    # 9. Alice should no longer see the old message.
+    alice_history = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages"
+    )
+
+    assert alice_history.status_code == 200
+    assert alice_history.json()["messages"] == []
+    
+    # Alice's conversation list must reflect the cleared history.
+    alice_conversations = await api_client.get(
+        "/api/v1/conversations",
+    )
+
+    assert alice_conversations.status_code == 200
+
+    alice_conversation = next(
+        conversation
+        for conversation in alice_conversations.json()
+        if conversation["id"] == conversation_id
+    )
+
+    assert alice_conversation["last_message"] is None
+    assert alice_conversation["unread_count"] == 0
+
+    # 10. Bob's history must remain unchanged.
+    await login_user(api_client, "+237699200051")
+
+    bob_history_after_clear = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages"
+    )
+
+    assert bob_history_after_clear.status_code == 200
+
+    assert [
+        message["id"]
+        for message in bob_history_after_clear.json()["messages"]
+    ] == [message_id]
+
+    # 11. The original message must still exist in the database.
+    saved_message_after_clear = await db_session.scalar(
+        select(Message).where(
+            Message.id == UUID(message_id)
+        )
+    )
+
+    assert saved_message_after_clear is not None
+    assert saved_message_after_clear.deleted_at is None
+    
+    # Bob sends a new message after Alice cleared the conversation.
+    new_message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "This is a new message after clearing."},
+    )
+
+    assert new_message_response.status_code == 201
+
+    new_message_id = new_message_response.json()["id"]
+
+    # Alice should see the new message, but not the old one.
+    await login_user(api_client, "+237699200050")
+
+    alice_new_history = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages",
+    )
+
+    assert alice_new_history.status_code == 200
+
+    alice_message_ids = [
+        message["id"]
+        for message in alice_new_history.json()["messages"]
+    ]
+
+    assert alice_message_ids == [new_message_id]

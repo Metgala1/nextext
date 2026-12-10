@@ -15,6 +15,12 @@ from app.services.conversation_service import (
     ContactRequiredError,
     ConversationService,
 )
+from app.schemas.conversation import (
+    ConversationMuteUpdate,
+    DirectConversationCreate,
+    DirectConversationResponse,
+    UserConversationResponse,
+)
 
 router = APIRouter(
     prefix="/conversations",
@@ -154,3 +160,32 @@ async def clear_user_conversation(
     await db.commit()
     
     return  Response(status_code=status.HTTP_204_NO_CONTENT)
+
+@router.patch(
+    "/{conversation_id}/mute",
+    response_model=ConversationMuteUpdate,
+    status_code=status.HTTP_200_OK,
+)
+async def update_conversation_mute(
+    conversation_id: uuid.UUID,
+    request: ConversationMuteUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    updated = await ConversationService.set_conversation_mute(
+        db,
+        conversation_id,
+        current_user.id,
+        request.is_muted,
+    )
+
+    if not updated:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation not found.",
+        )
+
+    await db.commit()
+
+    return {"is_muted": request.is_muted}

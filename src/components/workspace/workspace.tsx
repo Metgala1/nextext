@@ -18,7 +18,9 @@ import {
 import {
   createOrGetDirectConversation,
   getConversations,
-  deleteConversation
+  deleteConversation,
+  clearConversation as clearConversationRequest,
+  updateConversationMute,
 } from "@/lib/conversations-api";
 
 import {
@@ -190,6 +192,8 @@ const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(
   () => new Set(),
 );
 const [reconnectCount, setReconnectCount] = useState(0);
+const [messageHistoryRefreshCount, setMessageHistoryRefreshCount] =
+  useState(0);
 const [typingUsersByConversation, setTypingUsersByConversation] =
   useState<Record<string, string[]>>({});
 
@@ -340,12 +344,6 @@ selectedConversationIdRef.current = selectedConversationId;
     null,
   );
 
-  const [mutedConversationIds, setMutedConversationIds] = useState<string[]>(
-    [],
-  );
-  const [clearedConversationIds, setClearedConversationIds] = useState<
-    string[]
-  >([]);
   const [blockedConversationIds, setBlockedConversationIds] = useState<
     string[]
   >([]);
@@ -391,8 +389,7 @@ selectedConversationIdRef.current = selectedConversationId;
 );
 
 const messages =
-  selectedConversation &&
-  !clearedConversationIds.includes(selectedConversation.id)
+  selectedConversation
     ? (conversationMessages[selectedConversation.id] ?? []).map(
         (message) => {
           const isStarred = starredMessageIds.has(message.id);
@@ -1643,17 +1640,31 @@ async function handleReactToMessage(messageId: string, emoji: string) {
     setReplyingToMessage(message);
   }
 
-  function toggleMuteConversation() {
-    if (!selectedConversation) return;
-
-    const conversationId = selectedConversation.id;
-
-    setMutedConversationIds((current) =>
-      current.includes(conversationId)
-        ? current.filter((id) => id !== conversationId)
-        : [...current, conversationId],
-    );
+ async function toggleMuteConversation() {
+  if (!selectedConversation || selectedConversation.type !== "direct") {
+    return;
   }
+
+  const conversationId = selectedConversation.id;
+  const nextIsMuted = !(selectedConversation.isMuted ?? false);
+
+  try {
+    const response = await updateConversationMute(
+      conversationId,
+      nextIsMuted,
+    );
+
+    setConversations((current) =>
+      current.map((conversation) =>
+        conversation.id === conversationId
+          ? { ...conversation, isMuted: response.is_muted }
+          : conversation,
+      ),
+    );
+  } catch (error) {
+    console.error("Failed to update conversation mute status:", error);
+  }
+}
 
   function clearConversation() {
     setConfirmationAction("clear");
@@ -1692,11 +1703,54 @@ async function handleConfirmAction() {
   const conversationId = selectedConversation.id;
 
   if (confirmationAction === "clear") {
-    setClearedConversationIds((current) =>
-      current.includes(conversationId)
-        ? current
-        : [...current, conversationId],
-    );
+    try {
+      // 1. Clear this user's history on the backend.
+      await clearConversationRequest(conversationId);
+
+      // 2. Remove old messages from the local cache.
+      setConversationMessages((current) => ({
+        ...current,
+        [conversationId]: [],
+      }));
+
+      // 3. Reset the old pagination cursor.
+      setMessageCursors((current) => {
+        const updated = { ...current };
+        delete updated[conversationId];
+        return updated;
+      });
+
+      // 4. Reset older-message availability.
+      setMessageHasMore((current) => {
+        const updated = { ...current };
+        delete updated[conversationId];
+        return updated;
+      });
+
+      // 5. Reload message history from the backend.
+      setMessageHistoryRefreshCount((previous) => previous + 1);
+
+      // 5. Reset the sidebar preview and unread count.
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                lastMessage: "No messages yet",
+                unread: 0,
+              }
+            : conversation,
+        ),
+      );
+    } catch (error) {
+      window.alert(
+        error instanceof Error
+          ? error.message
+          : "Failed to clear conversation. Please try again.",
+      );
+
+      return;
+    }
   }
 
   if (confirmationAction === "block") {
@@ -2353,7 +2407,12 @@ useEffect(() => {
   return () => {
     isActive = false;
   };
-}, [selectedConversationId, currentUserId, reconnectCount]);
+}, [
+  selectedConversationId,
+  currentUserId,
+  reconnectCount,
+  messageHistoryRefreshCount,
+]);
 
 useEffect(() => {
   let reconnectPending =
@@ -3139,9 +3198,7 @@ return (
                   }}
                   onToggleMute={toggleMuteConversation}
                   onClearConversation={clearConversation}
-                  isMuted={mutedConversationIds.includes(
-                    selectedConversation.id,
-                  )}
+                  isMuted={selectedConversation.isMuted ?? false}
                   isBlocked={blockedConversationIds.includes(
                     selectedConversation.id,
                   )}
@@ -3150,7 +3207,7 @@ return (
                   onDeleteConversation={requestDeleteConversation}
                 />
 
-                {mutedConversationIds.includes(selectedConversation.id) && (
+                {selectedConversation.isMuted && (
                   <p className="border-b border-border px-6 py-2 text-xs text-text-secondary">
                     Notifications are muted for this conversation.
                   </p>

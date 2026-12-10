@@ -22,6 +22,7 @@ export type ApiConversation = {
     created_at: string;
   } | null;
   unread_count: number;
+  is_muted: boolean;
 };
 
 function getInitials(name: string): string {
@@ -86,6 +87,7 @@ export function mapApiConversationToUI(
     isOnline: false,
     lastSeen: null,
     participants,
+    isMuted: data.is_muted,
   };
 
   if (data.type === "direct") {

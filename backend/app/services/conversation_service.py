@@ -28,6 +28,7 @@ class ContactRequiredError(Exception):
 class ConversationCreationError(Exception):
     pass
 
+
 class BlockedUserError(Exception):
     pass
 
@@ -76,6 +77,7 @@ class ConversationService:
             requester.id,
             contact_user.id,
         )
+
         if is_blocked:
             raise BlockedUserError(
                 "This conversation is unavailable."
@@ -192,7 +194,57 @@ class ConversationService:
                     "has no membership record."
                 )
 
-    
+    @staticmethod
+    async def get_user_conversation(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> dict | None:
+        # 1. Verify that the user is an active participant.
+        conversation = await ConversationRepository.get_user_conversation(
+            db,
+            conversation_id,
+            user_id,
+        )
+
+        if conversation is None:
+            return None
+
+        # 2. Retrieve participants.
+        participant_rows = (
+            await ConversationMemberRepository
+            .get_participants_for_conversations(
+                db,
+                [conversation_id],
+                include_left=conversation.type == "direct",
+            )
+        )
+        
+        mute_statuses = await ConversationMemberRepository.get_mute_statuses(
+            db,
+            user_id=user_id,
+            conversation_ids=[conversation_id],
+        )
+
+        # 3. Return the structure expected by MessageService.
+        return {
+            "id": conversation.id,
+            "type": conversation.type,
+            "title": conversation.title,
+            "created_by_id": conversation.created_by_id,
+            "created_at": conversation.created_at,
+            "updated_at": conversation.updated_at,
+            "is_muted": mute_statuses.get(conversation_id, False),
+            "participants": [
+                {
+                    "id": row.id,
+                    "username": row.username,
+                    "display_name": row.display_name,
+                }
+                for row in participant_rows
+            ],
+        }
+
     @staticmethod
     async def get_user_conversations(
         db: AsyncSession,
@@ -217,20 +269,40 @@ class ConversationService:
             for conversation in conversations
         ]
 
-        # 4. Retrieve unread message counts for this user.
+        # 4. Retrieve this user's clear timestamps.
+        clear_timestamps = (
+            await ConversationMemberRepository.get_clear_timestamps(
+                db,
+                user_id,
+                conversation_ids,
+            )
+        )
+
+        # 5. Retrieve unread message counts for this user.
         unread_counts = (
-            await MessageReceiptRepository.get_unread_counts_for_conversations(
+            await MessageReceiptRepository
+            .get_unread_counts_for_conversations(
+                db,
+                user_id=user_id,
+                conversation_ids=conversation_ids,
+                conversation_clear_timestamps=clear_timestamps,
+            )
+        )
+
+        # 6. Retrieve mute settings for this user's active memberships.
+        mute_statuses = (
+            await ConversationMemberRepository.get_mute_statuses(
                 db,
                 user_id=user_id,
                 conversation_ids=conversation_ids,
             )
         )
 
-        # 5. Retrieve the latest non-deleted message for each conversation.
+        # 7. Retrieve the latest visible message for each conversation.
         latest_message_rows = (
             await MessageRepository.get_latest_for_conversations(
                 db,
-                conversation_ids,
+                clear_timestamps,
             )
         )
 
@@ -239,7 +311,7 @@ class ConversationService:
             for row in latest_message_rows
         }
 
-        # 6. Separate direct and group conversations.
+        # 8. Separate direct and group conversations.
         direct_ids = [
             conversation.id
             for conversation in conversations
@@ -252,7 +324,7 @@ class ConversationService:
             if conversation.type == "group"
         ]
 
-        # 7. Direct conversations retain the identities of former members.
+        # 9. Direct conversations retain the identities of former members.
         direct_rows = (
             await ConversationMemberRepository
             .get_participants_for_conversations(
@@ -262,7 +334,7 @@ class ConversationService:
             )
         )
 
-        # 8. Groups show only their currently active members.
+        # 10. Groups show only their currently active members.
         group_rows = (
             await ConversationMemberRepository
             .get_participants_for_conversations(
@@ -273,7 +345,7 @@ class ConversationService:
 
         participant_rows = direct_rows + group_rows
 
-        # 9. Group participants by conversation.
+        # 11. Group participants by conversation.
         participants_by_conversation = {
             conversation_id: []
             for conversation_id in conversation_ids
@@ -286,7 +358,7 @@ class ConversationService:
                 "display_name": row.display_name,
             })
 
-        # 10. Combine conversation records, participants,
+        # 12. Combine conversation records, participants,
         # latest messages, and unread counts.
         return [
             {
@@ -303,6 +375,10 @@ class ConversationService:
                     conversation.id,
                     0,
                 ),
+                "is_muted": mute_statuses.get(
+                    conversation.id,
+                    False,
+                ),
                 "last_message": (
                     {
                         "id": latest_message["id"],
@@ -312,63 +388,15 @@ class ConversationService:
                     }
                     if (
                         latest_message :=
-                        latest_messages_by_conversation.get(conversation.id)
+                        latest_messages_by_conversation.get(
+                            conversation.id
+                        )
                     )
                     else None
                 ),
             }
             for conversation in conversations
         ]
-
-    @staticmethod
-    async def get_user_conversation(
-        db: AsyncSession,
-        conversation_id: uuid.UUID,
-        user_id: uuid.UUID,
-    ) -> dict | None:
-
-        # 1. Find the conversation only if the requesting user is active.
-        conversation = (
-            await ConversationRepository.get_user_conversation(
-                db,
-                conversation_id,
-                user_id,
-            )
-        )
-
-        if conversation is None:
-            return None
-
-        # 2. Include former members for direct conversations only.
-        participant_rows = (
-            await ConversationMemberRepository
-            .get_participants_for_conversations(
-                db,
-                [conversation.id],
-                include_left=conversation.type == "direct",
-            )
-        )
-
-        # 3. Prepare participant data.
-        participants = [
-            {
-                "id": row.id,
-                "username": row.username,
-                "display_name": row.display_name,
-            }
-            for row in participant_rows
-        ]
-
-        # 4. Return the complete conversation.
-        return {
-            "id": conversation.id,
-            "type": conversation.type,
-            "title": conversation.title,
-            "created_by_id": conversation.created_by_id,
-            "created_at": conversation.created_at,
-            "updated_at": conversation.updated_at,
-            "participants": participants,
-        }
 
     @staticmethod
     async def delete_user_conversation(
@@ -393,12 +421,27 @@ class ConversationService:
             conversation_id,
             user_id,
         )
-    
-    
+
+    @staticmethod
+    async def set_conversation_mute(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+        is_muted: bool,
+    ) -> bool:
+        membership = await ConversationMemberRepository.set_mute_status(
+            db,
+            conversation_id=conversation_id,
+            user_id=user_id,
+            is_muted=is_muted,
+        )
+
+        return membership is not None
+
     @staticmethod
     async def clear_user_conversation(
         db: AsyncSession,
-        conversation_id: User,
+        conversation_id: uuid.UUID,
         user_id: uuid.UUID,
     ) -> bool:
 
