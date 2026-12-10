@@ -7,6 +7,7 @@ from app.db.database import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
 from app.schemas.conversation import (
+    ConversationMuteUpdate,
     DirectConversationCreate,
     DirectConversationResponse,
     UserConversationResponse,
@@ -14,12 +15,6 @@ from app.schemas.conversation import (
 from app.services.conversation_service import (
     ContactRequiredError,
     ConversationService,
-)
-from app.schemas.conversation import (
-    ConversationMuteUpdate,
-    DirectConversationCreate,
-    DirectConversationResponse,
-    UserConversationResponse,
 )
 
 router = APIRouter(

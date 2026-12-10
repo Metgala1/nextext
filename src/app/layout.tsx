@@ -3,6 +3,8 @@ import { Plus_Jakarta_Sans, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AuthProvider } from "@/contexts/auth-context";
+import { ErrorProvider } from "@/contexts/error-context";
+import ErrorNotifications from "@/components/error-notifications";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   variable: "--font-plus-jakarta-sans",
@@ -44,11 +46,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     />
   </head>
       <body className="min-h-full flex flex-col">
-        <AuthProvider>
-          <ThemeProvider>
-            {children}
-          </ThemeProvider>
-        </AuthProvider>
+        <ErrorProvider>
+          <AuthProvider>
+            <ThemeProvider>
+              <ErrorNotifications />
+              {children}
+            </ThemeProvider>
+          </AuthProvider>
+        </ErrorProvider>
       </body>
     </html>
   );

@@ -123,6 +123,14 @@ async def send_message(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error),
         ) from error
+    
+    except BlockedUserError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
 
     except Exception:
         await db.rollback()
@@ -387,8 +395,8 @@ async def forward_message(
         await db.rollback()
 
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Conversation not found.",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
         ) from error
 
     except ContactRequiredError as error:

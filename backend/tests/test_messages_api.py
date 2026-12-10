@@ -148,6 +148,81 @@ async def test_user_can_send_message(api_client, db_session, monkeypatch):
     assert payload["message"]["id"] == message_data["id"]
     assert payload["message"]["content"] == "Hey Bob! How are you?"
 
+
+async def test_blocked_user_cannot_send_message(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    broadcast_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        messages_api,
+        "broadcast_conversation_event",
+        broadcast_mock,
+    )
+
+    # Alice registers and becomes authenticated.
+    alice = await register_and_login(
+        api_client,
+        "+237699300011",
+        "blocked_alice",
+    )
+
+    # Bob registers.
+    bob = await register_user(
+        api_client,
+        "+237699300012",
+        "blocked_bob",
+    )
+
+    # Alice adds Bob as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300012"},
+    )
+    assert contact_response.status_code == 201
+
+    # Alice creates their direct conversation.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    # Alice blocks Bob.
+    block_response = await api_client.post(
+        "/api/v1/blocks",
+        json={"blocked_user_id": bob["id"]},
+    )
+    assert block_response.status_code == 201
+
+    # Bob logs in and attempts to send a message.
+    await login_user(api_client, "+237699300012")
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Hey Alice!"},
+    )
+
+    assert response.status_code == 403
+    assert "blocked" in response.json()["detail"].lower()
+
+    # The rejected message must not be broadcast.
+    broadcast_mock.assert_not_awaited()
+
+    # No message should have been persisted.
+    saved_message = await db_session.scalar(
+        select(Message).where(
+            Message.conversation_id == uuid.UUID(conversation_id),
+        )
+    )
+
+    assert saved_message is None
+
+
 async def test_message_succeeds_when_broadcast_fails(
     api_client,
     db_session,

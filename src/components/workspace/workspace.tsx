@@ -24,6 +24,12 @@ import {
 } from "@/lib/conversations-api";
 
 import {
+  getBlockedUsers,
+  blockUser,
+  unblockUser,
+} from "@/lib/blocks-api";
+
+import {
   sendMessage,
   getConversationMessages,
   editMessage,
@@ -344,9 +350,7 @@ selectedConversationIdRef.current = selectedConversationId;
     null,
   );
 
-  const [blockedConversationIds, setBlockedConversationIds] = useState<
-    string[]
-  >([]);
+const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1670,31 +1674,22 @@ async function handleReactToMessage(messageId: string, emoji: string) {
     setConfirmationAction("clear");
   }
 
-  function blockContact() {
-    if (!selectedConversation) return;
 
-    const confirmed = window.confirm(
-      `Block ${selectedConversation.name}? This is a UI demonstration and will not block them on a server.`,
-    );
-
-    if (!confirmed) return;
-
-    setBlockedConversationIds((current) =>
-      current.includes(selectedConversation.id)
-        ? current
-        : [...current, selectedConversation.id],
-    );
+function toggleBlockContact() {
+  if (!selectedConversation || selectedConversation.type !== "direct") {
+    return;
   }
 
-  function toggleBlockContact() {
-    if (!selectedConversation) return;
+  const otherParticipant = selectedConversation.participants.find(
+    (participant) => participant.id !== currentUserId,
+  );
 
-    const isCurrentlyBlocked = blockedConversationIds.includes(
-      selectedConversation.id,
-    );
+  if (!otherParticipant) return;
 
-    setConfirmationAction(isCurrentlyBlocked ? "unblock" : "block");
-  }
+  const isCurrentlyBlocked = blockedUserIds.includes(otherParticipant.id);
+
+  setConfirmationAction(isCurrentlyBlocked ? "unblock" : "block");
+}
 
  
 async function handleConfirmAction() {
@@ -1753,19 +1748,45 @@ async function handleConfirmAction() {
     }
   }
 
-  if (confirmationAction === "block") {
-    setBlockedConversationIds((current) =>
-      current.includes(conversationId)
-        ? current
-        : [...current, conversationId],
+  if (
+    confirmationAction === "block" ||
+    confirmationAction === "unblock"
+  ) {
+    if (selectedConversation.type !== "direct") return;
+
+    const otherParticipant = selectedConversation.participants.find(
+      (participant) => participant.id !== currentUserId,
     );
+
+    if (!otherParticipant) return;
+
+    try {
+      if (confirmationAction === "block") {
+        await blockUser(otherParticipant.id);
+
+        setBlockedUserIds((current) =>
+          current.includes(otherParticipant.id)
+            ? current
+            : [...current, otherParticipant.id],
+        );
+      } else {
+        await unblockUser(otherParticipant.id);
+
+        setBlockedUserIds((current) =>
+          current.filter((id) => id !== otherParticipant.id),
+        );
+      }
+    } catch (error) {
+      window.alert(
+        error instanceof Error
+          ? error.message
+          : "Failed to update block status. Please try again.",
+      );
+
+      return;
+    }
   }
 
-  if (confirmationAction === "unblock") {
-    setBlockedConversationIds((current) =>
-      current.filter((id) => id !== conversationId),
-    );
-  }
 
   if (confirmationAction === "delete") {
     if (selectedConversation.type !== "direct") return;
@@ -1904,12 +1925,23 @@ async function handleSendMessage(text: string): Promise<void> {
   }
 
   // The same message service handles both cases.
-  const savedMessage = await sendMessage(
-    conversationId,
-    text,
-    replyingToMessage?.id,
-  );
+  let savedMessage: Awaited<ReturnType<typeof sendMessage>>;
 
+  try {
+    savedMessage = await sendMessage(
+      conversationId,
+      text,
+      replyingToMessage?.id,
+    );
+  } catch (error) {
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Your message couldn't be sent. Please try again.",
+    );
+
+    return;
+  }
   // Convert the backend response into our frontend Message format.
   const newMessage: Message = {
     id: savedMessage.id,
@@ -2827,6 +2859,39 @@ useEffect(() => {
   }
 }, [routeConversationId, pathname]);
 
+useEffect(() => {
+  if (isLoading) return;
+
+  if (!isAuthenticated || !currentUserId) {
+    setBlockedUserIds([]);
+    return;
+  }
+
+  let isMounted = true;
+
+  async function loadBlockedUsers() {
+    try {
+      const response = await getBlockedUsers();
+
+      if (!isMounted) return;
+
+      setBlockedUserIds(
+        response.map((block) => block.blocked_user_id),
+      );
+    } catch (error) {
+      if (!isMounted) return;
+
+      console.error("Failed to load blocked users:", error);
+    }
+  }
+
+  void loadBlockedUsers();
+
+  return () => {
+    isMounted = false;
+  };
+}, [isLoading, isAuthenticated, currentUserId]);
+
 
 
 if (isLoading || !isAuthenticated || !minDelayDone) {
@@ -2869,7 +2934,7 @@ return (
           confirmationAction === "clear"
             ? `This will remove the displayed messages with ${selectedConversation?.name}. This demo action does not permanently delete server data.`
             : confirmationAction === "block"
-              ? `Are you sure you want to block ${selectedConversation?.name}? This is currently a frontend demonstration.`
+              ? `Are you sure you want to block ${selectedConversation?.name}? They will no longer be able to exchange messages with you.`
               : confirmationAction === "unblock"
                 ? `Are you sure you want to unblock ${selectedConversation?.name}?`
                 : `This will remove ${selectedConversation?.name} from your conversation list. You will leave this conversation, but the other participant's copy will remain.`
@@ -3199,9 +3264,11 @@ return (
                   onToggleMute={toggleMuteConversation}
                   onClearConversation={clearConversation}
                   isMuted={selectedConversation.isMuted ?? false}
-                  isBlocked={blockedConversationIds.includes(
-                    selectedConversation.id,
-                  )}
+                  isBlocked={
+                    selectedDirectParticipant
+                      ? blockedUserIds.includes(selectedDirectParticipant.id)
+                      : false
+                  }
                   onToggleBlock={toggleBlockContact}
                   onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
                   onDeleteConversation={requestDeleteConversation}
@@ -3213,9 +3280,10 @@ return (
                   </p>
                 )}
 
-                {blockedConversationIds.includes(selectedConversation.id) && (
+                {selectedDirectParticipant &&
+                  blockedUserIds.includes(selectedDirectParticipant.id) && (
                   <p className="border-b border-border px-6 py-2 text-xs text-red-500">
-                    This contact is blocked in this demo.
+                    You have blocked this contact. Messaging is disabled.
                   </p>
                 )}
 
@@ -3329,7 +3397,13 @@ return (
                 contactName={selectedConversation.name}
                 onSend={handleSendMessage}
                 onTypingChange={handleTypingChange}
-                disabled={!selectedConversation || isMessagesLoading}
+                disabled={
+                  !selectedConversation ||
+                  isMessagesLoading ||
+                  (selectedDirectParticipant
+                    ? blockedUserIds.includes(selectedDirectParticipant.id)
+                    : false)
+                }
                 replyingTo={replyingToMessage}
                 onCancelReply={() => setReplyingToMessage(null)}
               />

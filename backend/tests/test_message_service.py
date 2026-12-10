@@ -1781,7 +1781,7 @@ async def test_users_cannot_message_each_other_when_either_has_blocked(
     await db_session.flush()
 
     # Alice cannot send a message to Bob.
-    with pytest.raises(ConversationAccessError):
+    with pytest.raises(BlockedUserError):
         await MessageService.send_message(
             db_session,
             conversation_id=conversation_id,
@@ -1802,7 +1802,7 @@ async def test_users_cannot_message_each_other_when_either_has_blocked(
     await db_session.flush()
 
     # Alice still cannot send a message to Bob.
-    with pytest.raises(ConversationAccessError):
+    with pytest.raises(BlockedUserError):
         await MessageService.send_message(
             db_session,
             conversation_id=conversation_id,

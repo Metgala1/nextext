@@ -1,5 +1,5 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-
+import { publishApiError } from "./api-error-events";
 type ApiErrorResponse = {
   detail?: string;
 };
@@ -35,10 +35,16 @@ export async function apiRequest<T>(
   if (!response.ok) {
     const errorData: ApiErrorResponse = await response.json().catch(() => ({}));
 
-    throw new ApiError(
-      errorData.detail ?? "Something went wrong.",
-      response.status,
-    );
+    const message = errorData.detail ?? "Something went wrong.";
+
+    publishApiError({
+      message,
+      status: response.status,
+      endpoint,
+      method: requestOptions.method ?? "GET",
+    });
+
+    throw new ApiError(message, response.status);
   }
 
   if (response.status === 204) {

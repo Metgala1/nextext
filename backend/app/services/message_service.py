@@ -35,7 +35,7 @@ from app.schemas.message import (
     MessageReactionSummary,
     MessageResponse,
 )
-from app.services.conversation_service import ConversationService
+from app.services.conversation_service import BlockedUserError, ConversationService
 from app.utils.message_cursor import (
     MessageCursor,
     decode_cursor,
@@ -111,8 +111,8 @@ class MessageService:
             )
 
             if is_blocked:
-                raise ConversationAccessError(
-                    "Conversation not found."
+                raise BlockedUserError(
+                    "You cannot send messages because one of you has blocked the other."
                 )
 
         elif conversation.type == "group":

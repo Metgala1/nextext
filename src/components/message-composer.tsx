@@ -1,3 +1,4 @@
+
 import {
   Send,
   Paperclip,
@@ -32,108 +33,122 @@ export default function MessageComposer({
   editingMessage,
   onSaveEdit,
   onCancelEdit,
-  onTypingChange
+  onTypingChange,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState("");
+
   const inputRef = useRef<HTMLInputElement>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTypingRef = useRef(false);
 
   const stopTyping = useCallback(() => {
-  if (typingTimerRef.current) {
-    clearTimeout(typingTimerRef.current);
-    typingTimerRef.current = null;
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+
+    if (isTypingRef.current) {
+      isTypingRef.current = false;
+      onTypingChange(false);
+    }
+  }, [onTypingChange]);
+
+  function handleDraftChange(value: string) {
+    if (disabled) return;
+
+    setDraft(value);
+
+    if (editingMessage) return;
+
+    if (!value.trim()) {
+      stopTyping();
+      return;
+    }
+
+    if (!isTypingRef.current) {
+      isTypingRef.current = true;
+      onTypingChange(true);
+    }
+
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+    }
+
+    typingTimerRef.current = setTimeout(stopTyping, 2000);
   }
 
-  if (isTypingRef.current) {
-    isTypingRef.current = false;
-    onTypingChange(false);
-  }
-}, [onTypingChange]);
-
-
-function handleDraftChange(value: string) {
-  setDraft(value);
-
-  if (disabled || editingMessage) return;
-
-  if (!value.trim()) {
-    stopTyping();
-    return;
-  }
-
-  if (!isTypingRef.current) {
-    isTypingRef.current = true;
-    onTypingChange(true);
-  }
-
-  if (typingTimerRef.current) {
-    clearTimeout(typingTimerRef.current);
-  }
-
-  typingTimerRef.current = setTimeout(stopTyping, 2000);
-}
-
-  // Jump straight to typing when a reply is started.
+  // Focus the input when starting a reply.
   useEffect(() => {
-    if (replyingTo) {
+    if (replyingTo && !disabled) {
       inputRef.current?.focus();
     }
-  }, [replyingTo]);
+  }, [replyingTo, disabled]);
 
-  // Load the message text into the input when editing starts.
+  // Load the message text when editing starts.
   useEffect(() => {
     if (editingMessage) {
       setDraft(editingMessage.text);
-      inputRef.current?.focus();
+
+      if (!disabled) {
+        inputRef.current?.focus();
+      }
     }
-  }, [editingMessage]);
+  }, [editingMessage, disabled]);
 
-async function handleSend() {
-  const trimmedMessage = draft.trim();
+  async function handleSend() {
+    if (disabled) return;
 
-  if (!trimmedMessage) return;
+    const trimmedMessage = draft.trim();
 
-  if (editingMessage) {
-    onSaveEdit(editingMessage.id, trimmedMessage);
-    setDraft("");
-    return;
+    if (!trimmedMessage) return;
+
+    if (editingMessage) {
+      onSaveEdit(editingMessage.id, trimmedMessage);
+      setDraft("");
+      return;
+    }
+
+    try {
+      await onSend(trimmedMessage);
+      setDraft("");
+    } catch (error) {
+      console.error("Failed to send message:", error);
+    }
   }
 
-  try {
-    await onSend(trimmedMessage);
-    setDraft("");
-  } catch (error) {
-    console.error("Failed to send message:", error);
-  }
-}
-
-  // Cancelling an edit also clears the text that was loaded into the input.
   function handleCancelEdit() {
     setDraft("");
     onCancelEdit();
   }
 
+  // Stop typing notifications when disabled or when the component unmounts.
   useEffect(() => {
-  if (disabled) {
-    stopTyping();
+    if (disabled) {
+      stopTyping();
     }
 
     return () => stopTyping();
   }, [disabled, stopTyping]);
 
+  const disabledControlClass =
+    "disabled:cursor-not-allowed disabled:opacity-50";
+
   return (
     <form
       className="flex shrink-0 flex-col gap-2 border-t border-border p-3"
-      onSubmit={(event) => event.preventDefault()}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleSend();
+      }}
     >
-      {/* Editing banner sits above the input row */}
+      {/* Editing banner */}
       {editingMessage && (
         <div className="mb-2 flex items-center justify-between rounded-lg border border-border bg-surface-elevated px-3 py-2">
           <div className="flex flex-col">
             <span className="text-sm font-medium text-foreground">
               Editing message
             </span>
+
             <span className="text-xs text-text-secondary">
               Make your changes and save them.
             </span>
@@ -149,14 +164,15 @@ async function handleSend() {
         </div>
       )}
 
-      {/* Reply preview sits above the input row, not inside the label */}
+      {/* Reply preview */}
       {replyingTo && (
         <div className="flex items-center gap-3 rounded-default border border-border bg-surface-elevated p-3">
           <div className="h-10 w-1 shrink-0 rounded-full bg-accent" />
 
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-accent">
-              Replying to {replyingTo.sender === "me" ? "yourself" : contactName}
+              Replying to{" "}
+              {replyingTo.sender === "me" ? "yourself" : contactName}
             </p>
 
             <p className="truncate text-sm text-text-secondary">
@@ -177,11 +193,13 @@ async function handleSend() {
 
       <div className="flex items-end gap-2">
         <div className="flex min-w-0 flex-1 items-end gap-2">
+          {/* Attachment and utility controls */}
           <div className="flex items-center gap-1 pb-1">
             <button
               type="button"
               aria-label="Attach a file"
-              className="flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+              disabled={disabled}
+              className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
             >
               <Paperclip size={19} strokeWidth={1.8} />
             </button>
@@ -189,7 +207,8 @@ async function handleSend() {
             <button
               type="button"
               aria-label="Add an image"
-              className="flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+              disabled={disabled}
+              className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
             >
               <ImageIcon size={19} strokeWidth={1.8} />
             </button>
@@ -197,45 +216,48 @@ async function handleSend() {
             <button
               type="button"
               aria-label="Add an emoji"
-              className="flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+              disabled={disabled}
+              className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
             >
               <Smile size={19} strokeWidth={1.8} />
             </button>
           </div>
 
+          {/* Message input */}
           <label className="flex min-h-12 min-w-0 flex-1 items-center rounded-default border border-border bg-surface px-4 focus-within:border-accent">
             <span className="sr-only">Write a message</span>
+
             <input
               ref={inputRef}
               type="text"
-              placeholder="Write a message..."
-              className="w-full min-w-0 bg-transparent py-3 text-sm text-foreground outline-none placeholder:text-text-secondary"
+              placeholder={
+                disabled
+                  ? "Messaging is disabled"
+                  : "Write a message..."
+              }
+              className="w-full min-w-0 bg-transparent py-3 text-sm text-foreground outline-none placeholder:text-text-secondary disabled:cursor-not-allowed"
               value={draft}
               onChange={(event) => handleDraftChange(event.target.value)}
               disabled={disabled}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  handleSend();
-                }
-              }}
             />
           </label>
 
+          {/* Voice message control */}
           <button
             type="button"
             aria-label="Record a voice message"
-            className="mb-1 flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+            disabled={disabled}
+            className={`mb-1 flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
           >
             <Mic size={19} strokeWidth={1.8} />
           </button>
         </div>
 
+        {/* Send or save */}
         <button
           type="submit"
-          disabled={disabled}
+          disabled={disabled || !draft.trim()}
           className="flex size-12 shrink-0 items-center justify-center rounded-default bg-accent text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-          onClick={handleSend}
           aria-label={editingMessage ? "Save changes" : "Send message"}
         >
           {editingMessage ? <Save size={18} /> : <Send size={18} />}
