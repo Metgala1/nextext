@@ -1267,7 +1267,9 @@ async function handleSaveEdit(
             ? {
                 ...message,
                 text: updatedMessage.content ?? newText,
-                editedAt: updatedMessage.updated_at,
+                ...(updatedMessage.edited_at
+                ? { editedAt: updatedMessage.edited_at }
+                : {}),
               }
             : message,
         ),
@@ -1451,6 +1453,7 @@ async function handleForwardMessage(
           ...savedMessage,
           delivered_at: null,
           read_at: null,
+          edited_at: null,
           reactions: [],
         },
         currentUserId,

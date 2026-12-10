@@ -46,8 +46,8 @@ class Message(Base):
     )
 
     content: Mapped[str | None] = mapped_column(
-    Text,
-    nullable=True,
+        Text,
+        nullable=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -62,27 +62,32 @@ class Message(Base):
         onupdate=func.now(),
         nullable=False,
     )
-    
+
+    edited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     reply_to_message_id: Mapped[uuid.UUID | None] = mapped_column(
-    Uuid(as_uuid=True),
-    ForeignKey(
-        "messages.id",
-        ondelete="SET NULL",
-    ),
-    nullable=True,
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "messages.id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
     )
-    
+
     is_forwarded: Mapped[bool] = mapped_column(
-    Boolean,
-    default=False,
-    server_default=false(),
-    nullable=False,
+        Boolean,
+        default=False,
+        server_default=false(),
+        nullable=False,
     )
-    
+
     reply_to_message: Mapped[Message | None] = relationship(
-    "Message",
-    remote_side="Message.id",
-    foreign_keys=[reply_to_message_id],
+        "Message",
+        remote_side="Message.id",
+        foreign_keys=[reply_to_message_id],
     )
 
     deleted_at: Mapped[datetime | None] = mapped_column(

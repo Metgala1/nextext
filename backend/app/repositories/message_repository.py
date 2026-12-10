@@ -1,3 +1,4 @@
+
 import uuid
 from datetime import UTC, datetime
 
@@ -23,31 +24,31 @@ class MessageRepository:
         is_forwarded: bool = False,
     ) -> Message:
         message = Message(
-        conversation_id=conversation_id,
-        sender_id=sender_id,
-        content=content,
-        reply_to_message_id=reply_to_message_id,
-        is_forwarded=is_forwarded,
-        created_at=func.statement_timestamp(),
-    )
+            conversation_id=conversation_id,
+            sender_id=sender_id,
+            content=content,
+            reply_to_message_id=reply_to_message_id,
+            is_forwarded=is_forwarded,
+            created_at=func.statement_timestamp(),
+        )
 
         db.add(message)
         await db.flush()
         await db.refresh(message)
 
         return message
-    
+
     @staticmethod
     async def get_by_id(
         db: AsyncSession,
         message_id: uuid.UUID,
     ) -> Message | None:
         return await db.get(Message, message_id)
-    
+
     @staticmethod
     async def get_by_id_for_update(
         db: AsyncSession,
-        message_id: uuid.UUID
+        message_id: uuid.UUID,
     ) -> Message | None:
         statement = (
             select(Message)
@@ -55,9 +56,9 @@ class MessageRepository:
             .with_for_update()
         )
         result = await db.execute(statement)
-        
+
         return result.scalar_one_or_none()
-    
+
     @staticmethod
     async def get_with_reply(
         db: AsyncSession,
@@ -81,6 +82,7 @@ class MessageRepository:
         content: str,
     ) -> Message:
         message.content = content
+        message.edited_at = func.statement_timestamp()
 
         await db.flush()
         await db.refresh(message)
@@ -99,8 +101,7 @@ class MessageRepository:
         await db.refresh(message)
 
         return message
-        
-   
+
     @staticmethod
     async def get_history(
         db: AsyncSession,
@@ -161,7 +162,6 @@ class MessageRepository:
 
         return list(result.all())
 
-    
     @staticmethod
     async def get_latest_for_conversations(
         db: AsyncSession,

@@ -1,3 +1,4 @@
+
 import uuid
 from datetime import datetime
 from typing import Literal
@@ -10,6 +11,7 @@ class MessageReactionSummary(BaseModel):
     emoji: str
 
     model_config = ConfigDict(from_attributes=True)
+
 
 class MessageCreate(BaseModel):
     conversation_id: uuid.UUID
@@ -45,13 +47,14 @@ class MessageResponse(BaseModel):
     reply_to_message: MessageReplyPreview | None = None
     created_at: datetime
     updated_at: datetime
+    edited_at: datetime | None
     deleted_at: datetime | None
     delivered_at: datetime | None = None
     read_at: datetime | None = None
     reactions: list[MessageReactionSummary] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
-    
+
 
 class MessageSendRequest(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
@@ -63,13 +66,16 @@ class MessageSendRequest(BaseModel):
             raise ValueError("Message content cannot be empty.")
         return self
 
+
 class MessageForwardRequest(BaseModel):
     destination_user_id: uuid.UUID
+
 
 class MessageHistoryResponse(BaseModel):
     messages: list[MessageResponse]
     next_cursor: str | None = None
     has_more: bool
+
 
 class MessageReplyPreview(BaseModel):
     id: uuid.UUID
@@ -86,9 +92,11 @@ class MessageReplyPreview(BaseModel):
 
         return self
 
+
 class StarredMessageResponse(BaseModel):
     starred_at: datetime
     message: MessageResponse
+
 
 class PinMessageRequest(BaseModel):
     scope: Literal["personal", "group"]

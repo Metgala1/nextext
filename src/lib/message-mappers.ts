@@ -46,9 +46,7 @@ export function mapApiMessageToUI(
         }
       : {}),
 
-    ...(apiMessage.updated_at !== apiMessage.created_at
-      ? { editedAt: apiMessage.updated_at }
-      : {}),
+    ...(apiMessage.edited_at ? { editedAt: apiMessage.edited_at } : {}),
 
     ...(isMine ? { status: messageStatus } : {}),
   };

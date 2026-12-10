@@ -35,6 +35,7 @@ export type MessageResponse = {
   reply_to_message: MessageReplyPreview | null;
   created_at: string;
   updated_at: string;
+  edited_at: string | null;
   deleted_at: string | null;
   delivered_at: string | null;
   read_at: string | null;
