@@ -56,6 +56,98 @@ class ConversationMemberRepository:
         return True
     
     
+    @staticmethod
+    async def mark_group_as_left(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> bool:
+        result = await db.execute(
+            select(ConversationMember).where(
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.user_id == user_id,
+                ConversationMember.left_at.is_(None),
+            )
+        )
+
+        membership = result.scalar_one_or_none()
+
+        if membership is None:
+            return False
+
+        departure_time = func.statement_timestamp()
+
+        membership.left_at = departure_time
+        membership.cleared_at = departure_time
+
+        await db.flush()
+
+        return True
+    
+    @staticmethod
+    async def get_oldest_active_member(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        *,
+        exclude_user_id: uuid.UUID,
+    ) -> ConversationMember | None:
+        result = await db.execute(
+            select(ConversationMember)
+            .where(
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.left_at.is_(None),
+                ConversationMember.user_id != exclude_user_id,
+            )
+            .order_by(
+                ConversationMember.joined_at.asc(),
+                ConversationMember.id.asc(),
+            )
+            .limit(1)
+        )
+
+        return result.scalar_one_or_none()
+    
+    @staticmethod
+    async def has_other_active_admin(
+        db: AsyncSession,
+        conversation_id: uuid.UUID,
+        *,
+        exclude_user_id: uuid.UUID,
+    ) -> bool:
+        result = await db.execute(
+            select(ConversationMember.id)
+            .where(
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.user_id != exclude_user_id,
+                ConversationMember.role == "admin",
+                ConversationMember.left_at.is_(None),
+            )
+            .limit(1)
+        )
+
+        return result.scalar_one_or_none() is not None
+    
+    @staticmethod
+    async def promote_to_admin(
+        db: AsyncSession,
+        membership: ConversationMember,
+        promoted_by_id: uuid.UUID | None = None,
+    ) -> None:
+        membership.role = "admin"
+        membership.promoted_by_id = promoted_by_id
+
+        await db.flush()
+        
+    @staticmethod
+    async def demote_to_member(
+        db: AsyncSession,
+        membership: ConversationMember,
+    ) -> None:
+        membership.role = "member"
+        membership.promoted_by_id = None
+
+        await db.flush()
+        
    
     @staticmethod
     async def restore_membership(
@@ -75,14 +167,19 @@ class ConversationMemberRepository:
         if membership is None:
             return False
 
-        # Restore membership if the participant previously left.
+        # Do nothing if the participant is already active.
         if membership.left_at is None:
             return True
 
+        # Restore the participant as a regular member.
+        # A current admin must explicitly promote them again.
         membership.left_at = None
+        membership.role = "member"
+        
+        membership.promoted_by_id = None
+        membership.cleared_at = func.statement_timestamp()
 
-        # Do not reset cleared_at.
-        # It must continue hiding messages from before the clear operation.
+        # Rejoining starts a fresh visible message history.
 
         await db.flush()
 
@@ -136,6 +233,7 @@ class ConversationMemberRepository:
                 User.id,
                 User.username,
                 User.display_name,
+                ConversationMember.role,
             )
             .join(
                 User,

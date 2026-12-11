@@ -21,6 +21,7 @@ class ConversationResponse(BaseModel):
     id: uuid.UUID
     type: str
     title: str | None
+    description: str | None = None
     created_by_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -39,6 +40,7 @@ class ConversationParticipantResponse(BaseModel):
     id: uuid.UUID
     username: str
     display_name: str | None
+    role: Literal["admin", "member"] = "member"
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -54,6 +56,7 @@ class UserConversationResponse(BaseModel):
     id: uuid.UUID
     type: Literal["direct", "group"]
     title: str | None
+    description: str | None = None
     created_by_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -63,3 +66,28 @@ class UserConversationResponse(BaseModel):
     is_muted: bool = False
 
     model_config = ConfigDict(from_attributes=True)
+    
+class GroupConversationCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=40)
+    description: str | None = Field(default=None, max_length=120)
+    participant_ids: list[uuid.UUID] = Field(min_length=1)
+
+class GroupConversationUpdate(BaseModel):
+    title: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=40,
+    )
+    description: str | None = Field(
+        default=None,
+        max_length=120,
+    )
+
+class GroupMembersAddRequest(BaseModel):
+    user_ids: list[uuid.UUID] = Field(min_length=1)
+
+
+class GroupMembersAddResponse(BaseModel):
+    added_user_ids: list[uuid.UUID]
+    restored_user_ids: list[uuid.UUID]
+    skipped_user_ids: list[uuid.UUID]

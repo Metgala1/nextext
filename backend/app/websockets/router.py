@@ -16,8 +16,10 @@ from app.models.user import User
 from app.repositories.contact_repository import ContactRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
-from app.services.message_service import (
+from app.services.conversation_authorization_service import (
     ConversationAccessError,
+)
+from app.services.message_service import (
     InvalidMessageError,
     MessageNotFoundError,
     MessageService,

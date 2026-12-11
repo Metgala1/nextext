@@ -35,6 +35,10 @@ from app.schemas.message import (
     MessageReactionSummary,
     MessageResponse,
 )
+from app.services.conversation_authorization_service import (
+    ConversationAccessError,
+    ConversationAuthorizationService,
+)
 from app.services.conversation_service import BlockedUserError, ConversationService
 from app.utils.message_cursor import (
     MessageCursor,
@@ -43,7 +47,7 @@ from app.utils.message_cursor import (
 )
 
 
-class ConversationAccessError(Exception):
+class GroupCreationError(Exception):
     pass
 
 
@@ -118,18 +122,11 @@ class MessageService:
         elif conversation.type == "group":
 
             # Former group members cannot automatically rejoin.
-            active_membership = (
-                await ConversationRepository.get_user_conversation(
-                    db,
-                    conversation_id,
-                    sender.id,
-                )
+            await ConversationAuthorizationService.require_active_membership(
+                db,
+                conversation_id=conversation_id,
+                user_id=sender.id,
             )
-
-            if active_membership is None:
-                raise ConversationAccessError(
-                    "Conversation not found."
-                )
 
         else:
             raise ConversationAccessError(

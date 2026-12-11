@@ -23,12 +23,14 @@ from app.schemas.message_reaction import (
     MessageReactionCreate,
     MessageReactionResponse,
 )
+from app.services.conversation_authorization_service import (
+    ConversationAccessError,
+)
 from app.services.conversation_service import (
     BlockedUserError,
     ContactRequiredError,
 )
 from app.services.message_service import (
-    ConversationAccessError,
     InvalidMessageError,
     MessageNotFoundError,
     MessageOwnershipError,

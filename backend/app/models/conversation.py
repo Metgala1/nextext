@@ -35,6 +35,11 @@ class Conversation(Base):
         String(100),
         nullable=True,
     )
+    
+    description: Mapped[str | None] = mapped_column(
+        String(120),
+        nullable=True,
+    )
 
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),

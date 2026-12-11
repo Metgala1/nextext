@@ -3674,3 +3674,146 @@ async def test_clearing_conversation_only_affects_current_user(
         message["content"]
         for message in alice_history.json()["messages"]
     ] == ["This is a new message."]
+
+
+async def test_departed_group_member_cannot_send_or_retrieve_group_messages(
+    api_client,
+):
+    alice = await register_and_login(
+        api_client,
+        "+237699300401",
+        "group_access_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300402",
+        "group_access_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300402"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Group Access Test",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    # Bob leaves the group.
+    await login_user(api_client, "+237699300402")
+
+    leave_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave",
+    )
+    assert leave_response.status_code == 204
+
+    # Bob cannot send messages after leaving.
+    send_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "I'm still here!"},
+    )
+    assert send_response.status_code == 404
+
+    # Bob cannot retrieve group history after leaving.
+    history_response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages",
+    )
+    assert history_response.status_code == 404
+
+
+async def test_rejoining_group_starts_fresh_message_history(
+    api_client,
+):
+    alice = await register_and_login(
+        api_client,
+        "+237699300403",
+        "group_history_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300404",
+        "group_history_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300404"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Group History Test",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    # Alice sends a message before Bob leaves.
+    before_leave_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Message before departure"},
+    )
+    assert before_leave_response.status_code == 201
+
+    # Bob leaves.
+    await login_user(api_client, "+237699300404")
+
+    leave_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave",
+    )
+    assert leave_response.status_code == 204
+
+    # Alice sends a message while Bob is away.
+    await login_user(api_client, "+237699300403")
+
+    during_absence_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Message during absence"},
+    )
+    assert during_absence_response.status_code == 201
+
+    # Alice adds Bob back to the group.
+    restore_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members",
+        json={"user_ids": [bob["id"]]},
+    )
+    assert restore_response.status_code == 200
+
+    assert restore_response.json()["restored_user_ids"] == [
+        bob["id"]
+    ]
+
+    # Alice sends a message after Bob rejoins.
+    after_rejoin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Message after rejoining"},
+    )
+    assert after_rejoin_response.status_code == 201
+
+    # Bob logs in and retrieves the group history.
+    await login_user(api_client, "+237699300404")
+
+    history_response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages",
+    )
+    assert history_response.status_code == 200
+
+    messages = history_response.json()["messages"]
+
+    assert [
+        message["content"] for message in messages
+    ] == ["Message after rejoining"]

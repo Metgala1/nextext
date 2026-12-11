@@ -1,4 +1,4 @@
-
+from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -8,7 +8,7 @@ from app.models.user import User
 from app.repositories.conversation_repository import ConversationRepository
 
 from app.models.message import Message
-
+from app.models.conversation import Conversation
 
 async def register_user(
     api_client,
@@ -1319,3 +1319,2115 @@ async def test_clearing_conversation_only_clears_requesting_users_history(
     ]
 
     assert alice_message_ids == [new_message_id]
+    
+async def test_create_group_conversation(
+    api_client,
+    db_session,
+):
+    # 1. Register Alice and authenticate her.
+    alice = await register_and_login(
+        api_client,
+        "+237699200100",
+        "group_alice",
+    )
+
+    # 2. Register Bob and Charlie.
+    bob = await register_user(
+        api_client,
+        "+237699200101",
+        "group_bob",
+    )
+
+    charlie = await register_user(
+        api_client,
+        "+237699200102",
+        "group_charlie",
+    )
+
+    # 3. Alice adds Bob and Charlie as contacts.
+    for phone_number in (
+        "+237699200101",
+        "+237699200102",
+    ):
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+
+        assert contact_response.status_code == 201
+
+    # 4. Alice creates the group.
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "description": "Our development team",
+            "participant_ids": [
+                bob["id"],
+                charlie["id"],
+            ],
+        },
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    # 5. Verify the group details.
+    assert data["type"] == "group"
+    assert data["title"] == "Engineering Team"
+    assert data["description"] == "Our development team"
+    assert data["created_by_id"] == alice["id"]
+
+    # 6. Verify participant identities and roles.
+    participants = {
+        participant["id"]: participant["role"]
+        for participant in data["participants"]
+    }
+
+    assert participants == {
+        alice["id"]: "admin",
+        bob["id"]: "member",
+        charlie["id"]: "member",
+    }
+
+    # 7. Verify the group exists in the database.
+    conversation = await db_session.get(
+        Conversation,
+        data["id"],
+    )
+
+    assert conversation is not None
+    assert conversation.type == "group"
+
+    # 8. Verify all three memberships were persisted.
+    memberships = (
+        await db_session.scalars(
+            select(ConversationMember).where(
+                ConversationMember.conversation_id == data["id"],
+                ConversationMember.left_at.is_(None),
+            )
+        )
+    ).all()
+
+    assert len(memberships) == 3
+    
+async def test_create_group_rejects_non_contact(
+    api_client,
+    db_session,
+):
+    # 1. Register Alice and authenticate her.
+    await register_and_login(
+        api_client,
+        "+237699200110",
+        "group_noncontact_alice",
+    )
+
+    # 2. Register Bob, but do not add him as a contact.
+    bob = await register_user(
+        api_client,
+        "+237699200111",
+        "group_noncontact_bob",
+    )
+
+    # 3. Alice attempts to create a group with Bob.
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Unauthorized Group",
+            "participant_ids": [bob["id"]],
+        },
+    )
+
+    # 4. The service should reject the request.
+    assert response.status_code == 400
+
+    assert response.json()["detail"] == (
+    "All group participants must be active contacts."
+    )
+
+    # 5. Verify no group was created.
+    group_count = await db_session.scalar(
+        select(func.count())
+        .select_from(Conversation)
+        .where(Conversation.type == "group")
+    )
+
+    assert group_count == 0
+
+async def test_create_group_removes_duplicate_participants(
+    api_client,
+    db_session,
+):
+    alice = await register_and_login(
+        api_client,
+        "+237699200120",
+        "group_duplicate_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200121",
+        "group_duplicate_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200121"},
+    )
+
+    assert contact_response.status_code == 201
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Duplicate Test",
+            "participant_ids": [
+                bob["id"],
+                bob["id"],
+            ],
+        },
+    )
+    
+    print("STATUS:", response.status_code)
+    print("BODY:", response.json())
+
+    assert response.status_code == 201
+
+    participants = response.json()["participants"]
+
+    participant_ids = [
+        participant["id"]
+        for participant in participants
+    ]
+    print("STATUS:", response.status_code)
+    print("BODY:", response.json())
+
+    assert len(participant_ids) == 2
+    assert len(set(participant_ids)) == 2
+    assert alice["id"] in participant_ids
+    assert bob["id"] in participant_ids
+
+async def test_create_group_rejects_creator_as_participant(
+    api_client,
+    db_session,
+):
+    alice = await register_and_login(
+        api_client,
+        "+237699200130",
+        "group_self_alice",
+    )
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Self Inclusion Test",
+            "participant_ids": [alice["id"]],
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "You cannot add yourself as a group participant."
+    )
+
+    group_count = await db_session.scalar(
+        select(func.count())
+        .select_from(Conversation)
+        .where(
+            Conversation.type == "group",
+            Conversation.created_by_id == alice["id"],
+        )
+    )
+
+    assert group_count == 0
+
+async def test_create_group_rejects_empty_participant_list(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200140",
+        "group_empty_alice",
+    )
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Empty Group",
+            "participant_ids": [],
+        },
+    )
+
+    assert response.status_code == 422
+    
+
+async def test_create_group_rejects_whitespace_only_title(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200150",
+        "group_whitespace_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200151",
+        "group_whitespace_bob",
+    )
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "     ",
+            "participant_ids": [bob["id"]],
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "Group title cannot be empty."
+    )
+
+async def test_create_group_rejects_title_over_40_characters(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200160",
+        "group_long_title_alice",
+    )
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "A" * 41,
+            "participant_ids": [
+                "00000000-0000-0000-0000-000000000001"
+            ],
+        },
+    )
+
+    assert response.status_code == 422
+
+async def test_create_group_rejects_title_over_40_characters(
+    api_client,
+):
+    await register_and_login(
+        api_client,
+        "+237699200160",
+        "group_long_title_alice",
+    )
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "A" * 41,
+            "participant_ids": [
+                "00000000-0000-0000-0000-000000000001"
+            ],
+        },
+    )
+
+    assert response.status_code == 422
+
+async def test_create_group_accepts_40_character_title(
+    api_client,
+):
+    await register_and_login(
+        api_client,
+        "+237699200170",
+        "group_max_title_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200171",
+        "group_max_title_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200171"},
+    )
+
+    assert contact_response.status_code == 201
+
+    title = "A" * 40
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": title,
+            "participant_ids": [bob["id"]],
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["title"] == title
+    
+async def test_create_group_rejects_description_over_120_characters(
+    api_client,
+):
+    await register_and_login(
+        api_client,
+        "+237699200180",
+        "group_long_description_alice",
+    )
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Valid Group",
+            "description": "A" * 121,
+            "participant_ids": [
+                "00000000-0000-0000-0000-000000000001"
+            ],
+        },
+    )
+
+    assert response.status_code == 422
+
+async def test_create_group_accepts_120_character_description(
+    api_client,
+):
+    await register_and_login(
+        api_client,
+        "+237699200190",
+        "group_max_description_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200191",
+        "group_max_description_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200191"},
+    )
+
+    assert contact_response.status_code == 201
+
+    description = "A" * 120
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Valid Group",
+            "description": description,
+            "participant_ids": [bob["id"]],
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["description"] == description
+
+async def test_create_group_normalizes_whitespace_description(
+    api_client,
+):
+    await register_and_login(
+        api_client,
+        "+237699200200",
+        "group_blank_desc_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200201",
+        "group_blank_desc_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200201"},
+    )
+
+    assert contact_response.status_code == 201
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "description": "     ",
+            "participant_ids": [bob["id"]],
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["description"] is None
+
+async def test_create_group_without_description(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200210",
+        "group_no_desc_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200211",
+        "group_no_desc_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200211"},
+    )
+
+    assert contact_response.status_code == 201
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Backend Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["description"] is None
+
+async def test_create_group_trims_title_whitespace(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200220",
+        "group_trim_title_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200221",
+        "group_trim_title_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200221"},
+    )
+
+    assert contact_response.status_code == 201
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "   Engineering Team   ",
+            "participant_ids": [bob["id"]],
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["title"] == "Engineering Team"
+    
+
+async def test_create_group_trims_description_whitespace(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200230",
+        "group_trim_desc_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200231",
+        "group_trim_desc_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200231"},
+    )
+    assert contact_response.status_code == 201
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "description": "  Backend development  ",
+            "participant_ids": [bob["id"]],
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["description"] == "Backend development"
+
+
+async def test_create_group_rejects_missing_title(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200240",
+        "group_missing_title_alice",
+    )
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "participant_ids": [
+                "00000000-0000-0000-0000-000000000001"
+            ],
+        },
+    )
+
+    assert response.status_code == 422
+
+
+async def test_create_group_rejects_invalid_participant_uuid(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200250",
+        "group_invalid_uuid_alice",
+    )
+
+    response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": ["not-a-valid-uuid"],
+        },
+    )
+
+    assert response.status_code == 422
+    
+async def test_group_admin_can_update_title(api_client):
+    alice = await register_and_login(
+        api_client,
+        "+237699200260",
+        "edit_title_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200261",
+        "edit_title_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200261"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Old Team Name",
+            "description": "Engineering team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    response = await api_client.patch(
+        f"/api/v1/conversations/{conversation_id}",
+        json={"title": "New Team Name"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "New Team Name"
+    assert response.json()["description"] == "Engineering team"
+
+
+async def test_group_admin_can_update_description(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200270",
+        "edit_desc_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200271",
+        "edit_desc_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200271"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "description": "Old description",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    response = await api_client.patch(
+        f"/api/v1/conversations/{conversation_id}",
+        json={"description": "New description"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "Engineering Team"
+    assert response.json()["description"] == "New description"
+
+
+async def test_group_admin_can_update_title_and_description(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200280",
+        "edit_both_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200281",
+        "edit_both_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200281"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Old Team",
+            "description": "Old description",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    response = await api_client.patch(
+        f"/api/v1/conversations/{conversation_id}",
+        json={
+            "title": "New Team",
+            "description": "New description",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["title"] == "New Team"
+    assert response.json()["description"] == "New description"
+
+
+async def test_group_member_cannot_edit_group(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200290",
+        "edit_member_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200291",
+        "edit_member_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200291"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    await login_user(api_client, "+237699200291")
+
+    response = await api_client.patch(
+        f"/api/v1/conversations/{conversation_id}",
+        json={"title": "Unauthorized Update"},
+    )
+
+    assert response.status_code == 403
+
+
+async def test_non_member_cannot_edit_group(api_client):
+    await register_and_login(
+        api_client,
+        "+237699200300",
+        "edit_nonmember_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200301",
+        "edit_nonmember_bob",
+    )
+
+    charlie = await register_user(
+        api_client,
+        "+237699200302",
+        "edit_nonmember_charlie",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200301"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    await login_user(api_client, "+237699200302")
+
+    response = await api_client.patch(
+        f"/api/v1/conversations/{conversation_id}",
+        json={"title": "Unauthorized Update"},
+    )
+
+    assert response.status_code == 403
+
+
+async def test_group_member_can_leave_and_membership_is_cleared(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client,
+        "+237699200310",
+        "leave_member_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200311",
+        "leave_member_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200311"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    await login_user(api_client, "+237699200311")
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave",
+    )
+
+    assert response.status_code == 204
+
+    result = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == UUID(bob["id"]),
+        )
+    )
+    membership = result.scalar_one()
+
+    assert membership.left_at is not None
+    assert membership.cleared_at is not None
+    assert membership.left_at == membership.cleared_at
+
+
+async def test_non_member_cannot_leave_group(api_client, db_session):
+    await register_and_login(
+        api_client,
+        "+237699200320",
+        "leave_nonmember_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200321",
+        "leave_nonmember_bob",
+    )
+
+    await register_user(
+        api_client,
+        "+237699200322",
+        "leave_nonmember_charlie",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200321"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    await login_user(api_client, "+237699200322")
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave",
+    )
+
+    assert response.status_code == 403
+
+    conversation = await db_session.get(Conversation, conversation_id)
+    assert conversation is not None
+
+
+async def test_last_active_member_leaving_deletes_group(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client,
+        "+237699200330",
+        "leave_last_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200331",
+        "leave_last_bob",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200331"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Temporary Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    # Bob leaves first, leaving Alice as the only active member.
+    await login_user(api_client, "+237699200331")
+
+    bob_leave_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave",
+    )
+    assert bob_leave_response.status_code == 204
+
+    # Alice is now the final active participant.
+    await login_user(api_client, "+237699200330")
+
+    alice_leave_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave",
+    )
+    assert alice_leave_response.status_code == 204
+
+    conversation = await db_session.get(Conversation, conversation_id)
+    assert conversation is None
+
+
+async def test_leaving_admin_promotes_oldest_active_member(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client,
+        "+237699200340",
+        "leave_admin_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200341",
+        "leave_admin_bob",
+    )
+
+    charlie = await register_user(
+        api_client,
+        "+237699200342",
+        "leave_admin_charlie",
+    )
+
+    for phone_number in ["+237699200341", "+237699200342"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Admin Succession Team",
+            "participant_ids": [bob["id"], charlie["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+    
+    # Explicitly establish Bob as the oldest group member.
+    await db_session.execute(
+        update(ConversationMember)
+        .where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == UUID(bob["id"]),
+        )
+        .values(
+            joined_at=func.now() - timedelta(minutes=2),
+        )
+    )
+
+    # Charlie joined one minute after Bob.
+    await db_session.execute(
+        update(ConversationMember)
+        .where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == UUID(charlie["id"]),
+        )
+        .values(
+            joined_at=func.now() - timedelta(minutes=1),
+        )
+    )
+
+    await db_session.flush()
+
+    # Alice is the only admin, so her departure must promote Bob.
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave",
+    )
+    assert response.status_code == 204
+
+    result = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.left_at.is_(None),
+        )
+    )
+    memberships = result.scalars().all()
+
+    roles = {
+        str(membership.user_id): membership.role
+        for membership in memberships
+    }
+
+    assert roles[str(UUID(bob["id"]))] == "admin"
+    assert roles[str(UUID(charlie["id"]))] == "member"
+
+
+async def test_leaving_admin_does_not_promote_member_when_another_admin_exists(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client,
+        "+237699200350",
+        "leave_two_admins_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699200351",
+        "leave_two_admins_bob",
+    )
+
+    charlie = await register_user(
+        api_client,
+        "+237699200352",
+        "leave_two_admins_charlie",
+    )
+
+    for phone_number in ["+237699200351", "+237699200352"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Two Admins Team",
+            "participant_ids": [bob["id"], charlie["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    # Alice promotes Bob, giving the group two admins.
+    promote_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob['id']}/admin",
+    )
+    assert promote_response.status_code == 204
+
+    # Alice leaves. Bob should remain admin; Charlie should remain a member.
+    leave_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave",
+    )
+    assert leave_response.status_code == 204
+
+    result = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.left_at.is_(None),
+        )
+    )
+    memberships = result.scalars().all()
+
+    roles = {
+        str(membership.user_id): membership.role
+        for membership in memberships
+    }
+
+    assert roles[str(UUID(bob["id"]))] == "admin"
+    assert roles[str(UUID(charlie["id"]))] == "member"
+    
+
+async def test_add_group_members_deduplicates_user_ids(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client, "+237699200390", "add_duplicate_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200391", "add_duplicate_bob"
+    )
+
+    charlie = await register_user(
+        api_client, "+237699200392", "add_duplicate_charlie"
+    )
+
+    for phone in ["+237699200391", "+237699200392"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [charlie["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    # Bob is a contact but is not yet a group member.
+    # Submit his ID three times.
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members",
+        json={
+            "user_ids": [
+                bob["id"],
+                bob["id"],
+                bob["id"],
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+
+    bob_id = str(UUID(bob["id"]))
+
+    assert result["added_user_ids"] == [bob_id]
+    assert result["restored_user_ids"] == []
+    assert result["skipped_user_ids"] == []
+
+    query = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == UUID(bob["id"]),
+            ConversationMember.left_at.is_(None),
+        )
+    )
+
+    memberships = query.scalars().all()
+
+    assert len(memberships) == 1
+
+
+
+async def test_group_admin_can_add_contact(api_client, db_session):
+    await register_and_login(
+        api_client, "+237699200380", "add_contact_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200381", "add_contact_bob"
+    )
+    charlie = await register_user(
+        api_client, "+237699200382", "add_contact_charlie"
+    )
+
+    for phone in ["+237699200381", "+237699200382"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone},
+        )
+    assert contact_response.status_code == 201
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [charlie["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members",
+        json={"user_ids": [bob["id"]]},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+
+    assert result["added_user_ids"] == [str(UUID(bob["id"]))]
+    assert result["restored_user_ids"] == []
+    assert result["skipped_user_ids"] == []
+
+
+async def test_regular_group_member_cannot_add_members(
+    api_client,
+):
+    await register_and_login(
+        api_client, "+237699200383", "add_member_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200384", "add_member_bob"
+    )
+    charlie = await register_user(
+        api_client, "+237699200385", "add_member_charlie"
+    )
+    dave = await register_user(
+        api_client, "+237699200386", "add_member_dave"
+    )
+
+    for phone in ["+237699200384", "+237699200385"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"], charlie["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    # Switch to Bob, who is a regular group member.
+    await login_user(api_client, "+237699200384")
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members",
+        json={"user_ids": [dave["id"]]},
+    )
+
+    assert response.status_code == 403
+
+
+async def test_add_group_members_skips_non_contacts(
+    api_client,
+):
+    await register_and_login(
+        api_client, "+237699200387", "skip_contact_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200388", "skip_contact_bob"
+    )
+    charlie = await register_user(
+        api_client, "+237699200389", "skip_contact_charlie"
+    )
+    dave = await register_user(
+        api_client, "+237699200393", "skip_contact_dave"
+    )
+
+    for phone in ["+237699200388", "+237699200393"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone},
+        )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [dave["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members",
+        json={"user_ids": [bob["id"], charlie["id"]]},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+
+    assert result["added_user_ids"] == [str(UUID(bob["id"]))]
+    assert result["restored_user_ids"] == []
+    assert result["skipped_user_ids"] == [str(UUID(charlie["id"]))]
+
+
+async def test_add_group_members_restores_departed_member(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client, "+237699200394", "restore_member_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200395", "restore_member_bob"
+    )
+    charlie = await register_user(
+        api_client, "+237699200396", "restore_member_charlie"
+    )
+
+    for phone in ["+237699200395", "+237699200396"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"], charlie["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+    bob_id = UUID(bob["id"])
+
+    # Bob leaves the group.
+    await login_user(api_client, "+237699200395")
+
+    leave_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave"
+    )
+    assert leave_response.status_code == 204
+
+    # Alice adds Bob again.
+    await login_user(api_client, "+237699200394")
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members",
+        json={"user_ids": [str(bob_id)]},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+
+    assert result["added_user_ids"] == [str(bob_id)]
+    assert result["restored_user_ids"] == [str(bob_id)]
+    assert result["skipped_user_ids"] == []
+
+    query = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == bob_id,
+        )
+    )
+    membership = query.scalar_one()
+
+    assert membership.left_at is None
+    assert membership.role == "member"
+    assert membership.cleared_at is not None
+
+
+async def test_admin_cannot_remove_themselves(
+    api_client,
+    db_session,
+):
+    alice = await register_and_login(
+        api_client, "+237699200410", "remove_self_alice"
+    )
+
+    # Create a group with a real contact.
+    bob = await register_user(
+        api_client, "+237699200411", "remove_self_bob"
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200411"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    # Resolve Alice's ID from the group response.
+    alice_id = UUID(
+        next(
+            participant["id"]
+            for participant in create_response.json()["participants"]
+            if participant["role"] == "admin"
+        )
+    )
+
+    response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{alice_id}"
+    )
+
+    assert response.status_code == 403
+
+    query = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == alice_id,
+        )
+    )
+    membership = query.scalar_one()
+
+    assert membership.left_at is None
+    assert membership.role == "admin"
+
+
+async def test_group_admin_can_remove_regular_member(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client, "+237699200400", "remove_admin_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200401", "remove_admin_bob"
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200401"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+    bob_id = UUID(bob["id"])
+
+    response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{bob_id}"
+    )
+
+    assert response.status_code == 204
+
+    query = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == bob_id,
+        )
+    )
+    membership = query.scalar_one()
+
+    assert membership.left_at is not None
+    assert membership.cleared_at is not None
+
+
+async def test_regular_group_member_cannot_remove_someone(
+    api_client,
+):
+    await register_and_login(
+        api_client, "+237699200402", "remove_member_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200403", "remove_member_bob"
+    )
+    charlie = await register_user(
+        api_client, "+237699200404", "remove_member_charlie"
+    )
+
+    for phone in ["+237699200403", "+237699200404"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"], charlie["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    await login_user(api_client, "+237699200403")
+
+    response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{charlie['id']}"
+    )
+
+    assert response.status_code == 403
+
+
+async def test_regular_admin_cannot_remove_another_admin(
+    api_client,
+):
+    await register_and_login(
+        api_client, "+237699200405", "remove_admin_owner"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200406", "remove_admin_promoted"
+    )
+    charlie = await register_user(
+        api_client, "+237699200407", "remove_admin_target"
+    )
+
+    for phone in ["+237699200406", "+237699200407"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"], charlie["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    for user_id in [bob["id"], charlie["id"]]:
+        promote_response = await api_client.post(
+            f"/api/v1/conversations/{conversation_id}/members/{user_id}/admin"
+        )
+        assert promote_response.status_code == 204
+
+    await login_user(api_client, "+237699200406")
+
+    response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{charlie['id']}"
+    )
+
+    assert response.status_code == 403
+
+
+async def test_original_creator_can_remove_another_admin(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client, "+237699200408", "remove_creator_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200409", "remove_creator_bob"
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200409"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+    bob_id = UUID(bob["id"])
+
+    promote_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob_id}/admin"
+    )
+    assert promote_response.status_code == 204
+
+    response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{bob_id}"
+    )
+
+    assert response.status_code == 204
+
+    query = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == bob_id,
+        )
+    )
+    membership = query.scalar_one()
+
+    assert membership.left_at is not None
+    assert membership.cleared_at is not None
+
+
+async def test_group_admin_can_promote_regular_member(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client, "+237699200420", "promote_admin_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200421", "promote_admin_bob"
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200421"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+    bob_id = UUID(bob["id"])
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob_id}/admin"
+    )
+
+    assert response.status_code == 204
+
+    query = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == bob_id,
+        )
+    )
+    membership = query.scalar_one()
+
+    assert membership.role == "admin"
+
+
+async def test_regular_group_member_cannot_promote_someone(
+    api_client,
+):
+    await register_and_login(
+        api_client, "+237699200422", "promote_member_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200423", "promote_member_bob"
+    )
+    charlie = await register_user(
+        api_client, "+237699200424", "promote_member_charlie"
+    )
+
+    for phone in ["+237699200423", "+237699200424"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"], charlie["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    await login_user(api_client, "+237699200423")
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{charlie['id']}/admin"
+    )
+
+    assert response.status_code == 403
+
+
+async def test_admin_cannot_promote_another_admin(
+    api_client,
+):
+    await register_and_login(
+        api_client, "+237699200425", "promote_existing_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200426", "promote_existing_bob"
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200426"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+    bob_id = UUID(bob["id"])
+
+    first_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob_id}/admin"
+    )
+    assert first_response.status_code == 204
+
+    second_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob_id}/admin"
+    )
+
+    assert second_response.status_code == 403
+
+
+async def test_admin_cannot_promote_non_member(
+    api_client,
+):
+    await register_and_login(
+        api_client, "+237699200427", "promote_nonmember_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200428", "promote_nonmember_bob"
+    )
+    charlie = await register_user(
+        api_client, "+237699200429", "promote_nonmember_charlie"
+    )
+
+    for phone in ["+237699200428", "+237699200429"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{charlie['id']}/admin"
+    )
+
+    assert response.status_code == 403
+
+
+async def test_promotion_records_promoting_admin(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client, "+237699200430", "promotion_record_alice"
+    )
+
+    bob = await register_user(
+        api_client, "+237699200431", "promotion_record_bob"
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200431"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Engineering Team",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = UUID(create_response.json()["id"])
+    bob_id = UUID(bob["id"])
+
+    # The creator is the admin performing the promotion.
+    creator_id = UUID(create_response.json()["created_by_id"])
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob_id}/admin"
+    )
+
+    assert response.status_code == 204
+
+    query = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == conversation_id,
+            ConversationMember.user_id == bob_id,
+        )
+    )
+    membership = query.scalar_one()
+
+    assert membership.role == "admin"
+    assert membership.promoted_by_id == creator_id
+
+
+async def test_group_creator_can_demote_an_admin(api_client, db_session):
+    alice = await register_and_login(
+        api_client, "+237699200432", "alice_demote_creator"
+    )
+    bob = await register_user(
+        api_client, "+237699200433", "bob_demote_creator"
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200433"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Creator demotion",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    promote_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob['id']}/admin"
+    )
+    assert promote_response.status_code == 204
+
+    demote_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{bob['id']}/admin"
+    )
+
+    assert demote_response.status_code == 204
+
+
+async def test_admin_can_demote_member_they_promoted(api_client, db_session):
+    alice = await register_and_login(
+        api_client, "+237699200434", "alice_personal_demote"
+    )
+    bob = await register_user(
+        api_client, "+237699200435", "bob_personal_demote"
+    )
+    charlie = await register_user(
+        api_client, "+237699200436", "charlie_personal_demote"
+    )
+
+    for phone_number in ["+237699200435", "+237699200436"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Personal promoter",
+            "participant_ids": [bob["id"], charlie["id"]],
+        },
+    )
+    conversation_id = create_response.json()["id"]
+
+# Alice promotes Bob to admin.
+    promote_bob_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob['id']}/admin"
+    )
+    assert promote_bob_response.status_code == 204
+
+    # Bob is now an admin and can promote Charlie.
+    await login_user(api_client, "+237699200435")
+
+    promote_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{charlie['id']}/admin"
+    )
+    assert promote_response.status_code == 204
+
+    demote_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{charlie['id']}/admin"
+    )
+
+    assert demote_response.status_code == 204
+
+
+async def test_admin_cannot_demote_admin_they_did_not_promote(api_client):
+    alice = await register_and_login(
+        api_client, "+237699200437", "alice_unrelated_demote"
+    )
+    bob = await register_user(
+        api_client, "+237699200438", "bob_unrelated_demote"
+    )
+    dave = await register_user(
+        api_client, "+237699200439", "dave_unrelated_demote"
+    )
+
+    for phone_number in ["+237699200438", "+237699200439"]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Unrelated promoters",
+            "participant_ids": [bob["id"], dave["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    for user_id in [bob["id"], dave["id"]]:
+        promote_response = await api_client.post(
+            f"/api/v1/conversations/{conversation_id}/members/{user_id}/admin"
+        )
+        assert promote_response.status_code == 204
+
+    await login_user(api_client, "+237699200439")
+
+    demote_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{bob['id']}/admin"
+    )
+
+    assert demote_response.status_code == 403
+
+
+async def test_former_admin_cannot_demote_admin_they_promoted(api_client):
+    alice = await register_and_login(
+        api_client, "+237699200440", "alice_former_promoter"
+    )
+    bob = await register_user(
+        api_client, "+237699200441", "bob_former_promoter"
+    )
+    charlie = await register_user(
+        api_client, "+237699200442", "charlie_former_promoter"
+    )
+    dave = await register_user(
+        api_client, "+237699200443", "dave_former_promoter"
+    )
+
+    for phone_number in [
+        "+237699200441",
+        "+237699200442",
+        "+237699200443",
+    ]:
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Former promoter",
+            "participant_ids": [bob["id"], charlie["id"], dave["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    # Alice promotes Bob and Dave.
+    for user_id in [bob["id"], dave["id"]]:
+        promote_response = await api_client.post(
+            f"/api/v1/conversations/{conversation_id}/members/{user_id}/admin"
+        )
+        assert promote_response.status_code == 204
+
+    # Bob promotes Charlie.
+    await login_user(api_client, "+237699200441")
+
+    promote_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{charlie['id']}/admin"
+    )
+    assert promote_response.status_code == 204
+
+    # Bob leaves. Dave remains an active admin.
+    leave_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/leave"
+    )
+    assert leave_response.status_code == 204
+
+    await login_user(api_client, "+237699200443")
+
+    demote_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{charlie['id']}/admin"
+    )
+
+    assert demote_response.status_code == 403
+
+
+async def test_admin_cannot_demote_themselves(api_client):
+    alice = await register_and_login(
+        api_client, "+237699200444", "alice_self_demote"
+    )
+    bob = await register_user(
+        api_client, "+237699200445", "bob_self_demote"
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200445"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Self demotion",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    promote_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob['id']}/admin"
+    )
+    assert promote_response.status_code == 204
+
+    await login_user(api_client, "+237699200445")
+
+    demote_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{bob['id']}/admin"
+    )
+
+    assert demote_response.status_code == 403
+
+
+async def test_demoting_admin_clears_promoted_by_id(api_client, db_session):
+    alice = await register_and_login(
+        api_client, "+237699200446", "alice_clear_promoter"
+    )
+    bob = await register_user(
+        api_client, "+237699200447", "bob_clear_promoter"
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699200447"},
+    )
+    assert contact_response.status_code == 201
+
+    create_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Clear promotion record",
+            "participant_ids": [bob["id"]],
+        },
+    )
+    assert create_response.status_code == 201
+
+    conversation_id = create_response.json()["id"]
+
+    promote_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/members/{bob['id']}/admin"
+    )
+    assert promote_response.status_code == 204
+
+    demote_response = await api_client.delete(
+        f"/api/v1/conversations/{conversation_id}/members/{bob['id']}/admin"
+    )
+    assert demote_response.status_code == 204
+
+    result = await db_session.execute(
+        select(ConversationMember).where(
+            ConversationMember.conversation_id == UUID(conversation_id),
+            ConversationMember.user_id == UUID(bob["id"]),
+        )
+    )
+    membership = result.scalar_one()
+
+    assert membership.role == "member"
+    assert membership.promoted_by_id is None
