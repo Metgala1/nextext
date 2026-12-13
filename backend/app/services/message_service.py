@@ -734,11 +734,22 @@ class MessageService:
         if conversation is None:
             raise ConversationAccessError("Conversation not found.")
 
-        # 2. Retrieve only pins visible to this user.
+        # 2. Retrieve this user's membership and clear timestamp.
+        membership = await ConversationMemberRepository.get_membership(
+            db,
+            conversation_id,
+            sender.id,
+        )
+
+        cleared_at = membership.cleared_at if membership else None
+
+        # 3. Retrieve only pins visible to this user, hiding pinned
+        #    messages sent before or when they cleared the conversation.
         return await PinnedMessageRepository.get_visible_pins(
             db,
             conversation_id=conversation_id,
             user_id=sender.id,
+            cleared_at=cleared_at,
         )
     
     @staticmethod

@@ -1,5 +1,6 @@
 
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import and_, delete, func, or_, select, text
@@ -76,6 +77,7 @@ class PinnedMessageRepository:
         *,
         conversation_id: uuid.UUID,
         user_id: uuid.UUID,
+        cleared_at: datetime | None = None,
     ) -> list[tuple[PinnedMessage, Message]]:
 
         statement = (
@@ -95,8 +97,16 @@ class PinnedMessageRepository:
                     ),
                 ),
             )
-            .order_by(PinnedMessage.created_at.desc())
         )
+
+        # Hide pinned messages sent before or when this user
+        # cleared the conversation.
+        if cleared_at is not None:
+            statement = statement.where(
+                Message.created_at > cleared_at
+            )
+
+        statement = statement.order_by(PinnedMessage.created_at.desc())
 
         result = await db.execute(statement)
 
