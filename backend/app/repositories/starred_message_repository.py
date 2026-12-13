@@ -1,7 +1,7 @@
 
 import uuid
 
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -100,6 +100,12 @@ class StarredMessageRepository:
             .where(
                 StarredMessage.user_id == user_id,
                 Message.deleted_at.is_(None),
+                # Hide messages sent before or when this user cleared
+                # the conversation. No clear point means show everything.
+                or_(
+                    ConversationMember.cleared_at.is_(None),
+                    Message.created_at > ConversationMember.cleared_at,
+                ),
             )
             .options(
                 selectinload(Message.reply_to_message),

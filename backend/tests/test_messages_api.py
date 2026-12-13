@@ -2112,6 +2112,117 @@ async def test_leaving_conversation_hides_only_own_starred_messages(api_client):
     assert bob_list_response.json()[0]["message"]["id"] == message_id
 
 
+async def test_clearing_conversation_hides_older_starred_messages_for_that_member_only(
+    api_client,
+    db_session,
+):
+    alice_phone = "+237699300413"
+    bob_phone = "+237699300414"
+
+    alice = await register_and_login(
+        api_client,
+        alice_phone,
+        "clear_star_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "clear_star_bob",
+    )
+
+    alice_id = uuid.UUID(alice["id"])
+    bob_id = uuid.UUID(bob["id"])
+
+    group = Conversation(
+        type="group",
+        title="Clear Star Test",
+        created_by_id=alice_id,
+    )
+
+    db_session.add(group)
+    await db_session.flush()
+
+    db_session.add_all([
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=alice_id,
+            role="admin",
+        ),
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=bob_id,
+            role="member",
+        ),
+    ])
+
+    await db_session.flush()
+
+    conversation_id = str(group.id)
+
+    # Alice sends a message and stars it.
+    old_message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Old message both members star"},
+    )
+    assert old_message_response.status_code == 201
+
+    old_message_id = old_message_response.json()["id"]
+
+    alice_star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{old_message_id}/star",
+    )
+    assert alice_star_response.status_code == 201
+
+    # Bob stars the same message.
+    await login_user(api_client, bob_phone)
+
+    bob_star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{old_message_id}/star",
+    )
+    assert bob_star_response.status_code == 201
+
+    # Bob clears the conversation.
+    clear_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/clear",
+    )
+    assert clear_response.status_code == 204
+
+    # Bob's starred list no longer has the old message.
+    bob_starred = await api_client.get("/api/v1/messages/starred")
+    assert bob_starred.status_code == 200
+    assert bob_starred.json() == []
+
+    # Alice still has the old message starred.
+    await login_user(api_client, alice_phone)
+
+    alice_starred = await api_client.get("/api/v1/messages/starred")
+    assert alice_starred.status_code == 200
+    assert len(alice_starred.json()) == 1
+    assert alice_starred.json()[0]["message"]["id"] == old_message_id
+
+    # Alice sends a new message after Bob's clear.
+    new_message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "New message after the clear"},
+    )
+    assert new_message_response.status_code == 201
+
+    new_message_id = new_message_response.json()["id"]
+
+    # Bob stars the new message, and it appears in his list.
+    await login_user(api_client, bob_phone)
+
+    new_star_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{new_message_id}/star",
+    )
+    assert new_star_response.status_code == 201
+
+    bob_starred_after = await api_client.get("/api/v1/messages/starred")
+    assert bob_starred_after.status_code == 200
+    assert len(bob_starred_after.json()) == 1
+    assert bob_starred_after.json()[0]["message"]["id"] == new_message_id
+
 async def test_personal_pin_replaces_previous_pin(api_client):
     await register_and_login(
         api_client,
@@ -2671,6 +2782,120 @@ async def test_group_admin_shared_pin_is_visible_to_members(
     assert len(bob_pins.json()) == 1
     assert bob_pins.json()[0]["scope"] == "group"
     assert bob_pins.json()[0]["message"]["id"] == message_id
+    
+
+async def test_clearing_conversation_hides_older_pins_for_that_member_only(
+    api_client,
+    db_session,
+):
+    alice_phone = "+237699300411"
+    bob_phone = "+237699300412"
+
+    alice = await register_and_login(
+        api_client,
+        alice_phone,
+        "clear_pin_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        bob_phone,
+        "clear_pin_bob",
+    )
+
+    alice_id = uuid.UUID(alice["id"])
+    bob_id = uuid.UUID(bob["id"])
+
+    group = Conversation(
+        type="group",
+        title="Clear Pin Test",
+        created_by_id=alice_id,
+    )
+
+    db_session.add(group)
+    await db_session.flush()
+
+    db_session.add_all([
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=alice_id,
+            role="admin",
+        ),
+        ConversationMember(
+            conversation_id=group.id,
+            user_id=bob_id,
+            role="member",
+        ),
+    ])
+
+    await db_session.flush()
+
+    conversation_id = str(group.id)
+
+    # Alice sends a message and pins it for the whole group.
+    old_message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "Old announcement"},
+    )
+    assert old_message_response.status_code == 201
+
+    old_message_id = old_message_response.json()["id"]
+
+    old_pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{old_message_id}/pin",
+        json={"scope": "group"},
+    )
+    assert old_pin_response.status_code == 201
+
+    # Bob clears the conversation.
+    await login_user(api_client, bob_phone)
+
+    clear_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/clear",
+    )
+    assert clear_response.status_code == 204
+
+    # Bob no longer sees the old pin.
+    bob_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert bob_pins.status_code == 200
+    assert bob_pins.json() == []
+
+    # Alice still sees the old pin.
+    await login_user(api_client, alice_phone)
+
+    alice_pins = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert alice_pins.status_code == 200
+    assert len(alice_pins.json()) == 1
+    assert alice_pins.json()[0]["message"]["id"] == old_message_id
+
+    # Alice sends and pins a new message after Bob's clear.
+    new_message_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={"content": "New announcement"},
+    )
+    assert new_message_response.status_code == 201
+
+    new_message_id = new_message_response.json()["id"]
+
+    new_pin_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/{new_message_id}/pin",
+        json={"scope": "group"},
+    )
+    assert new_pin_response.status_code == 201
+
+    # Bob sees the pin made after his clear.
+    await login_user(api_client, bob_phone)
+
+    bob_pins_after = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/pins"
+    )
+    assert bob_pins_after.status_code == 200
+    assert len(bob_pins_after.json()) == 1
+    assert bob_pins_after.json()[0]["message"]["id"] == new_message_id
 
 async def test_regular_group_member_cannot_create_shared_pin(
     api_client,
