@@ -1,8 +1,48 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
 import { publishApiError } from "./api-error-events";
+
 type ApiErrorResponse = {
-  detail?: string;
+  detail?: unknown;
 };
+
+function getErrorMessage(detail: unknown): string {
+  if (typeof detail === "string") {
+    return detail;
+  }
+
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => {
+        if (
+          typeof item === "object" &&
+          item !== null &&
+          "msg" in item &&
+          typeof item.msg === "string"
+        ) {
+          return item.msg;
+        }
+
+        return null;
+      })
+      .filter((message): message is string => message !== null);
+
+    if (messages.length > 0) {
+      return messages.join(". ");
+    }
+  }
+
+  if (
+    typeof detail === "object" &&
+    detail !== null &&
+    "msg" in detail &&
+    typeof detail.msg === "string"
+  ) {
+    return detail.msg;
+  }
+
+  return "Something went wrong.";
+}
 
 export class ApiError extends Error {
   constructor(
@@ -35,7 +75,7 @@ export async function apiRequest<T>(
   if (!response.ok) {
     const errorData: ApiErrorResponse = await response.json().catch(() => ({}));
 
-    const message = errorData.detail ?? "Something went wrong.";
+    const message = getErrorMessage(errorData.detail);
 
     publishApiError({
       message,

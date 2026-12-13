@@ -108,10 +108,42 @@ export async function clearConversation(conversationId: string) {
   });
 }
 
-export async function leaveGroupConversation(
-  conversationId: string
-) {
+export async function leaveGroupConversation(conversationId: string) {
   return apiRequest<void>(`/api/v1/conversations/${conversationId}/leave`, {
     method: "POST",
   });
+}
+
+export type AddGroupMembersResponse = {
+  added_user_ids: string[];
+  restored_user_ids: string[];
+  skipped_user_ids: string[];
+};
+
+
+export async function addGroupMembers(
+  conversationId: string,
+  participantIds: string[],
+) {
+  return apiRequest<AddGroupMembersResponse>(
+    `/api/v1/conversations/${conversationId}/members`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        user_ids: participantIds,
+      }),
+    },
+  );
+}
+
+export async function makeAdmin(
+  conversationId: string,
+  user_id: string
+) {
+  return apiRequest<AddGroupMembersResponse>(
+    `/api/v1/conversations/${conversationId}/members/${user_id}/admin`,
+    {
+      method: "POST",
+    },
+  );
 }

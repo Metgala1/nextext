@@ -13,7 +13,6 @@ import { Search } from "lucide-react";
 import { useState } from "react";
 
 import type { ConversationParticipant } from "@/data/conversation";
-import { CURRENT_USER_ID } from "@/data/users";
 
 type GroupDetailsProps = {
   name: string;
@@ -32,6 +31,7 @@ type GroupDetailsProps = {
   onLeaveGroup: () => void;
   isMuted: boolean;
   onToggleMute: () => void;
+  currentUserId: string;
 };
 
 export default function GroupDetails({
@@ -51,10 +51,11 @@ export default function GroupDetails({
   onLeaveGroup,
   isMuted,
   onToggleMute,
+  currentUserId
 }: GroupDetailsProps) {
   const isCurrentUserAdmin = participants.some(
     (participant) =>
-      participant.id === CURRENT_USER_ID && participant.role === "admin",
+      participant.id === currentUserId && participant.role === "admin",
   );
 
   const [participantSearch, setParticipantSearch] = useState("");
@@ -94,7 +95,7 @@ export default function GroupDetails({
           )}
         </div>
 
-        {createdBy === CURRENT_USER_ID && (
+        {createdBy === currentUserId && (
           <button
             type="button"
             onClick={onEditPhoto}
@@ -106,7 +107,7 @@ export default function GroupDetails({
 
         <h3 className="text-base font-semibold">{name}</h3>
 
-        {createdBy === CURRENT_USER_ID && (
+        {createdBy === currentUserId && (
           <button
             type="button"
             onClick={onEditName}
@@ -144,7 +145,7 @@ export default function GroupDetails({
             Description
           </h3>
 
-          {createdBy === CURRENT_USER_ID && (
+          {createdBy === currentUserId && (
             <button
               type="button"
               onClick={onEditDescription}
@@ -228,8 +229,8 @@ export default function GroupDetails({
                 </span>
               )}
 
-              {createdBy === CURRENT_USER_ID &&
-                participant.id !== CURRENT_USER_ID &&
+              {createdBy === currentUserId &&
+                participant.id !== currentUserId &&
                 participant.role !== "admin" && (
                   <button
                     type="button"
@@ -241,7 +242,7 @@ export default function GroupDetails({
                 )}
 
               {isCurrentUserAdmin &&
-                participant.id !== CURRENT_USER_ID &&
+                participant.id !== currentUserId &&
                 participant.id !== createdBy && (
                   <button
                     type="button"
@@ -258,7 +259,7 @@ export default function GroupDetails({
         </div>
       </div>
 
-      {createdBy !== CURRENT_USER_ID && (
+      {createdBy !== currentUserId && (
         <div className="shrink-0 border-t border-border p-5">
           <button
             type="button"

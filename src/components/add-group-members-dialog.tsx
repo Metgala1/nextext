@@ -7,8 +7,13 @@ import type { ConversationParticipant } from "@/data/conversation";
 type AddGroupMembersDialogProps = {
   contacts: ConversationParticipant[];
   existingMemberIds: string[];
+  isAdding: boolean;
   onClose: () => void;
-  onAddMembers: (participantIds: string[]) => void;
+  onAddMembers: (
+    participantIds: string[],
+  ) => Promise<{
+    skipped_user_ids: string[];
+  }>;
 };
 
 export default function AddGroupMembersDialog({
@@ -16,8 +21,10 @@ export default function AddGroupMembersDialog({
   existingMemberIds,
   onClose,
   onAddMembers,
+  isAdding
 }: AddGroupMembersDialogProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   const availableContacts = contacts.filter(
     (contact) => !existingMemberIds.includes(contact.id)
@@ -31,16 +38,36 @@ export default function AddGroupMembersDialog({
     );
   }
 
-  function handleSubmit() {
-    if (selectedIds.length === 0) return;
+async function handleSubmit() {
+  if (selectedIds.length === 0 || isAdding) return;
 
-    onAddMembers(selectedIds);
+  setFeedback(null);
+
+  try {
+    const result = await onAddMembers(selectedIds);
+
+    if (result.skipped_user_ids.length > 0) {
+      setSelectedIds(result.skipped_user_ids);
+
+      setFeedback(
+        "Some members couldn't be added because they are no longer eligible contacts or are already group members.",
+      );
+
+      return;
+    }
+
+    onClose();
+  } catch {
+    setFeedback("Couldn't add members. Please try again.");
   }
+}
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      onClick={onClose}
+      onClick={() => {
+        if (!isAdding) onClose();
+      }}
     >
       <section
         role="dialog"
@@ -64,7 +91,10 @@ export default function AddGroupMembersDialog({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              if (!isAdding) onClose();
+            }}
+            disabled={isAdding}
             aria-label="Close dialog"
             className="rounded-lg px-3 py-2 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--elevated)]"
           >
@@ -84,6 +114,7 @@ export default function AddGroupMembersDialog({
                 >
                   <input
                     type="checkbox"
+                    disabled={isAdding}
                     checked={isSelected}
                     onChange={() => handleToggleContact(contact.id)}
                     className="h-4 w-4 accent-[#4BA6C6]"
@@ -110,6 +141,7 @@ export default function AddGroupMembersDialog({
           <button
             type="button"
             onClick={onClose}
+            disabled={isAdding}
             className="rounded-lg px-4 py-2 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--elevated)]"
           >
             Cancel
@@ -118,12 +150,20 @@ export default function AddGroupMembersDialog({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={selectedIds.length === 0}
+            disabled={selectedIds.length === 0 || isAdding}
             className="rounded-lg bg-[#4BA6C6] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Add {selectedIds.length > 0 ? selectedIds.length : ""} members
+            {isAdding ? "Adding members..." : `Add ${selectedIds.length} members`}
           </button>
         </div>
+        {feedback && (
+          <p
+            role="status"
+            className="mt-3 text-sm text-amber-500"
+          >
+            {feedback}
+          </p>
+        )}
       </section>
     </div>
   );

@@ -37,6 +37,7 @@ type ChatHeaderProps = {
   onStartVideoCall: () => void;
   onDeleteConversation: () => void;
   selectedConversationId: string | null
+  currentUserId: string
 };
 
 export default function ChatHeader({
@@ -63,7 +64,8 @@ export default function ChatHeader({
   onStartVideoCall,
   onStartVoiceCall,
   onDeleteConversation,
-  selectedConversationId
+  selectedConversationId,
+  currentUserId
 }: ChatHeaderProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -212,7 +214,6 @@ export default function ChatHeader({
                   setIsMenuOpen(false);
                   onViewPinnedMessages();
                 }}
-                conversationId={selectedConversationId}
               />
               </Suspense>
             ) : (

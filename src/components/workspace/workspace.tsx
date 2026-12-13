@@ -17,11 +17,15 @@ import {
 
 import {
   createOrGetDirectConversation,
-  createGroupConversationApi,
   getConversations,
   deleteConversation,
   clearConversation as clearConversationRequest,
   updateConversationMute,
+  createGroupConversationApi,
+  leaveGroupConversation,
+  addGroupMembers,
+  getConversationDetails,
+  makeAdmin
 } from "@/lib/conversations-api";
 
 
@@ -209,6 +213,7 @@ const typingTimeoutsRef = useRef<
   Map<string, ReturnType<typeof setTimeout>>
 >(new Map());
 
+
 const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
   >(null);
@@ -217,6 +222,7 @@ const selectedConversationIdRef = useRef<string | null>(
   selectedConversationId,
 );
 const [isCreatingGroup, setIsCreatingGroup] = useState(false);
+
 
 selectedConversationIdRef.current = selectedConversationId;
 
@@ -455,6 +461,7 @@ const messages =
     useState<ConversationParticipant | null>(null);
 
   const [isAddGroupMembersOpen, setIsAddGroupMembersOpen] = useState(false);
+  const [isAddingGroupMembers, setIsAddingGroupMembers] = useState(false);
 
   const [broadcastLists, setBroadcastLists] = useState<BroadcastList[]>([]);
   const [isCreateBroadcastOpen, setIsCreateBroadcastOpen] = useState(false);
@@ -1038,39 +1045,47 @@ const handleStatusReaction = useCallback(
     reader.readAsDataURL(photo);
   }
 
-  const handleLeaveGroup = () => {
-    if (!selectedConversation || selectedConversation.type !== "group") {
-      return;
-    }
+async function handleLeaveGroup() {
+  if (!selectedConversation || selectedConversation.type !== "group") {
+    return;
+  }
 
-    if (selectedConversation.createdBy === currentUserId) {
-      return;
-    }
+  const conversationId = selectedConversation.id;
 
-    setConversations((prev) =>
-      prev.map((conversation) =>
-        conversation.id === selectedConversation.id &&
-        conversation.type === "group"
-          ? {
-              ...conversation,
-              participants: conversation.participants.filter(
-                (participant) => participant.id !== currentUserId,
-              ),
-            }
-          : conversation,
-      ),
+  try {
+    // 1. Ask the backend to leave the group.
+    await leaveGroupConversation(conversationId);
+
+    // 2. Remove the group from the local conversation list.
+    setConversations((previous) =>
+      previous.filter((conversation) => conversation.id !== conversationId),
     );
 
-    const nextConversation = conversations.find(
-      (conversation) => conversation.id !== selectedConversation.id,
-    );
+    // 3. Remove cached messages for this group.
+    setConversationMessages((previous) => {
+      const updated = { ...previous };
+      delete updated[conversationId];
+      return updated;
+    });
 
+    // 4. Close the confirmation modal.
     setIsLeaveGroupConfirmationOpen(false);
 
+    // 5. Find another conversation to display.
+    const nextConversation = conversations.find(
+      (conversation) => conversation.id !== conversationId,
+    );
+
+    // 6. Navigate to another conversation or clear selection.
     if (nextConversation) {
       handleSelectConversation(nextConversation.id);
+    } else {
+      setSelectedConversationId(null);
     }
-  };
+  } catch (error) {
+    console.error("Failed to leave group:", error);
+  }
+}
 
   function handleRemoveGroupMember(participantId: string) {
     if (!selectedConversation || selectedConversation.type !== "group") {
@@ -1093,34 +1108,57 @@ const handleStatusReaction = useCallback(
     setMemberToRemove(participant);
   }
 
-  function handleAddGroupMembers(participantIds: string[]) {
-    if (!selectedConversation || selectedConversation.type !== "group") {
-      return;
-    }
+async function handleAddGroupMembers(
+  participantIds: string[],
+): Promise<{ skipped_user_ids: string[] }> {
+  if (
+    !selectedConversation ||
+    selectedConversation.type !== "group" ||
+    isAddingGroupMembers
+  ) {
+    return { skipped_user_ids: [] };
+  }
 
-    const newMembers = availableContactParticipants
-    .filter((contact) => participantIds.includes(contact.id))
-    .map((contact) => ({
-      ...contact,
-      role: "member" as const,
-    }));
+  const conversationId = selectedConversation.id;
 
-    if (newMembers.length === 0) return;
+  setIsAddingGroupMembers(true);
 
+  try {
+    // Add the selected contacts through the backend.
+    const result = await addGroupMembers(
+      conversationId,
+      participantIds,
+    );
+
+    // Fetch the authoritative updated conversation.
+    const updatedConversation =
+      await getConversationDetails(conversationId);
+
+    // Convert the API response into our frontend model.
+    const mappedConversation = mapApiConversationToUI(
+      updatedConversation,
+      currentUserId,
+    );
+
+    // Replace the old conversation with the updated version.
     setConversations((previous) =>
       previous.map((conversation) =>
-        conversation.id === selectedConversation.id &&
-        conversation.type === "group"
-          ? {
-              ...conversation,
-              participants: [...conversation.participants, ...newMembers],
-            }
+        conversation.id === conversationId
+          ? mappedConversation
           : conversation,
       ),
     );
 
     setIsAddGroupMembersOpen(false);
+
+    return { skipped_user_ids: result.skipped_user_ids };
+    } catch (error) {
+    console.error("Failed to add group members:", error);
+    throw error;
+  } finally {
+    setIsAddingGroupMembers(false);
   }
+}
 
   function handleSelectConversationType(type: "direct" | "group") {
     setIsNewConversationOpen(false);
@@ -2943,7 +2981,7 @@ return (
         }
         description={
           confirmationAction === "clear"
-            ? `This will remove the displayed messages with ${selectedConversation?.name}. This demo action does not permanently delete server data.`
+            ? `This will clear the messages in ${selectedConversation?.name} from your view only. Other participants keep their copy, and new messages will still appear.`
             : confirmationAction === "block"
               ? `Are you sure you want to block ${selectedConversation?.name}? They will no longer be able to exchange messages with you.`
               : confirmationAction === "unblock"
@@ -3284,6 +3322,7 @@ return (
                   onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
                   onDeleteConversation={requestDeleteConversation}
                   selectedConversationId={selectedConversationId}
+                  currentUserId={currentUserId}
                 />
 
                 {selectedConversation.isMuted && (
@@ -3517,6 +3556,7 @@ return (
                 participants={selectedConversationParticipants}
                 createdBy={selectedConversation.createdBy}
                 onClose={() => setIsContactDetailsOpen(false)}
+                currentUserId={currentUserId}
               />
             ) : (
               <ContactDetails
@@ -3602,6 +3642,7 @@ return (
           )}
           onClose={() => setIsAddGroupMembersOpen(false)}
           onAddMembers={handleAddGroupMembers}
+          isAdding={isAddingGroupMembers}
         />
       )}
 
