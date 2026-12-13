@@ -17,11 +17,14 @@ import {
 
 import {
   createOrGetDirectConversation,
+  createGroupConversationApi,
   getConversations,
   deleteConversation,
   clearConversation as clearConversationRequest,
   updateConversationMute,
 } from "@/lib/conversations-api";
+
+
 
 import {
   getBlockedUsers,
@@ -52,7 +55,6 @@ import { mapApiMessageToUI } from "@/lib/message-mappers";
 
 import {
   getDirectParticipants,
-  createGroupConversation,
   type Conversation,
   type ConversationParticipant,
 } from "@/data/conversation";
@@ -100,7 +102,7 @@ import StatusViewer from "@/components/status-viewer";
 import ChatHeader from "@/components/chat-header";
 import MessageList from "@/components/message-list";
 import MessageComposer from "@/components/message-composer";
-import ContactDetails from "@/components/contactDetails";
+import ContactDetails from "../contactDetails";
 import ConfirmationModal from "@/components/confirmation-modal";
 import MessageSearch from "@/components/message-search";
 import ForwardMessageDialog from "@/components/forward-message-dialog";
@@ -214,6 +216,7 @@ const [selectedConversationId, setSelectedConversationId] = useState<
 const selectedConversationIdRef = useRef<string | null>(
   selectedConversationId,
 );
+const [isCreatingGroup, setIsCreatingGroup] = useState(false);
 
 selectedConversationIdRef.current = selectedConversationId;
 
@@ -1153,29 +1156,27 @@ const handleStatusReaction = useCallback(
     setMemberToRemove(null);
   }
 
-  function handleCreateGroup(data: {
-    name: string;
-    description: string;
-    participantIds: string[];
-  }) {
-    const selectedContacts = availableContactParticipants.filter((contact) =>
-      data.participantIds.includes(contact.id),
+async function handleCreateGroup(data: {
+  name: string;
+  description: string;
+  participantIds: string[];
+}) {
+  if (isCreatingGroup) return;
+
+  setIsCreatingGroup(true);
+
+  try {
+    const response = await createGroupConversationApi({
+      title: data.name,
+      description: data.description,
+      participantIds: data.participantIds,
+    });
+
+    const newGroup = mapApiConversationToUI(
+      response,
+      currentUserId,
     );
 
-    const participants: ConversationParticipant[] = [
-      {
-        ...currentUser,
-        role: "admin",
-      },
-      ...selectedContacts,
-    ];
-
-    const newGroup = createGroupConversation({
-      name: data.name,
-      description: data.description || undefined,
-      participants,
-      createdBy: currentUserId,
-    });
     setConversations((previous) => [newGroup, ...previous]);
 
     setConversationMessages((previous) => ({
@@ -1186,7 +1187,14 @@ const handleStatusReaction = useCallback(
     setIsCreateGroupOpen(false);
     handleSelectConversation(newGroup.id);
     navigateToSection("Messages");
+  } catch (error) {
+    // apiRequest already publishes the server error
+    // through the existing Error Context.
+    console.error("Failed to create group:", error);
+  } finally {
+    setIsCreatingGroup(false);
   }
+}
 
 
 function handleSelectDirectContact(contactUserId: string) {
@@ -3275,6 +3283,7 @@ return (
                   onToggleBlock={toggleBlockContact}
                   onLeaveGroup={() => setIsLeaveGroupConfirmationOpen(true)}
                   onDeleteConversation={requestDeleteConversation}
+                  selectedConversationId={selectedConversationId}
                 />
 
                 {selectedConversation.isMuted && (
@@ -3524,6 +3533,7 @@ return (
           contacts={availableContactParticipants}
           onClose={() => setIsCreateGroupOpen(false)}
           onCreate={handleCreateGroup}
+          isCreating={isCreatingGroup}
         />
       )}
 

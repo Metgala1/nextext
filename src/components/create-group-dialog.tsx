@@ -8,13 +8,15 @@ type CreateGroupDialogProps = {
     name: string;
     description: string;
     participantIds: string[];
-  }) => void;
+  }) => Promise<void>;
+  isCreating: boolean;
 };
 
 export default function CreateGroupDialog({
   contacts,
   onClose,
   onCreate,
+  isCreating,
 }: CreateGroupDialogProps) {
   const [groupName, setGroupName] = useState("");
   const [groupDescription, setGroupDescription] = useState("");
@@ -172,15 +174,17 @@ export default function CreateGroupDialog({
             </button>
 
             <button
-              type="button"
-              onClick={handleCreateGroup}
-              disabled={
-                !groupName.trim() || selectedParticipantIds.length === 0
-              }
-              className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Create group
-            </button>
+            type="button"
+            onClick={handleCreateGroup}
+            disabled={
+              !groupName.trim() ||
+              selectedParticipantIds.length === 0 ||
+              isCreating
+            }
+            className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {isCreating ? "Creating..." : "Create group"}
+          </button>
           </div>
         </div>
       </div>

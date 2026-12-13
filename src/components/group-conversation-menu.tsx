@@ -11,6 +11,7 @@ import {
   Pin
 } from "lucide-react";
 
+
 type GroupConversationMenuProps = {
   onViewDetails: () => void;
   onSearch: () => void;
@@ -20,6 +21,7 @@ type GroupConversationMenuProps = {
   isMuted: boolean;
   isCreator: boolean;
   onViewPinnedMessages: () => void;
+  conversationId: string | null
 };
 
 export default function GroupConversationMenu({
@@ -30,8 +32,10 @@ export default function GroupConversationMenu({
   onLeaveGroup,
   isMuted,
   isCreator,
-  onViewPinnedMessages
+  onViewPinnedMessages,
+  conversationId
 }: GroupConversationMenuProps) {
+  const selectedId = conversationId ? conversationId : ''
   return (
     <div
       role="menu"
@@ -93,7 +97,9 @@ export default function GroupConversationMenu({
         <button
             type="button"
             role="menuitem"
-            onClick={onLeaveGroup}
+            onClick={async () => {
+              
+            }}
             className="flex w-full items-center gap-3 px-4 py-3 text-sm text-red-500 transition-colors hover:bg-red-500/10"
         >
             <LogOut size={17} />

@@ -2,28 +2,9 @@ import type {
   Conversation,
   ConversationParticipant,
 } from "@/data/conversation";
+import type { ConversationListResponse } from "@/lib/conversations-api";
 
-export type ApiConversation = {
-  id: string;
-  type: "direct" | "group";
-  title: string | null;
-  created_by_id: string | null;
-  created_at: string;
-  updated_at: string;
-  participants: {
-    id: string;
-    username: string;
-    display_name: string | null;
-  }[];
-  last_message: {
-    id: string;
-    sender_id: string | null;
-    content: string | null;
-    created_at: string;
-  } | null;
-  unread_count: number;
-  is_muted: boolean;
-};
+export type ApiConversation = ConversationListResponse;
 
 function getInitials(name: string): string {
   return name
@@ -46,6 +27,7 @@ export function mapApiConversationToUI(
         id: participant.id,
         name,
         initials: getInitials(name),
+        role: participant.role,
       };
     },
   );
@@ -57,7 +39,7 @@ export function mapApiConversationToUI(
   const name =
     data.type === "direct"
       ? (otherParticipant?.name ?? data.title ?? "Unknown contact")
-      : (data.title ?? "Group conversation");
+      : data.title?.trim() || "Group conversation";
 
   const latestMessage = data.last_message;
 
@@ -101,5 +83,6 @@ export function mapApiConversationToUI(
     ...base,
     type: "group",
     createdBy: data.created_by_id ?? "",
+    description: data.description ?? undefined,
   };
 }

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import ConversationMenu from "@/components/conversation-menu";
 import GroupConversationMenu from "@/components/group-conversation-menu";
+import { Suspense } from "react";
 
 import {
   Phone,
@@ -35,6 +36,7 @@ type ChatHeaderProps = {
   onStartVoiceCall: () => void;
   onStartVideoCall: () => void;
   onDeleteConversation: () => void;
+  selectedConversationId: string | null
 };
 
 export default function ChatHeader({
@@ -61,6 +63,7 @@ export default function ChatHeader({
   onStartVideoCall,
   onStartVoiceCall,
   onDeleteConversation,
+  selectedConversationId
 }: ChatHeaderProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -181,6 +184,7 @@ export default function ChatHeader({
 
           {isMenuOpen && (
             isGroup ? (
+              <Suspense>
               <GroupConversationMenu
                 isCreator={isGroupCreator}
                 onViewDetails={() => {
@@ -208,7 +212,9 @@ export default function ChatHeader({
                   setIsMenuOpen(false);
                   onViewPinnedMessages();
                 }}
+                conversationId={selectedConversationId}
               />
+              </Suspense>
             ) : (
               <ConversationMenu
                 onViewDetails={() => {

@@ -23,10 +23,12 @@ export type ConversationListResponse = {
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
+  description: string | null;
   participants: {
     id: string;
     username: string;
     display_name: string | null;
+    role: "admin" | "member";
   }[];
   last_message: {
     id: string;
@@ -66,6 +68,25 @@ export async function createOrGetDirectConversation(contactUserId: string) {
   );
 }
 
+export type CreateGroupConversationInput = {
+  title: string;
+  description: string;
+  participantIds: string[];
+};
+
+export async function createGroupConversationApi(
+  data: CreateGroupConversationInput,
+) {
+  return apiRequest<ConversationListResponse>("/api/v1/conversations/group", {
+    method: "POST",
+    body: JSON.stringify({
+      title: data.title,
+      description: data.description.trim() || null,
+      participant_ids: data.participantIds,
+    }),
+  });
+}
+
 export async function updateConversationMute(
   conversationId: string,
   isMuted: boolean,
@@ -83,6 +104,14 @@ export async function updateConversationMute(
 
 export async function clearConversation(conversationId: string) {
   return apiRequest<void>(`/api/v1/conversations/${conversationId}/clear`, {
+    method: "POST",
+  });
+}
+
+export async function leaveGroupConversation(
+  conversationId: string
+) {
+  return apiRequest<void>(`/api/v1/conversations/${conversationId}/leave`, {
     method: "POST",
   });
 }
