@@ -502,7 +502,8 @@ class ConversationService:
                 skipped_user_ids.append(user_id)
                 continue
 
-            # 9. Restore former members without resetting cleared_at.
+            # 9. Restore former members. restore_membership stamps a fresh
+            # cleared_at, so they do not see messages sent while away.
             if membership is not None:
                 restored = (
                     await ConversationMemberRepository.restore_membership(
@@ -518,12 +519,14 @@ class ConversationService:
 
                 continue
 
-            # 10. Create a new membership.
+            # 10. Create a new membership. A newly added member starts
+            #with a fresh history, like a returning member does.
             await ConversationMemberRepository.create(
                 db,
                 conversation_id=conversation_id,
                 user_id=user_id,
                 role="member",
+                start_fresh=True,
             )
 
             added_user_ids.append(user_id)

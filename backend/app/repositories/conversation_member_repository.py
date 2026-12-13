@@ -12,17 +12,23 @@ class ConversationMemberRepository:
 
     @staticmethod
     async def create(
-        db: AsyncSession,
-        *,
-        conversation_id: uuid.UUID,
-        user_id: uuid.UUID,
-        role: str = "member",
+    db: AsyncSession,
+    *,
+    conversation_id: uuid.UUID,
+    user_id: uuid.UUID,
+    role: str = "member",
+    start_fresh: bool = False,
     ) -> ConversationMember:
         member = ConversationMember(
             conversation_id=conversation_id,
             user_id=user_id,
             role=role,
         )
+
+        # A member who joins an existing group should not see
+        # messages sent before they joined.
+        if start_fresh:
+            member.cleared_at = func.statement_timestamp()
 
         db.add(member)
         await db.flush()

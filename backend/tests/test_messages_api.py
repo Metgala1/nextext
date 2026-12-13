@@ -3729,32 +3729,39 @@ async def test_departed_group_member_cannot_send_or_retrieve_group_messages(
     )
     assert history_response.status_code == 404
 
-
-async def test_rejoining_group_starts_fresh_message_history(
+async def test_new_group_member_starts_with_fresh_message_history(
     api_client,
 ):
     alice = await register_and_login(
         api_client,
-        "+237699300403",
-        "group_history_alice",
+        "+237699300405",
+        "new_member_alice",
     )
 
     bob = await register_user(
         api_client,
-        "+237699300404",
-        "group_history_bob",
+        "+237699300406",
+        "new_member_bob",
     )
 
-    contact_response = await api_client.post(
-        "/api/v1/contacts",
-        json={"phone_number": "+237699300404"},
+    carol = await register_user(
+        api_client,
+        "+237699300407",
+        "new_member_carol",
     )
-    assert contact_response.status_code == 201
 
+    for phone_number in ("+237699300406", "+237699300407"):
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert contact_response.status_code == 201
+
+    # Alice creates the group with Bob only.
     create_response = await api_client.post(
         "/api/v1/conversations/group",
         json={
-            "title": "Group History Test",
+            "title": "New Member History Test",
             "participant_ids": [bob["id"]],
         },
     )
@@ -3762,58 +3769,55 @@ async def test_rejoining_group_starts_fresh_message_history(
 
     conversation_id = create_response.json()["id"]
 
-    # Alice sends a message before Bob leaves.
-    before_leave_response = await api_client.post(
+    # Alice sends a message before Carol is in the group.
+    before_join_response = await api_client.post(
         f"/api/v1/conversations/{conversation_id}/messages",
-        json={"content": "Message before departure"},
+        json={"content": "Message before Carol joined"},
     )
-    assert before_leave_response.status_code == 201
+    assert before_join_response.status_code == 201
 
-    # Bob leaves.
-    await login_user(api_client, "+237699300404")
-
-    leave_response = await api_client.post(
-        f"/api/v1/conversations/{conversation_id}/leave",
-    )
-    assert leave_response.status_code == 204
-
-    # Alice sends a message while Bob is away.
-    await login_user(api_client, "+237699300403")
-
-    during_absence_response = await api_client.post(
-        f"/api/v1/conversations/{conversation_id}/messages",
-        json={"content": "Message during absence"},
-    )
-    assert during_absence_response.status_code == 201
-
-    # Alice adds Bob back to the group.
-    restore_response = await api_client.post(
+    # Alice adds Carol, who has never been a member.
+    add_response = await api_client.post(
         f"/api/v1/conversations/{conversation_id}/members",
-        json={"user_ids": [bob["id"]]},
+        json={"user_ids": [carol["id"]]},
     )
-    assert restore_response.status_code == 200
+    assert add_response.status_code == 200
 
-    assert restore_response.json()["restored_user_ids"] == [
-        bob["id"]
-    ]
+    assert add_response.json()["added_user_ids"] == [carol["id"]]
+    assert add_response.json()["restored_user_ids"] == []
 
-    # Alice sends a message after Bob rejoins.
-    after_rejoin_response = await api_client.post(
+    # Alice sends a message after Carol joined.
+    after_join_response = await api_client.post(
         f"/api/v1/conversations/{conversation_id}/messages",
-        json={"content": "Message after rejoining"},
+        json={"content": "Message after Carol joined"},
     )
-    assert after_rejoin_response.status_code == 201
+    assert after_join_response.status_code == 201
 
-    # Bob logs in and retrieves the group history.
-    await login_user(api_client, "+237699300404")
+    # Carol sees only the message sent after she joined.
+    await login_user(api_client, "+237699300407")
 
-    history_response = await api_client.get(
+    carol_history = await api_client.get(
         f"/api/v1/conversations/{conversation_id}/messages",
     )
-    assert history_response.status_code == 200
-
-    messages = history_response.json()["messages"]
+    assert carol_history.status_code == 200
 
     assert [
-        message["content"] for message in messages
-    ] == ["Message after rejoining"]
+        message["content"]
+        for message in carol_history.json()["messages"]
+    ] == ["Message after Carol joined"]
+
+    # Bob, an existing member, still sees both messages.
+    await login_user(api_client, "+237699300406")
+
+    bob_history = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages",
+    )
+    assert bob_history.status_code == 200
+
+    assert {
+        message["content"]
+        for message in bob_history.json()["messages"]
+    } == {
+        "Message before Carol joined",
+        "Message after Carol joined",
+    }
