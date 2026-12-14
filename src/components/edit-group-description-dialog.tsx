@@ -7,7 +7,7 @@ import { X } from "lucide-react";
 type EditGroupDescriptionDialogProps = {
   initialDescription?: string;
   onClose: () => void;
-  onSave: (description: string) => void;
+  onSave: (description: string) => void | Promise<void>;
 };
 
 export default function EditGroupDescriptionDialog({
@@ -65,14 +65,14 @@ export default function EditGroupDescriptionDialog({
             id="group-description"
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            maxLength={200}
+            maxLength={120}
             rows={4}
             placeholder="What is this group about?"
             className="w-full resize-none rounded-default border border-border bg-background p-3 text-sm text-foreground outline-none transition-colors placeholder:text-text-secondary focus:border-accent"
           />
 
           <p className="mt-2 text-right text-xs text-text-secondary">
-            {description.length}/200
+            {description.length}/120
           </p>
 
           <div className="mt-5 flex justify-end gap-3">
@@ -86,7 +86,7 @@ export default function EditGroupDescriptionDialog({
 
             <button
               type="submit"
-              disabled={description.trim().length === 0}
+              disabled={description.trim() === (initialDescription ?? "").trim()}
               className="rounded-default bg-accent px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Save description

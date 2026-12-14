@@ -25,7 +25,10 @@ import {
   leaveGroupConversation,
   addGroupMembers,
   getConversationDetails,
-  makeAdmin
+  makeAdmin,
+  removeGroupMember,
+  demoteGroupAdmin,
+  updateGroupConversation
 } from "@/lib/conversations-api";
 
 
@@ -50,6 +53,7 @@ import {
   pinMessage,
   unpinMessage,
   type StarredMessageResponse,
+  type PinScope
 } from "@/lib/messages-api";
 
 import { websocketClient } from "@/lib/websocket/client";
@@ -311,29 +315,40 @@ selectedConversationIdRef.current = selectedConversationId;
   const [isEditGroupDescriptionOpen, setIsEditGroupDescriptionOpen] =
     useState(false);
 
-  function handleSaveGroupDescription(description: string) {
-    if (!selectedConversation || selectedConversation.type !== "group") {
-      return;
-    }
+async function handleSaveGroupDescription(description: string) {
+  if (!selectedConversation || selectedConversation.type !== "group") {
+    return;
+  }
 
-    if (selectedConversation.createdBy !== currentUserId) {
-      return;
-    }
+  if (!isCurrentUserAdmin) {
+    return;
+  }
+
+  const conversationId = selectedConversation.id;
+
+  try {
+    await updateGroupConversation(conversationId, {
+      description: description.trim() || null,
+    });
 
     setConversations((previous) =>
       previous.map((conversation) =>
-        conversation.id === selectedConversation.id &&
+        conversation.id === conversationId &&
         conversation.type === "group"
           ? {
               ...conversation,
-              description,
+              description: description.trim(),
             }
           : conversation,
       ),
     );
 
     setIsEditGroupDescriptionOpen(false);
+  } catch (error) {
+    console.error("Failed to update group description:", error);
+    window.alert("Could not update the group description. Please try again.");
   }
+}
 
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [availableContacts, setAvailableContacts] = useState<ContactResponse[]>([]);
@@ -972,31 +987,42 @@ const handleStatusReaction = useCallback(
   function handleCancelEditing() {
     setMessageBeingEdited(null);
   }
+const handleSaveGroupName = async (name: string) => {
+  if (!selectedConversation || selectedConversation.type !== "group") {
+    return;
+  }
 
-  const handleSaveGroupName = (name: string) => {
-    if (!selectedConversation || selectedConversation.type !== "group") {
-      return;
-    }
+  if (!isCurrentUserAdmin) {
+    return;
+  }
 
-    if (selectedConversation.createdBy !== currentUserId) {
-      return;
-    }
+  const conversationId = selectedConversation.id;
+  const trimmedName = name.trim();
+
+  try {
+    await updateGroupConversation(conversationId, {
+      title: trimmedName,
+    });
 
     setConversations((prev) =>
       prev.map((conversation) =>
-        conversation.id === selectedConversation.id &&
+        conversation.id === conversationId &&
         conversation.type === "group"
           ? {
               ...conversation,
-              name,
-              initials: name.slice(0, 2).toUpperCase(),
+              name: trimmedName,
+              initials: trimmedName.slice(0, 2).toUpperCase(),
             }
           : conversation,
       ),
     );
 
     setIsEditGroupNameOpen(false);
-  };
+  } catch (error) {
+    console.error("Failed to update group title:", error);
+    window.alert("Could not update the group title. Please try again.");
+  }
+};
 
   const handleToggleGroupMute = () => {
     if (!selectedConversation || selectedConversation.type !== "group") {
@@ -1172,14 +1198,34 @@ async function handleAddGroupMembers(
     }
   }
 
-  function confirmRemoveGroupMember() {
-    if (!memberToRemove || !selectedConversation) return;
+async function confirmRemoveGroupMember() {
+  if (
+    !memberToRemove ||
+    !selectedConversation ||
+    selectedConversation.type !== "group"
+  ) {
+    return;
+  }
 
-    const participantId = memberToRemove.id;
+  const conversationId = selectedConversation.id;
+  const participantId = memberToRemove.id;
 
+  const currentUser = selectedConversation.participants.find(
+    (member) => member.id === currentUserId,
+  );
+
+  if (!currentUser || currentUser.role !== "admin") {
+    return;
+  }
+
+  try {
+    // 1. Ask the backend to remove the participant.
+    await removeGroupMember(conversationId, participantId);
+
+    // 2. Update the frontend only after backend success.
     setConversations((previous) =>
       previous.map((conversation) =>
-        conversation.id === selectedConversation.id &&
+        conversation.id === conversationId &&
         conversation.type === "group"
           ? {
               ...conversation,
@@ -1191,8 +1237,13 @@ async function handleAddGroupMembers(
       ),
     );
 
+    // 3. Close the confirmation modal.
     setMemberToRemove(null);
+  } catch (error) {
+    console.error("Failed to remove group member:", error);
+    // Keep the confirmation open if the request fails.
   }
+}
 
 async function handleCreateGroup(data: {
   name: string;
@@ -1334,10 +1385,14 @@ async function handleSaveEdit(
   }
 }
 
+
 async function handleTogglePinMessage(message: Message) {
   if (!selectedConversation) return;
 
   const conversationId = selectedConversation.id;
+
+  const defaultScope: PinScope =
+    selectedConversation.type === "group" ? "group" : "personal";
 
   const existingMessages =
     conversationMessages[conversationId] ??
@@ -1349,55 +1404,63 @@ async function handleTogglePinMessage(message: Message) {
 
   if (!targetMessage) return;
 
+  const scope: PinScope = targetMessage.pinnedScope ?? defaultScope;
+
   try {
     if (targetMessage.pinnedAt) {
-      // Remove the personal pin on the backend first.
-      await unpinMessage(conversationId, "personal");
+      // Remove the existing pin from the backend first.
+      await unpinMessage(conversationId, scope);
 
-      // Update the UI only after the backend succeeds.
+      // Update only the pin belonging to this scope.
       setConversationMessages((previous) => {
-        const currentMessages =
-          previous[conversationId] ?? [];
+        const currentMessages = previous[conversationId] ?? [];
 
         return {
           ...previous,
           [conversationId]: currentMessages.map((item) => {
-            const { pinnedAt, ...rest } = item;
+            if (item.id !== message.id) {
+              return item;
+            }
+
+            const { pinnedAt, pinnedScope, ...rest } = item;
             return rest;
           }),
         };
       });
     } else {
-      // The backend replaces this user's previous personal pin.
+      // Create a pin using the appropriate conversation scope.
       const response = await pinMessage(
         conversationId,
         message.id,
-        "personal",
+        defaultScope,
       );
 
-      // Remove the previous pin and apply the new backend timestamp.
+      // Replace only the previous pin in the same scope.
       setConversationMessages((previous) => {
-        const currentMessages =
-          previous[conversationId] ?? [];
+        const currentMessages = previous[conversationId] ?? [];
 
         return {
           ...previous,
           [conversationId]: currentMessages.map((item) => {
-            const { pinnedAt, ...rest } = item;
+            if (item.id === message.id || item.pinnedScope === defaultScope) {
+              const { pinnedAt, pinnedScope, ...rest } = item;
 
-            if (item.id === message.id) {
-              return {
-                ...rest,
-                pinnedAt: response.pinned_at,
-              };
+              if (item.id === message.id) {
+                return {
+                  ...rest,
+                  pinnedAt: response.pinned_at,
+                  pinnedScope: response.scope,
+                };
+              }
+
+              return rest;
             }
 
-            return rest;
+            return item;
           }),
         };
       });
     }
-
   } catch (error) {
     console.error("Failed to update message pin:", error);
 
@@ -1408,6 +1471,7 @@ async function handleTogglePinMessage(message: Message) {
     );
   }
 }
+
 
 
   function handleRequestMessageDeletion(message: Message) {
@@ -1655,18 +1719,31 @@ async function handleReactToMessage(messageId: string, emoji: string) {
     );
   }
 
-  function handlePromoteGroupMember(participantId: string) {
-    if (!selectedConversation || selectedConversation.type !== "group") {
-      return;
-    }
+async function handlePromoteGroupMember(participantId: string) {
+  if (!selectedConversation || selectedConversation.type !== "group") {
+    return;
+  }
 
-    if (selectedConversation.createdBy !== currentUserId) {
-      return;
-    }
+  const conversationId = selectedConversation.id;
 
+  const currentUserIsAdmin = selectedConversation.participants.some(
+    (participant) =>
+      participant.id === currentUserId &&
+      participant.role === "admin",
+  );
+
+  if (!currentUserIsAdmin) {
+    return;
+  }
+
+  try {
+    // 1. Promote the member on the backend first.
+    await makeAdmin(conversationId, participantId);
+
+    // 2. Update the frontend only after backend success.
     setConversations((previous) =>
       previous.map((conversation) =>
-        conversation.id === selectedConversation.id &&
+        conversation.id === conversationId &&
         conversation.type === "group"
           ? {
               ...conversation,
@@ -1679,7 +1756,68 @@ async function handleReactToMessage(messageId: string, emoji: string) {
           : conversation,
       ),
     );
+  } catch (error) {
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to promote group member. Please try again.",
+    );
   }
+}
+
+async function handleDemoteGroupAdmin(participantId: string) {
+  if (!selectedConversation || selectedConversation.type !== "group") {
+    return;
+  }
+
+  const conversationId = selectedConversation.id;
+
+  const currentUser = selectedConversation.participants.find(
+    (participant) => participant.id === currentUserId,
+  );
+
+  const targetParticipant = selectedConversation.participants.find(
+    (participant) => participant.id === participantId,
+  );
+
+  if (
+    !currentUser ||
+    currentUser.role !== "admin" ||
+    !targetParticipant ||
+    targetParticipant.role !== "admin" ||
+    participantId === currentUserId
+  ) {
+    return;
+  }
+
+  try {
+    // 1. Demote the admin on the backend.
+    await demoteGroupAdmin(conversationId, participantId);
+
+    // 2. Update the frontend after backend success.
+    setConversations((previous) =>
+      previous.map((conversation) =>
+        conversation.id === conversationId &&
+        conversation.type === "group"
+          ? {
+              ...conversation,
+              participants: conversation.participants.map((participant) =>
+                participant.id === participantId
+                  ? { ...participant, role: "member" as const }
+                  : participant,
+              ),
+            }
+          : conversation,
+      ),
+    );
+  } catch (error) {
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to demote group admin. Please try again.",
+    );
+  }
+}
 
   function handlePreviousSearchResult() {
     if (matchingMessages.length === 0) return;
@@ -2399,11 +2537,12 @@ useEffect(() => {
     );
 
     const mappedPinnedMessages = pinnedResponses.map(
-      ({ message, pinned_at }) => ({
-        ...mapApiMessageToUI(message, userId),
-        pinnedAt: pinned_at,
-      }),
-    );
+        ({ message, pinned_at, scope }) => ({
+          ...mapApiMessageToUI(message, userId),
+          pinnedAt: pinned_at,
+          pinnedScope: scope,
+        }),
+      );
 
     if (!isActive) return;
 
@@ -2444,7 +2583,11 @@ useEffect(() => {
     // Remove their old pin state because the backend is authoritative.
     for (const message of existingMessages) {
       if (!mergedMessages.has(message.id)) {
-        const { pinnedAt, ...messageWithoutPin } = message;
+        const {
+          pinnedAt,
+          pinnedScope,
+          ...messageWithoutPin
+        } = message;
 
         mergedMessages.set(message.id, messageWithoutPin);
       }
@@ -2457,6 +2600,7 @@ useEffect(() => {
       mergedMessages.set(pinnedMessage.id, {
         ...(existingMessage ?? pinnedMessage),
         pinnedAt: pinnedMessage.pinnedAt,
+        pinnedScope: pinnedMessage.pinnedScope,
       });
     }
 
@@ -2964,6 +3108,14 @@ const selectedDirectParticipant =
       )
     : undefined;
 
+const isCurrentUserAdmin =
+  selectedConversation?.type === "group" &&
+  selectedConversationParticipants.some(
+    (participant) =>
+      participant.id === currentUserId &&
+      participant.role === "admin",
+  );
+
 
 return (
   <AppShell>
@@ -3396,6 +3548,8 @@ return (
                   <PinnedMessagesPanel
                     messages={pinnedMessages}
                     contactName={selectedConversation.name}
+                    isGroup={selectedConversation.type === "group"}
+                    isCurrentUserAdmin={isCurrentUserAdmin}
                     onClose={() => setIsPinnedMessagesOpen(false)}
                     onSelectMessage={(messageId) => {
                       setPendingMessageId(messageId);
@@ -3548,6 +3702,7 @@ return (
                 photoUrl={selectedConversation.photoUrl}
                 onEditDescription={() => setIsEditGroupDescriptionOpen(true)}
                 onPromoteMember={handlePromoteGroupMember}
+                onDemoteMember={handleDemoteGroupAdmin}
                 onRemoveMember={handleRemoveGroupMember}
                 onAddMembers={() => setIsAddGroupMembersOpen(true)}
                 name={selectedConversation.name}

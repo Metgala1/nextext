@@ -32,6 +32,7 @@ type GroupDetailsProps = {
   isMuted: boolean;
   onToggleMute: () => void;
   currentUserId: string;
+  onDemoteMember: (participantId: string) => void;
 };
 
 export default function GroupDetails({
@@ -51,7 +52,8 @@ export default function GroupDetails({
   onLeaveGroup,
   isMuted,
   onToggleMute,
-  currentUserId
+  currentUserId,
+  onDemoteMember
 }: GroupDetailsProps) {
   const isCurrentUserAdmin = participants.some(
     (participant) =>
@@ -107,7 +109,7 @@ export default function GroupDetails({
 
         <h3 className="text-base font-semibold">{name}</h3>
 
-        {createdBy === currentUserId && (
+        {isCurrentUserAdmin && (
           <button
             type="button"
             onClick={onEditName}
@@ -145,10 +147,10 @@ export default function GroupDetails({
             Description
           </h3>
 
-          {createdBy === currentUserId && (
-            <button
-              type="button"
-              onClick={onEditDescription}
+          {isCurrentUserAdmin && (
+          <button
+            type="button"
+            onClick={onEditDescription}
               className="text-sm font-medium text-[#4BA6C6] transition-colors hover:text-[#69B9D4]"
             >
               Edit
@@ -229,15 +231,28 @@ export default function GroupDetails({
                 </span>
               )}
 
-              {createdBy === currentUserId &&
+              {isCurrentUserAdmin &&
                 participant.id !== currentUserId &&
-                participant.role !== "admin" && (
+                participant.role === "member" && (
                   <button
                     type="button"
                     onClick={() => onPromoteMember(participant.id)}
                     className="text-sm font-medium text-[#4BA6C6] transition-colors hover:text-[#69B9D4]"
                   >
                     Make admin
+                  </button>
+                )}
+
+              {isCurrentUserAdmin &&
+                participant.id !== currentUserId &&
+                participant.role === "admin" &&
+                (currentUserId === createdBy) && (
+                  <button
+                    type="button"
+                    onClick={() => onDemoteMember(participant.id)}
+                    className="text-sm font-medium text-text-secondary transition-colors hover:text-foreground"
+                  >
+                    Demote
                   </button>
                 )}
 

@@ -16,6 +16,23 @@ export type CreateDirectConversationRequest = {
   contact_user_id: string;
 };
 
+export type AddGroupMembersResponse = {
+  added_user_ids: string[];
+  restored_user_ids: string[];
+  skipped_user_ids: string[];
+};
+
+export type UpdateGroupConversationInput = {
+  title?: string;
+  description?: string | null;
+};
+
+export type CreateGroupConversationInput = {
+  title: string;
+  description: string;
+  participantIds: string[];
+};
+
 export type ConversationListResponse = {
   id: string;
   type: "direct" | "group";
@@ -68,11 +85,7 @@ export async function createOrGetDirectConversation(contactUserId: string) {
   );
 }
 
-export type CreateGroupConversationInput = {
-  title: string;
-  description: string;
-  participantIds: string[];
-};
+
 
 export async function createGroupConversationApi(
   data: CreateGroupConversationInput,
@@ -114,12 +127,6 @@ export async function leaveGroupConversation(conversationId: string) {
   });
 }
 
-export type AddGroupMembersResponse = {
-  added_user_ids: string[];
-  restored_user_ids: string[];
-  skipped_user_ids: string[];
-};
-
 
 export async function addGroupMembers(
   conversationId: string,
@@ -136,14 +143,45 @@ export async function addGroupMembers(
   );
 }
 
-export async function makeAdmin(
-  conversationId: string,
-  user_id: string
-) {
-  return apiRequest<AddGroupMembersResponse>(
-    `/api/v1/conversations/${conversationId}/members/${user_id}/admin`,
+export async function makeAdmin(conversationId: string, userId: string) {
+  return apiRequest<void>(
+    `/api/v1/conversations/${conversationId}/members/${userId}/admin`,
     {
       method: "POST",
+    },
+  );
+}
+
+export async function removeGroupMember(
+  conversationId: string,
+  userId: string,
+) {
+  return apiRequest<void>(
+    `/api/v1/conversations/${conversationId}/members/${userId}`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export async function demoteGroupAdmin(conversationId: string, userId: string) {
+  return apiRequest<void>(
+    `/api/v1/conversations/${conversationId}/members/${userId}/admin`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
+export async function updateGroupConversation(
+  conversationId: string,
+  data: UpdateGroupConversationInput,
+) {
+  return apiRequest<ConversationListResponse>(
+    `/api/v1/conversations/${conversationId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(data),
     },
   );
 }

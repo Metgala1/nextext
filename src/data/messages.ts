@@ -42,6 +42,7 @@ export type Message = {
   };
   editedAt?: string;
   pinnedAt?: string;
+  pinnedScope?: "personal" | "group";
   replyToStatusPreview?: StatusReplyPreview;
   isForwarded?: boolean;
 };

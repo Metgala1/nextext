@@ -9,6 +9,9 @@ type PinnedMessagesPanelProps = {
     onClose: () => void;
     onSelectMessage: (messageId: string) => void;
     onUnpin: (messageId: string) => void;
+    isCurrentUserAdmin: boolean;
+    isGroup: boolean
+
 };
 
 function formatPinnedDate(date: string) {
@@ -24,7 +27,9 @@ export default function PinnedMessagesPanel({
     contactName,
     onClose,
     onSelectMessage,
-    onUnpin
+    onUnpin,
+    isCurrentUserAdmin,
+    isGroup
 }: PinnedMessagesPanelProps) {
     return (
         <div
@@ -104,15 +109,17 @@ export default function PinnedMessagesPanel({
                                 </div>
                             </button>
 
-                            <button
-                                type="button"
-                                onClick={() => onUnpin(message.id)}
-                                className="shrink-0 rounded-lg p-2 text-text-secondary transition-colors hover:bg-background hover:text-text"
-                                aria-label="Unpin message"
-                                title="Unpin message"
-                            >
-                                <PinOff size={16} />
-                            </button>
+                            {(!isGroup || message.pinnedScope === "personal" || isCurrentUserAdmin) && (
+                                <button
+                                    type="button"
+                                    onClick={() => onUnpin(message.id)}
+                                    className="shrink-0 rounded-lg p-2 text-text-secondary transition-colors hover:bg-background hover:text-text"
+                                    aria-label="Unpin message"
+                                    title="Unpin message"
+                                >
+                                    <PinOff size={16} />
+                                </button>
+                            )}
                         </div>
                     ))
                 )}

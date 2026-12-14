@@ -48,12 +48,23 @@ export default function NavigationRail({
 
   return (
     <aside className="flex h-full min-h-screen w-60 shrink-0 flex-col border-r border-border bg-surface p-4">
-      <div className="mb-8 flex h-10 items-center gap-3 px-2">
-        <div className="flex size-9 items-center justify-center rounded-default bg-accent text-sm font-bold text-white">
-          NT
+     <div
+        aria-label="NexText"
+        className="mb-8 flex h-10 items-center px-2"
+      >
+        <div
+          aria-hidden="true"
+          className="flex h-9 items-center justify-center rounded-default bg-accent px-2 text-sm font-bold tracking-tight text-black"
+        >
+          NexT
         </div>
 
-        <span className="text-lg font-semibold tracking-tight">NexText</span>
+        <span
+          aria-hidden="true"
+          className="ml-1 text-lg font-semibold tracking-tight"
+        >
+          TexT
+        </span>
       </div>
 
       <p className="mb-3 px-3 text-xs font-semibold uppercase tracking-wider text-text-secondary">

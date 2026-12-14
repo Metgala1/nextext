@@ -5,8 +5,8 @@ import { useEffect, useState } from "react";
 type EditGroupNameDialogProps = {
   isOpen: boolean;
   initialName: string;
-  onSave: (name: string) => void;
   onClose: () => void;
+  onSave: (name: string) => void | Promise<void>;
 };
 
 export default function EditGroupNameDialog({
@@ -50,7 +50,7 @@ export default function EditGroupNameDialog({
           autoFocus
           type="text"
           value={name}
-          maxLength={50}
+          maxLength={40}
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
