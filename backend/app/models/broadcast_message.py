@@ -40,6 +40,11 @@ class BroadcastMessage(Base):
         ForeignKey("messages.id", ondelete="CASCADE"),
         nullable=False,
     )
+    
+    send_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=False,
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -59,5 +64,9 @@ class BroadcastMessage(Base):
         Index(
             "ix_broadcast_messages_recipient_id",
             "recipient_id",
+        ),
+                Index(
+            "ix_broadcast_messages_send_id",
+            "send_id",
         ),
     )
