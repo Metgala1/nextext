@@ -7,7 +7,8 @@ type RenameBroadcastDialogProps = {
   isOpen: boolean;
   currentName: string;
   onClose: () => void;
-  onSave: (name: string) => void;
+  onSave: (name: string) => Promise<void>;
+
 };
 
 export default function RenameBroadcastDialog({
@@ -26,14 +27,13 @@ export default function RenameBroadcastDialog({
 
   if (!isOpen) return null;
 
-  function handleSave() {
-    const trimmedName = name.trim();
+  async function handleSave() {
+  const trimmedName = name.trim();
 
-    if (!trimmedName) return;
+  if (!trimmedName) return;
 
-    onSave(trimmedName);
-    onClose();
-  }
+  await onSave(trimmedName);
+}
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">

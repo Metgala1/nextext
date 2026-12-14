@@ -31,6 +31,12 @@ import {
   updateGroupConversation
 } from "@/lib/conversations-api";
 
+import {
+  getBroadcastLists,
+  createBroadcastListApi,
+  renameBroadcastListApi,
+} from "@/lib/broadcasts-api";
+
 
 
 import {
@@ -73,7 +79,6 @@ import BroadcastListScreen from "@/components/broadcast-list-screen";
 import CreateBroadcastDialog from "@/components/create-broadcast-dialog";
 
 import {
-  createBroadcastList,
   type BroadcastList,
   type BroadcastMessage,
 } from "@/data/broadcast";
@@ -479,6 +484,8 @@ const messages =
   const [isAddingGroupMembers, setIsAddingGroupMembers] = useState(false);
 
   const [broadcastLists, setBroadcastLists] = useState<BroadcastList[]>([]);
+  const [isBroadcastsLoading, setIsBroadcastsLoading] = useState(true);
+  const [broadcastsError, setBroadcastsError] = useState<string | null>(null);
   const [isCreateBroadcastOpen, setIsCreateBroadcastOpen] = useState(false);
   const [selectedBroadcastId, setSelectedBroadcastId] = useState<string | null>(
     null,
@@ -872,17 +879,35 @@ const handleStatusReaction = useCallback(
   }
 
   
-  function handleRenameBroadcast(name: string) {
-    if (!selectedBroadcast) return;
+  async function handleRenameBroadcast(name: string) {
+  if (!selectedBroadcast) return;
+
+  try {
+    const updatedBroadcast = await renameBroadcastListApi(
+      selectedBroadcast.id,
+      name,
+    );
 
     setBroadcastLists((previous) =>
       previous.map((broadcast) =>
-        broadcast.id === selectedBroadcast.id
-          ? { ...broadcast, name }
+        broadcast.id === updatedBroadcast.id
+          ? { ...broadcast, name: updatedBroadcast.name }
           : broadcast,
       ),
     );
+
+    setIsRenameBroadcastOpen(false);
+  } catch (error) {
+    console.error("Failed to rename broadcast list:", error);
+    alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to rename broadcast list.",
+    );
   }
+}
+
+
   function handleSendBroadcastMessage(messageText: string) {
     if (!selectedBroadcast) return;
 
@@ -2022,16 +2047,39 @@ async function handleConfirmAction() {
 }
 
 
-  function handleCreateBroadcast(name: string, recipientIds: string[]) {
-    const newBroadcast = createBroadcastList({
+ async function handleCreateBroadcast(
+  name: string,
+  recipientIds: string[],
+) {
+  try {
+    const result = await createBroadcastListApi({
       name,
       recipientIds,
     });
 
-    setBroadcastLists((previous) => [...previous, newBroadcast]);
-    setSelectedBroadcastId(newBroadcast.id);
+    setBroadcastLists((previous) => [
+      ...previous,
+      result.broadcast,
+    ]);
+
+    setSelectedBroadcastId(result.broadcast.id);
     setIsCreateBroadcastOpen(false);
+
+    if (result.skippedUserIds.length > 0) {
+      window.alert(
+        `${result.addedUserIds.length} recipients added. ${result.skippedUserIds.length} recipients were skipped because they are not eligible contacts.`,
+      );
+    }
+  } catch (error) {
+    console.error("Failed to create broadcast list:", error);
+
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to create broadcast list. Please try again.",
+    );
   }
+}
 
   
 
@@ -2424,8 +2472,12 @@ useEffect(() => {
   return () => clearTimeout(timer);
 }, []);
 
+
 useEffect(() => {
-  if (!isAuthenticated) return;
+  if (!isAuthenticated) {
+    setAvailableContacts([]);
+    return;
+  }
 
   let isMounted = true;
 
@@ -2441,7 +2493,50 @@ useEffect(() => {
     }
   }
 
-  loadContacts();
+  void loadContacts();
+
+  return () => {
+    isMounted = false;
+  };
+}, [isAuthenticated]);
+
+useEffect(() => {
+  if (!isAuthenticated) {
+    setBroadcastLists([]);
+    setIsBroadcastsLoading(false);
+    return;
+  }
+
+  let isMounted = true;
+
+  async function loadBroadcastLists() {
+    try {
+      setIsBroadcastsLoading(true);
+      setBroadcastsError(null);
+
+      const result = await getBroadcastLists();
+
+      if (isMounted) {
+        setBroadcastLists(result);
+      }
+    } catch (error) {
+      console.error("Failed to load broadcast lists:", error);
+
+      if (isMounted) {
+        setBroadcastsError(
+          error instanceof Error
+            ? error.message
+            : "Failed to load broadcast lists.",
+        );
+      }
+    } finally {
+      if (isMounted) {
+        setIsBroadcastsLoading(false);
+      }
+    }
+  }
+
+  void loadBroadcastLists();
 
   return () => {
     isMounted = false;
