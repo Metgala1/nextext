@@ -1,6 +1,6 @@
+
 "use client";
 
-import { RadioTower } from "lucide-react";
 import type { BroadcastMessage } from "@/data/broadcast";
 
 type BroadcastMessageListProps = {
@@ -12,20 +12,10 @@ export default function BroadcastMessageList({
 }: BroadcastMessageListProps) {
   if (messages.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <div className="max-w-sm text-center">
-          <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-xl bg-surface-elevated">
-            <RadioTower size={25} className="text-text-secondary" />
-          </div>
-
-          <h2 className="text-base font-semibold text-foreground">
-            No broadcast messages yet
-          </h2>
-
-          <p className="mt-2 text-sm leading-6 text-text-secondary">
-            Messages you send to this list will appear here.
-          </p>
-        </div>
+      <div className="flex flex-1 items-center justify-center">
+        <p className="text-sm text-text-secondary">
+          No broadcast messages yet.
+        </p>
       </div>
     );
   }
@@ -39,7 +29,7 @@ export default function BroadcastMessageList({
               {message.text}
             </p>
 
-            <div className="mt-2 flex items-center justify-end gap-2 text-[11px] text-white/75">
+            <div className="mt-2 flex items-center justify-between gap-4 text-xs text-white/70">
               <span>
                 {new Date(message.timestamp).toLocaleTimeString([], {
                   hour: "2-digit",
@@ -48,8 +38,10 @@ export default function BroadcastMessageList({
               </span>
 
               <span>
-                Sent to {message.recipientIds.length}{" "}
-                {message.recipientIds.length === 1 ? "recipient" : "recipients"}
+                {message.recipientIds.length}{" "}
+                {message.recipientIds.length === 1
+                  ? "recipient"
+                  : "recipients"}
               </span>
             </div>
           </div>

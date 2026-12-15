@@ -22,6 +22,7 @@ export default function EditBroadcastRecipientsDialog({
 }: EditBroadcastRecipientsDialogProps) {
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -44,11 +45,15 @@ export default function EditBroadcastRecipientsDialog({
     );
   }
 
-  function handleSave() {
-    if (selectedIds.length === 0) return;
-    onSave(selectedIds);
-    onClose();
+ async function handleSave() {
+  setIsSaving(true);
+
+  try {
+    await onSave(selectedIds);
+  } finally {
+    setIsSaving(false);
   }
+}
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -146,10 +151,16 @@ export default function EditBroadcastRecipientsDialog({
           <button
             type="button"
             onClick={handleSave}
-            disabled={selectedIds.length === 0}
+            disabled={
+              isSaving ||
+              (
+                selectedIds.length === selectedRecipientIds.length &&
+                selectedIds.every((id) => selectedRecipientIds.includes(id))
+              )
+            }
             className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Save recipients
+            {isSaving ? "Saving..." : "Save recipients"}
           </button>
         </div>
       </div>

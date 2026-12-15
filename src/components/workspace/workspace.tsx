@@ -35,6 +35,11 @@ import {
   getBroadcastLists,
   createBroadcastListApi,
   renameBroadcastListApi,
+  addBroadcastRecipientsApi,
+  removeBroadcastRecipientsApi,
+  deleteBroadcastListApi,
+  sendBroadcastMessageApi,
+  getBroadcastMessageHistoryApi,
 } from "@/lib/broadcasts-api";
 
 
@@ -501,10 +506,14 @@ const messages =
     )
   : [];
   const [isDeleteBroadcastOpen, setIsDeleteBroadcastOpen] = useState(false);
-  function handleDeleteBroadcast() {
-    if (!selectedBroadcast) return;
 
-    const broadcastId = selectedBroadcast.id;
+async function handleDeleteBroadcast() {
+  if (!selectedBroadcast) return;
+
+  const broadcastId = selectedBroadcast.id;
+
+  try {
+    await deleteBroadcastListApi(broadcastId);
 
     setBroadcastLists((previous) =>
       previous.filter((broadcast) => broadcast.id !== broadcastId),
@@ -518,7 +527,18 @@ const messages =
 
     setSelectedBroadcastId(null);
     setIsDeleteBroadcastOpen(false);
+  } catch (error) {
+    console.error("Failed to delete broadcast list:", error);
+
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to delete broadcast list. Please try again.",
+    );
+
+    throw error;
   }
+}
 
   function handleMarkMessageRead(messageId: string): boolean {
   return websocketClient.send({
@@ -866,17 +886,56 @@ const handleStatusReaction = useCallback(
   []
 );
 
-  function handleUpdateBroadcastRecipients(recipientIds: string[]) {
-    if (!selectedBroadcast) return;
+async function handleUpdateBroadcastRecipients(
+  recipientIds: string[],
+) {
+  if (!selectedBroadcast) return;
 
-    setBroadcastLists((previous) =>
-      previous.map((broadcast) =>
-        broadcast.id === selectedBroadcast.id
-          ? { ...broadcast, recipientIds }
-          : broadcast,
-      ),
+  const currentRecipientIds = selectedBroadcast.recipientIds;
+
+  const toAdd = recipientIds.filter(
+    (id) => !currentRecipientIds.includes(id),
+  );
+
+  const toRemove = currentRecipientIds.filter(
+    (id) => !recipientIds.includes(id),
+  );
+
+  try {
+    if (toRemove.length > 0) {
+      await removeBroadcastRecipientsApi(
+        selectedBroadcast.id,
+        toRemove,
+      );
+    }
+
+    if (toAdd.length > 0) {
+      const result = await addBroadcastRecipientsApi(
+        selectedBroadcast.id,
+        toAdd,
+      );
+
+      if (result.skipped_user_ids.length > 0) {
+        window.alert(
+          `${result.skipped_user_ids.length} recipients could not be added because they are not eligible contacts.`,
+        );
+      }
+    }
+
+    const updatedBroadcast = await getBroadcastLists();
+
+    setBroadcastLists(updatedBroadcast);
+    setIsEditBroadcastRecipientsOpen(false);
+  } catch (error) {
+    console.error("Failed to update broadcast recipients:", error);
+
+    window.alert(
+      error instanceof Error
+        ? error.message
+        : "Failed to update broadcast recipients. Please try again.",
     );
   }
+}
 
   
   async function handleRenameBroadcast(name: string) {
@@ -908,106 +967,45 @@ const handleStatusReaction = useCallback(
 }
 
 
-  function handleSendBroadcastMessage(messageText: string) {
-    if (!selectedBroadcast) return;
 
-    const broadcastId = selectedBroadcast.id;
+async function handleSendBroadcastMessage(messageText: string): Promise<void> {
+  if (!selectedBroadcast) return;
 
-    const broadcastTimestamp = new Date().toISOString();
+  const broadcastId = selectedBroadcast.id;
 
-    const messageTimestamp = new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+  // First, send the message through the backend.
+  const result = await sendBroadcastMessageApi(
+    broadcastId,
+    messageText,
+  );
 
-    // Resolve each broadcast recipient o their direct conversation.
-    const deliveryTargets = selectedBroadcast.recipientIds.flatMap(
-      (recipientId) => {
-        const contact = availableContacts.find(
-          (item) => item.id === recipientId,
-        );
+  // Sending succeeded. Now refresh the saved broadcast history.
+  try {
+    const history = await getBroadcastMessageHistoryApi(broadcastId);
 
-        if (!contact) return [];
-
-        const conversation = conversations.find(
-          (chat) =>
-            chat.type === "direct" &&
-            getDirectParticipants(chat)[1].id === contact.id,
-        );
-
-        return conversation ? [conversation] : [];
-      },
-    );
-
-    // Create the original broadcast message.
-    const newBroadcastMessage: BroadcastMessage = {
-      id: crypto.randomUUID(),
-      broadcastId,
-      text: messageText,
-      timestamp: broadcastTimestamp,
-      recipientIds: [...selectedBroadcast.recipientIds],
-    };
-
-    // Save the original message in broadcast history.
     setBroadcastMessages((previous) => ({
       ...previous,
-      [broadcastId]: [...(previous[broadcastId] ?? []), newBroadcastMessage],
+      [broadcastId]: history,
     }));
+  } catch (error) {
+    console.error(
+      "Message was sent, but broadcast history could not be refreshed:",
+      error,
+    );
 
-    // Deliver a separate message to every recipient.
-    setConversationMessages((previous) => {
-      const updatedMessages = { ...previous };
-
-      deliveryTargets.forEach((conversation) => {
-        const existingMessages =
-          updatedMessages[conversation.id] ??
-          getSampleMessages(conversation.id, conversation.name);
-
-        const deliveredMessage: Message = {
-          id: crypto.randomUUID(),
-          text: messageText,
-          sender: "me",
-          senderId: currentUserId,
-          timestamp: messageTimestamp,
-          status: "sent",
-        };
-
-        updatedMessages[conversation.id] = [
-          ...existingMessages,
-          deliveredMessage,
-        ];
-      });
-
-      return updatedMessages;
-    });
-
-    // Update the affected conversations in the sidebar.
-    setConversations((previous) => {
-      const deliveryOrder = new Map(
-        deliveryTargets.map((conversation, index) => [conversation.id, index]),
-      );
-
-      return previous
-        .map((conversation) =>
-          deliveryOrder.has(conversation.id)
-            ? {
-                ...conversation,
-                lastMessage: `You: ${messageText}`,
-                timestamp: messageTimestamp,
-              }
-            : conversation,
-        )
-        .sort((a, b) => {
-          const aOrder = deliveryOrder.get(a.id);
-          const bOrder = deliveryOrder.get(b.id);
-
-          if (aOrder === undefined) return 1;
-          if (bOrder === undefined) return -1;
-
-          return aOrder - bOrder;
-        });
-    });
+    window.alert(
+      "Your message was sent, but the broadcast history couldn't refresh. Reopen this list to try again.",
+    );
   }
+
+  // Inform the user if some recipients were skipped.
+  if (result.skipped_user_ids.length > 0) {
+    window.alert(
+      `Message sent to ${result.delivered_count} recipients. ${result.skipped_user_ids.length} recipients were skipped.`,
+    );
+  }
+}
+
 
   function handleCancelEditing() {
     setMessageBeingEdited(null);
@@ -2169,7 +2167,7 @@ async function handleSendMessage(text: string): Promise<void> {
       replyingToMessage?.id,
     );
   } catch (error) {
-    window.alert(
+    console.log(
       error instanceof Error
         ? error.message
         : "Your message couldn't be sent. Please try again.",
@@ -3179,6 +3177,37 @@ useEffect(() => {
     isMounted = false;
   };
 }, [isLoading, isAuthenticated, currentUserId]);
+
+
+useEffect(() => {
+  if (!isAuthenticated || !selectedBroadcastId) return;
+
+  let isMounted = true;
+
+  async function loadBroadcastHistory() {
+    try {
+      const history = await getBroadcastMessageHistoryApi(
+        selectedBroadcastId!,
+      );
+
+      if (isMounted) {
+        setBroadcastMessages((previous) => ({
+          ...previous,
+          [selectedBroadcastId!]: history,
+        }));
+      }
+    } catch (error) {
+      console.error("Failed to load broadcast history:", error);
+    }
+  }
+
+  void loadBroadcastHistory();
+
+  return () => {
+    isMounted = false;
+  };
+}, [isAuthenticated, selectedBroadcastId]);
+
 
 
 

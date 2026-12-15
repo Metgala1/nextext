@@ -10,7 +10,7 @@ type BroadcastDetailScreenProps = {
   broadcast: BroadcastList;
   recipients: ConversationParticipant[];
   messages: BroadcastMessage[];
-  onSendMessage: (message: string) => void;
+  onSendMessage: (message: string) => Promise<void>;
   onBack: () => void;
   onRename: () => void;
   onManageRecipients: () => void;

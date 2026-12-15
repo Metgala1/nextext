@@ -1,3 +1,5 @@
+
+import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -16,11 +18,29 @@ from app.schemas.broadcast_list import (
     BroadcastRecipientsRemoveResponse,
     BroadcastRecipientsRequest,
 )
+from app.schemas.broadcast_message import (
+    BroadcastDeliveryResponse,
+    BroadcastMessageHistoryResponse,
+    BroadcastMessageSendRequest,
+    BroadcastSendResponse,
+)
+from app.schemas.message import MessageResponse
 from app.services.broadcast_list_service import (
     BroadcastListNotFoundError,
     BroadcastListService,
     InvalidBroadcastListNameError,
 )
+from app.services.broadcast_message_service import (
+    BroadcastMessageService,
+    EmptyBroadcastListError,
+)
+from app.services.message_service import InvalidMessageError
+from app.websockets.router import (
+    broadcast_conversation_event,
+    broadcast_inbox_event,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/broadcasts",
@@ -252,3 +272,128 @@ async def remove_broadcast_recipients(
     except Exception:
         await db.rollback()
         raise
+
+
+@router.post(
+    "/{broadcast_list_id}/messages",
+    response_model=BroadcastSendResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def send_broadcast_message(
+    broadcast_list_id: uuid.UUID,
+    request: BroadcastMessageSendRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await BroadcastMessageService.send_broadcast(
+            db,
+            owner=current_user,
+            broadcast_list_id=broadcast_list_id,
+            content=request.content,
+        )
+
+        deliveries = [
+            BroadcastDeliveryResponse(
+                recipient_id=recipient_id,
+                message=MessageResponse.model_validate(message),
+            )
+            for recipient_id, message in result["deliveries"]
+        ]
+
+        response = BroadcastSendResponse(
+            send_id=result["send_id"],
+            broadcast_list_id=broadcast_list_id,
+            delivered_count=len(deliveries),
+            deliveries=deliveries,
+            skipped_user_ids=result["skipped_user_ids"],
+        )
+
+        await db.commit()
+
+        for delivery in deliveries:
+            message = delivery.message
+            conversation_id = message.conversation_id
+
+            payload = {
+                "event": "message.created",
+                "conversation_id": str(conversation_id),
+                "message": message.model_dump(mode="json"),
+            }
+
+            try:
+                await broadcast_conversation_event(
+                    conversation_id=conversation_id,
+                    payload=payload,
+                    exclude_user_id=current_user.id,
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to broadcast message %s",
+                    message.id,
+                )
+
+            try:
+                await broadcast_inbox_event(
+                    conversation_id=conversation_id,
+                    payload={
+                        **payload,
+                        "event": "inbox.message.created",
+                    },
+                    exclude_user_id=current_user.id,
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to broadcast inbox update for message %s",
+                    message.id,
+                )
+
+        return response
+
+    except BroadcastListNotFoundError as error:
+        await db.rollback()
+        raise not_found(error) from error
+
+    except EmptyBroadcastListError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
+        ) from error
+
+    except InvalidMessageError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        raise
+
+
+@router.get(
+    "/{broadcast_list_id}/messages",
+    response_model=BroadcastMessageHistoryResponse,
+)
+async def get_broadcast_message_history(
+    broadcast_list_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        messages = (
+            await BroadcastMessageService.get_broadcast_history(
+                db,
+                owner=current_user,
+                broadcast_list_id=broadcast_list_id,
+            )
+        )
+
+        return BroadcastMessageHistoryResponse(
+            messages=messages,
+        )
+
+    except BroadcastListNotFoundError as error:
+        raise not_found(error) from error

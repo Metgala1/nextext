@@ -1,5 +1,5 @@
 import { apiRequest } from "./api-client";
-import type { BroadcastList } from "@/data/broadcast";
+import type { BroadcastList, BroadcastMessage } from "@/data/broadcast";
 
 export type BroadcastListResponse = {
   id: string;
@@ -22,6 +22,40 @@ export type BroadcastListCreateResponse = {
 export type CreateBroadcastListInput = {
   name: string;
   recipientIds: string[];
+};
+
+export type BroadcastRecipientsAddResponse = {
+  added_user_ids: string[];
+  skipped_user_ids: string[];
+};
+
+export type BroadcastRecipientsRemoveResponse = {
+  removed_user_ids: string[];
+};
+
+export type BroadcastSendResponse = {
+  send_id: string;
+  broadcast_list_id: string;
+  delivered_count: number;
+  deliveries: {
+    recipient_id: string;
+    message: {
+      id: string;
+      content: string | null;
+      created_at: string;
+    };
+  }[];
+  skipped_user_ids: string[];
+};
+
+export type BroadcastMessageHistoryResponse = {
+  messages: {
+    id: string;
+    broadcast_list_id: string;
+    content: string | null;
+    created_at: string;
+    recipient_ids: string[];
+  }[];
 };
 
 function mapBroadcastList(
@@ -94,4 +128,71 @@ export async function renameBroadcastListApi(
       }),
     },
   );
+}
+
+export async function addBroadcastRecipientsApi(
+  broadcastId: string,
+  recipientIds: string[],
+): Promise<BroadcastRecipientsAddResponse> {
+  return apiRequest<BroadcastRecipientsAddResponse>(
+    `/api/v1/broadcasts/${broadcastId}/recipients`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        recipient_ids: recipientIds,
+      }),
+    },
+  );
+}
+
+export async function removeBroadcastRecipientsApi(
+  broadcastId: string,
+  recipientIds: string[],
+): Promise<BroadcastRecipientsRemoveResponse> {
+  return apiRequest<BroadcastRecipientsRemoveResponse>(
+    `/api/v1/broadcasts/${broadcastId}/recipients/remove`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        recipient_ids: recipientIds,
+      }),
+    },
+  );
+}
+
+export async function deleteBroadcastListApi(
+  broadcastId: string,
+): Promise<void> {
+  await apiRequest<void>(`/api/v1/broadcasts/${broadcastId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function sendBroadcastMessageApi(
+  broadcastId: string,
+  content: string,
+): Promise<BroadcastSendResponse> {
+  return apiRequest<BroadcastSendResponse>(
+    `/api/v1/broadcasts/${broadcastId}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    },
+  );
+}
+
+export async function getBroadcastMessageHistoryApi(
+  broadcastId: string,
+): Promise<BroadcastMessage[]> {
+  const response = await apiRequest<BroadcastMessageHistoryResponse>(
+    `/api/v1/broadcasts/${broadcastId}/messages`,
+  );
+
+  return response.messages.map((message) => ({
+    id: message.id,
+    broadcastId: message.broadcast_list_id,
+    text: message.content ?? "",
+    timestamp: message.created_at,
+    recipientIds: message.recipient_ids,
+  }));
 }

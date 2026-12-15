@@ -62,10 +62,6 @@ function ErrorNotificationItem({
         <p className="error-notification-message">
           {error.message}
         </p>
-
-        <p className="error-notification-meta">
-          {error.method} · {error.status} · {error.endpoint}
-        </p>
       </div>
 
       <button

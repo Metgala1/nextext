@@ -2,12 +2,13 @@
 "use client";
 
 import { AlertTriangle, X } from "lucide-react";
+import { useState } from "react";
 
 type DeleteBroadcastDialogProps = {
   isOpen: boolean;
   broadcastName: string;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => Promise<void>;
 };
 
 export default function DeleteBroadcastDialog({
@@ -16,7 +17,18 @@ export default function DeleteBroadcastDialog({
   onClose,
   onConfirm,
 }: DeleteBroadcastDialogProps) {
+  const [isDeleting, setIsDeleting] = useState(false);
   if (!isOpen) return null;
+
+  async function handleConfirm() {
+  setIsDeleting(true);
+
+  try {
+    await onConfirm();
+  } finally {
+    setIsDeleting(false);
+  }
+}
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -33,7 +45,8 @@ export default function DeleteBroadcastDialog({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleConfirm}
+            disabled={isDeleting}
             aria-label="Close dialog"
             className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated"
           >
@@ -73,7 +86,7 @@ export default function DeleteBroadcastDialog({
             onClick={onConfirm}
             className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700"
           >
-            Delete list
+            {isDeleting ? "Deleting..." : "Delete list"}
           </button>
         </div>
       </div>
