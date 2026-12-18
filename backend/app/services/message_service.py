@@ -13,6 +13,9 @@ from app.repositories.conversation_member_repository import (
     ConversationMemberRepository,
 )
 from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.message_attachment_repository import (
+    MessageAttachmentRepository,
+)
 from app.repositories.message_reaction_repository import (
     MessageReactionRepository,
 )
@@ -75,6 +78,7 @@ class MessageService:
         sender: User,
         content: str | None,
         reply_to_message_id: uuid.UUID | None = None,
+        attachment_ids: list[uuid.UUID] | None = None,
     ) -> Message:
 
         # 1. Retrieve the conversation.
@@ -133,11 +137,34 @@ class MessageService:
                 "Conversation not found."
             )
 
-        # 3. Validate message content.
-        if content is None or not content.strip():
+        # 3. Validate message content and attachments.
+        cleaned_content = content.strip() if content else None
+        attachment_ids = attachment_ids or []
+
+        if not cleaned_content and not attachment_ids:
             raise InvalidMessageError(
-                "Message content cannot be empty."
+                "A message must contain text or at least one attachment."
             )
+
+        if len(attachment_ids) != len(set(attachment_ids)):
+            raise InvalidMessageError(
+                "Duplicate attachments are not allowed."
+            )
+
+        # Verify attachment ownership and upload status.
+        if attachment_ids:
+            attachments = (
+                await MessageAttachmentRepository.get_ready_owned_by_ids(
+                    db,
+                    attachment_ids=attachment_ids,
+                    uploaded_by_user_id=sender.id,
+                )
+            )
+
+            if len(attachments) != len(attachment_ids):
+                raise InvalidMessageError(
+                    "One or more attachments are unavailable."
+                )
 
         # 4. Validate the original message if this is a reply.
         if reply_to_message_id is not None:
@@ -165,11 +192,19 @@ class MessageService:
             db,
             conversation_id=conversation_id,
             sender_id=sender.id,
-            content=content.strip(),
+            content=cleaned_content,
             reply_to_message_id=reply_to_message_id,
         )
 
-        # 7. Create delivery receipts for active recipients.
+        # 7. Link attachments to the message.
+        if attachment_ids:
+            await MessageAttachmentRepository.create_for_message(
+                db,
+                message_id=message.id,
+                attachment_ids=attachment_ids,
+            )
+
+        # 8. Create delivery receipts for active recipients.
         active_member_ids = await ConversationRepository.get_active_member_ids(
             db=db,
             conversation_id=conversation_id,
@@ -187,7 +222,7 @@ class MessageService:
             recipient_ids=recipient_ids,
         )
 
-        # 8. Retrieve the message with its reply preview.
+        # 9. Retrieve the message with its reply preview.
         message_with_reply = await MessageRepository.get_with_reply(
             db,
             message.id,
@@ -199,6 +234,7 @@ class MessageService:
             )
 
         return message_with_reply
+
 
     @staticmethod
     async def update_message(
@@ -250,11 +286,23 @@ class MessageService:
             )
 
         # 7. Persist the update.
-        return await MessageRepository.update_content(
+        await MessageRepository.update_content(
             db,
             message=message,
             content=content.strip(),
         )
+
+        updated_message = await MessageRepository.get_with_reply(
+            db,
+            message.id,
+        )
+
+        if updated_message is None:
+            raise RuntimeError(
+                "Updated message could not be retrieved."
+            )
+
+        return updated_message
 
 
     @staticmethod
@@ -467,7 +515,7 @@ class MessageService:
             )
 
         # 2. Retrieve the original message.
-        original_message = await MessageRepository.get_by_id(
+        original_message = await MessageRepository.get_with_reply(
             db,
             message_id,
         )
@@ -481,8 +529,8 @@ class MessageService:
 
         # 3. Ensure the original message has forwardable content.
         if (
-            original_message.content is None
-            or not original_message.content.strip()
+            not original_message.content
+            and not original_message.attachments
         ):
             raise InvalidMessageError(
                 "This message cannot be forwarded."
@@ -511,6 +559,18 @@ class MessageService:
             content=original_message.content,
             is_forwarded=True,
         )
+        
+        attachment_ids = [
+            link.attachment_id
+            for link in original_message.attachments
+        ]
+
+        if attachment_ids:
+            await MessageAttachmentRepository.create_for_message(
+                db,
+                message_id=forwarded_message.id,
+                attachment_ids=attachment_ids,
+            )
 
         # 7. Retrieve active destination conversation members.
         active_member_ids = (

@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.message_attachment import MessageAttachmentResponse
+
 
 class MessageReactionSummary(BaseModel):
     user_id: uuid.UUID
@@ -17,13 +19,29 @@ class MessageCreate(BaseModel):
     conversation_id: uuid.UUID
     content: str | None = Field(default=None, max_length=10000)
     reply_to_message_id: uuid.UUID | None = None
+    attachment_ids: list[uuid.UUID] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_content(self):
-        if self.content is not None and not self.content.strip():
-            raise ValueError("Message content cannot be empty.")
+        if (
+            self.content is not None
+            and not self.content.strip()
+            and not self.attachment_ids
+        ):
+            raise ValueError(
+                "A message must contain text or at least one attachment."
+            )
+
+        if not self.content and not self.attachment_ids:
+            raise ValueError(
+                "A message must contain text or at least one attachment."
+            )
+
+        if len(self.attachment_ids) != len(set(self.attachment_ids)):
+            raise ValueError("Duplicate attachments are not allowed.")
 
         return self
+
 
 
 class MessageUpdate(BaseModel):
@@ -52,19 +70,38 @@ class MessageResponse(BaseModel):
     delivered_at: datetime | None = None
     read_at: datetime | None = None
     reactions: list[MessageReactionSummary] = Field(default_factory=list)
+    attachments: list[MessageAttachmentResponse] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 
 
+
 class MessageSendRequest(BaseModel):
-    content: str = Field(min_length=1, max_length=10000)
+    content: str | None = Field(default=None, max_length=10000)
     reply_to_message_id: uuid.UUID | None = None
+    attachment_ids: list[uuid.UUID] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_content(self):
-        if not self.content.strip():
-            raise ValueError("Message content cannot be empty.")
+        if (
+            self.content is not None
+            and not self.content.strip()
+            and not self.attachment_ids
+        ):
+            raise ValueError(
+                "A message must contain text or at least one attachment."
+            )
+
+        if not self.content and not self.attachment_ids:
+            raise ValueError(
+                "A message must contain text or at least one attachment."
+            )
+
+        if len(self.attachment_ids) != len(set(self.attachment_ids)):
+            raise ValueError("Duplicate attachments are not allowed.")
+
         return self
+
 
 
 class MessageForwardRequest(BaseModel):

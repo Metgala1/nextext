@@ -1,6 +1,7 @@
 
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Boolean,
@@ -16,6 +17,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.models.message_attachment import MessageAttachment
 
 
 class Message(Base):
@@ -62,6 +66,13 @@ class Message(Base):
         onupdate=func.now(),
         nullable=False,
     )
+    
+    attachments: Mapped[list[MessageAttachment]] = relationship(
+    "MessageAttachment",
+    back_populates="message",
+    cascade="all, delete-orphan",
+    order_by="MessageAttachment.position",
+)
 
     edited_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

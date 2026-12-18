@@ -70,6 +70,7 @@ async def send_message(
             sender=current_user,
             content=request.content,
             reply_to_message_id=request.reply_to_message_id,
+            attachment_ids=request.attachment_ids,
         )
 
         await db.commit()

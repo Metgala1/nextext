@@ -1,3 +1,4 @@
+from app.models.attachment import Attachment
 from app.models.broadcast_list import BroadcastList
 from app.models.broadcast_message import BroadcastMessage
 from app.models.broadcast_recipient import BroadcastRecipient
@@ -22,6 +23,7 @@ from app.models.user import User
 from app.models.user_block import UserBlock
 
 __all__ = [
+    "Attachment",
     "BroadcastList",
     "BroadcastMessage",
     "BroadcastRecipient",

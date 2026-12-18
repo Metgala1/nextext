@@ -1,22 +1,24 @@
 
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
-    BigInteger,
-    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     Integer,
-    String,
     UniqueConstraint,
     Uuid,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.models.attachment import Attachment
+    from app.models.message import Message
 
 
 class MessageAttachment(Base):
@@ -30,51 +32,21 @@ class MessageAttachment(Base):
 
     message_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey(
-            "messages.id",
-            ondelete="CASCADE",
-        ),
+        ForeignKey("messages.id", ondelete="CASCADE"),
         nullable=False,
     )
 
-    file_name: Mapped[str] = mapped_column(
-        String(255),
+    attachment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("attachments.id", ondelete="CASCADE"),
         nullable=False,
     )
 
-    storage_key: Mapped[str] = mapped_column(
-        String(512),
-        nullable=False,
-    )
-
-    mime_type: Mapped[str] = mapped_column(
-        String(127),
-        nullable=False,
-    )
-
-    media_type: Mapped[str] = mapped_column(
-        String(20),
-        nullable=False,
-    )
-
-    size_bytes: Mapped[int] = mapped_column(
-        BigInteger,
-        nullable=False,
-    )
-
-    width: Mapped[int | None] = mapped_column(
+    position: Mapped[int] = mapped_column(
         Integer,
-        nullable=True,
-    )
-
-    height: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
-
-    duration_seconds: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
+        nullable=False,
+        default=0,
+        server_default="0",
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -83,30 +55,29 @@ class MessageAttachment(Base):
         nullable=False,
     )
 
+    message: Mapped[Message] = relationship(
+        "Message",
+        back_populates="attachments",
+    )
+
+    attachment: Mapped[Attachment] = relationship(
+        "Attachment",
+        back_populates="message_links",
+    )
+
     __table_args__ = (
         UniqueConstraint(
-            "storage_key",
-            name="uq_message_attachments_storage_key",
+            "message_id",
+            "attachment_id",
+            name="uq_message_attachments_message_attachment",
         ),
         Index(
             "ix_message_attachments_message_id",
             "message_id",
         ),
-        CheckConstraint(
-            "media_type IN ('image', 'video', 'audio', 'document')",
-            name="check_message_attachments_media_type",
-        ),
-        CheckConstraint(
-            "size_bytes > 0",
-            name="check_message_attachments_size_positive",
-        ),
-        CheckConstraint(
-            "(width IS NULL OR width > 0) "
-            "AND (height IS NULL OR height > 0)",
-            name="check_message_attachments_dimensions_positive",
-        ),
-        CheckConstraint(
-            "duration_seconds IS NULL OR duration_seconds > 0",
-            name="check_message_attachments_duration_positive",
+        Index(
+            "ix_message_attachments_attachment_id",
+            "attachment_id",
         ),
     )
+

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.message import Message
+from app.models.message_attachment import MessageAttachment
 from app.models.message_receipt import MessageReceipt
 from app.utils.message_cursor import MessageCursor
 
@@ -59,6 +60,7 @@ class MessageRepository:
 
         return result.scalar_one_or_none()
 
+
     @staticmethod
     async def get_with_reply(
         db: AsyncSession,
@@ -66,13 +68,19 @@ class MessageRepository:
     ) -> Message | None:
         statement = (
             select(Message)
-            .options(selectinload(Message.reply_to_message))
+            .options(
+                selectinload(Message.reply_to_message),
+                selectinload(Message.attachments).selectinload(
+                    MessageAttachment.attachment
+                ),
+            )
             .where(Message.id == message_id)
         )
 
         result = await db.execute(statement)
 
         return result.scalar_one_or_none()
+
 
     @staticmethod
     async def update_content(
@@ -126,10 +134,11 @@ class MessageRepository:
                     MessageReceipt.user_id == recipient_user_id,
                 ),
             )
-            .options(selectinload(Message.reply_to_message))
-            .where(
-                Message.conversation_id == conversation_id,
-                Message.deleted_at.is_(None),
+            .options(
+                selectinload(Message.reply_to_message),
+                selectinload(Message.attachments).selectinload(
+                    MessageAttachment.attachment
+                ),
             )
         )
 
