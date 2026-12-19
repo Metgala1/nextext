@@ -2,9 +2,11 @@ import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.broadcast_message import BroadcastMessage
 from app.models.message import Message
+from app.models.message_attachment import MessageAttachment
 
 
 class BroadcastMessageRepository:
@@ -36,6 +38,7 @@ class BroadcastMessageRepository:
 
         return rows
     
+    
     @staticmethod
     async def get_history(
         db: AsyncSession,
@@ -51,6 +54,11 @@ class BroadcastMessageRepository:
             .where(
                 BroadcastMessage.broadcast_list_id == broadcast_list_id,
                 Message.deleted_at.is_(None),
+            )
+            .options(
+                selectinload(Message.attachments).selectinload(
+                    MessageAttachment.attachment
+                ),
             )
             .order_by(
                 Message.created_at.desc(),

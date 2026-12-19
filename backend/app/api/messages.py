@@ -134,6 +134,14 @@ async def send_message(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(error),
         ) from error
+    
+    except InvalidMessageError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
 
     except Exception:
         await db.rollback()

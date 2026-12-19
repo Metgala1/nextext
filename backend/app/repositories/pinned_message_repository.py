@@ -6,8 +6,10 @@ from typing import Literal
 from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.message import Message
+from app.models.message_attachment import MessageAttachment
 from app.models.pinned_message import PinnedMessage
 
 PinScope = Literal["personal", "group"]
@@ -73,11 +75,11 @@ class PinnedMessageRepository:
     
     @staticmethod
     async def get_visible_pins(
-        db: AsyncSession,
-        *,
-        conversation_id: uuid.UUID,
-        user_id: uuid.UUID,
-        cleared_at: datetime | None = None,
+    db: AsyncSession,
+    *,
+    conversation_id: uuid.UUID,
+    user_id: uuid.UUID,
+    cleared_at: datetime | None = None,
     ) -> list[tuple[PinnedMessage, Message]]:
 
         statement = (
@@ -106,7 +108,16 @@ class PinnedMessageRepository:
                 Message.created_at > cleared_at
             )
 
-        statement = statement.order_by(PinnedMessage.created_at.desc())
+        statement = (
+            statement
+            .options(
+                selectinload(Message.reply_to_message),
+                selectinload(Message.attachments).selectinload(
+                    MessageAttachment.attachment
+                ),
+            )
+            .order_by(PinnedMessage.created_at.desc())
+        )
 
         result = await db.execute(statement)
 

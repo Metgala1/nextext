@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.models.conversation_member import ConversationMember
 from app.models.message import Message
+from app.models.message_attachment import MessageAttachment
 from app.models.starred_message import StarredMessage
 
 
@@ -109,6 +110,9 @@ class StarredMessageRepository:
             )
             .options(
                 selectinload(Message.reply_to_message),
+                selectinload(Message.attachments).selectinload(
+                    MessageAttachment.attachment
+                ),
             )
             .order_by(
                 StarredMessage.created_at.desc(),

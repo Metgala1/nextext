@@ -12,7 +12,11 @@ class Settings(BaseSettings):
     "http://localhost:3000",
     "http://127.0.0.1:3000",
     ]
-    
+    SUPABASE_URL: str | None = None
+    SUPABASE_SECRET_KEY: str | None = None
+    SUPABASE_STORAGE_BUCKET: str = "nextext-media"
+    MAX_ATTACHMENT_SIZE_BYTES: int = 50 * 1024 * 1024
+        
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

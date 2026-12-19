@@ -141,7 +141,11 @@ class MessageRepository:
                 ),
             )
         )
-
+        
+        # Exclude messages that have been soft-deleted.
+        statement = statement.where(
+            Message.deleted_at.is_(None)
+        )
         # Hide messages sent before or when this user cleared the conversation.
         if cleared_at is not None:
             statement = statement.where(

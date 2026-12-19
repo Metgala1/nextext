@@ -24,7 +24,7 @@ async def register_user(api_client, phone_number: str, username: str):
             "username": username,
         },
     )
-    assert register_response.status_code == 201
+    assert register_response.status_code == 201, register_response.text
 
     return register_response.json()
 

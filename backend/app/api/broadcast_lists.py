@@ -291,6 +291,7 @@ async def send_broadcast_message(
             owner=current_user,
             broadcast_list_id=broadcast_list_id,
             content=request.content,
+            attachment_ids=request.attachment_ids
         )
 
         deliveries = [

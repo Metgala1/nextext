@@ -618,9 +618,9 @@ class MessageService:
     ) -> tuple[StarredMessage, Message]:
         
         #1. Retriev the message.
-        message = await MessageRepository.get_by_id(
+        message = await MessageRepository.get_with_reply(
             db,
-            message_id
+            message_id,
         )
         
         if (
@@ -731,7 +731,7 @@ class MessageService:
             raise ConversationAccessError("Conversation not found.")
 
         # 3. Retrieve the message.
-        message = await MessageRepository.get_by_id(
+        message = await MessageRepository.get_with_reply(
             db,
             message_id,
         )

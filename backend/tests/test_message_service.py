@@ -4,9 +4,11 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
+from app.models.attachment import Attachment
 from app.models.conversation import Conversation
 from app.models.conversation_member import ConversationMember
 from app.models.message import Message
+from app.models.message_attachment import MessageAttachment
 from app.models.user import User
 from app.models.user_block import UserBlock
 from app.repositories.conversation_member_repository import (
@@ -23,6 +25,67 @@ from app.services.message_service import (
 from app.services.user_block_service import UserBlockService
 from tests.helpers import register_and_login, register_user
 
+
+async def create_test_attachment(
+    db_session,
+    *,
+    owner_id: uuid.UUID,
+    status: str = "ready",
+    file_name: str = "photo.jpg",
+) -> Attachment:
+    attachment = Attachment(
+        uploaded_by_user_id=owner_id,
+        storage_provider="supabase",
+        bucket="nextext-media",
+        storage_key=f"test/{uuid.uuid4()}.jpg",
+        file_name=file_name,
+        mime_type="image/jpeg",
+        media_type="image",
+        size_bytes=1024,
+        status=status,
+    )
+
+    db_session.add(attachment)
+    await db_session.flush()
+
+    return attachment
+
+
+async def create_forwarding_test_setup(
+    api_client,
+    db_session,
+    *,
+    suffix: str,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone=f"+237699300{int(suffix):03d}",
+        bob_phone=f"+237699301{int(suffix):03d}",
+        alice_username=f"forward_alice_{suffix}",
+        bob_username=f"forward_bob_{suffix}",
+    )
+
+    charlie_phone = f"+237699302{int(suffix):03d}"
+
+    charlie_data = await register_user(
+        api_client,
+        charlie_phone,
+        f"forward_charlie_{suffix}",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": charlie_phone},
+    )
+    assert contact_response.status_code == 201
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+    assert alice is not None
+
+    return alice, conversation_id, uuid.UUID(charlie_data["id"])
 
 async def test_active_member_can_send_message(api_client, db_session):
     # 1. Create Alice and authenticate her.
@@ -1915,3 +1978,416 @@ async def test_user_cannot_forward_message_to_contact_who_blocked_them(
             sender=alice,
             destination_user_id=uuid.UUID(charlie_data["id"]),
         )
+        
+
+async def test_member_can_send_attachment_only_message(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300401",
+        bob_phone="+237699300402",
+        alice_username="media_only_alice",
+        bob_username="media_only_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    attachment = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+    )
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content=None,
+        attachment_ids=[attachment.id],
+    )
+
+    assert message.content is None
+    assert len(message.attachments) == 1
+    assert message.attachments[0].attachment_id == attachment.id
+
+
+async def test_member_can_send_text_with_multiple_attachments(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300411",
+        bob_phone="+237699300412",
+        alice_username="media_multi_alice",
+        bob_username="media_multi_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    first = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="first.jpg",
+    )
+    second = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="second.jpg",
+    )
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Here are the photos.",
+        attachment_ids=[first.id, second.id],
+    )
+
+    assert message.content == "Here are the photos."
+    assert len(message.attachments) == 2
+
+
+async def test_message_attachments_preserve_order(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300421",
+        bob_phone="+237699300422",
+        alice_username="media_order_alice",
+        bob_username="media_order_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    first = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="first.jpg",
+    )
+    second = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="second.jpg",
+    )
+
+    message = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Ordered photos",
+        attachment_ids=[second.id, first.id],
+    )
+
+    assert [
+        link.attachment_id for link in message.attachments
+    ] == [second.id, first.id]
+
+    assert [
+        link.position for link in message.attachments
+    ] == [0, 1]
+
+
+
+
+async def test_member_cannot_send_another_users_attachment(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300431",
+        bob_phone="+237699300432",
+        alice_username="media_owner_alice",
+        bob_username="media_owner_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+
+    result = await db_session.execute(
+        select(User).where(User.phone_number == "+237699300432")
+    )
+    bob = result.scalar_one_or_none()
+
+    assert alice is not None
+    assert bob is not None
+
+    attachment = await create_test_attachment(
+        db_session,
+        owner_id=bob.id,
+    )
+
+    with pytest.raises(
+        InvalidMessageError,
+        match="attachments are unavailable",
+    ):
+        await MessageService.send_message(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+            content="This isn't my file.",
+            attachment_ids=[attachment.id],
+        )
+
+
+
+
+async def test_member_cannot_send_failed_attachment(
+    api_client,
+    db_session,
+):
+    alice_data, conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300441",
+        bob_phone="+237699300442",
+        alice_username="media_failed_alice",
+        bob_username="media_failed_bob",
+    )
+
+    alice = await db_session.get(User, uuid.UUID(alice_data["id"]))
+    assert alice is not None
+
+    attachment = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        status="failed",
+    )
+
+    with pytest.raises(
+        InvalidMessageError,
+        match="attachments are unavailable",
+    ):
+        await MessageService.send_message(
+            db_session,
+            conversation_id=conversation_id,
+            sender=alice,
+            content="Failed upload",
+            attachment_ids=[attachment.id],
+        )
+
+
+
+async def test_forward_attachment_only_message(
+    api_client,
+    db_session,
+):
+    alice, conversation_id, charlie_id = (
+        await create_forwarding_test_setup(
+            api_client,
+            db_session,
+            suffix="601",
+        )
+    )
+
+    attachment = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+    )
+
+    original = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content=None,
+        attachment_ids=[attachment.id],
+    )
+
+    forwarded = await MessageService.forward_message(
+        db_session,
+        source_conversation_id=conversation_id,
+        message_id=original.id,
+        sender=alice,
+        destination_user_id=charlie_id,
+    )
+
+    assert forwarded.content is None
+    assert forwarded.is_forwarded is True
+    assert len(forwarded.attachments) == 1
+    assert forwarded.attachments[0].attachment_id == attachment.id
+    assert forwarded.attachments[0].attachment.file_name == "photo.jpg"
+
+
+async def test_forward_message_with_multiple_attachments(
+    api_client,
+    db_session,
+):
+    alice, conversation_id, charlie_id = (
+        await create_forwarding_test_setup(
+            api_client,
+            db_session,
+            suffix="602",
+        )
+    )
+
+    first = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="first.jpg",
+    )
+    second = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="second.jpg",
+    )
+
+    original = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Here are the photos.",
+        attachment_ids=[first.id, second.id],
+    )
+
+    forwarded = await MessageService.forward_message(
+        db_session,
+        source_conversation_id=conversation_id,
+        message_id=original.id,
+        sender=alice,
+        destination_user_id=charlie_id,
+    )
+
+    assert forwarded.content == "Here are the photos."
+    assert len(forwarded.attachments) == 2
+    assert {
+        link.attachment_id for link in forwarded.attachments
+    } == {first.id, second.id}
+
+
+async def test_forwarding_preserves_attachment_order(
+    api_client,
+    db_session,
+):
+    alice, conversation_id, charlie_id = (
+        await create_forwarding_test_setup(
+            api_client,
+            db_session,
+            suffix="603",
+        )
+    )
+
+    first = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="first.jpg",
+    )
+    second = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="second.jpg",
+    )
+    third = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="third.jpg",
+    )
+
+    original = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Three photos.",
+        attachment_ids=[third.id, first.id, second.id],
+    )
+
+    forwarded = await MessageService.forward_message(
+        db_session,
+        source_conversation_id=conversation_id,
+        message_id=original.id,
+        sender=alice,
+        destination_user_id=charlie_id,
+    )
+
+    assert [
+        link.attachment_id for link in forwarded.attachments
+    ] == [third.id, first.id, second.id]
+
+    assert [
+        link.position for link in forwarded.attachments
+    ] == [0, 1, 2]
+
+
+async def test_forwarding_reuses_existing_attachment_records(
+    api_client,
+    db_session,
+):
+    alice, conversation_id, charlie_id = (
+        await create_forwarding_test_setup(
+            api_client,
+            db_session,
+            suffix="604",
+        )
+    )
+
+    first = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+    )
+    second = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+    )
+
+    original = await MessageService.send_message(
+        db_session,
+        conversation_id=conversation_id,
+        sender=alice,
+        content="Forward these files.",
+        attachment_ids=[first.id, second.id],
+    )
+
+    forwarded = await MessageService.forward_message(
+        db_session,
+        source_conversation_id=conversation_id,
+        message_id=original.id,
+        sender=alice,
+        destination_user_id=charlie_id,
+    )
+
+    attachment_records = (
+        await db_session.execute(
+            select(Attachment).where(
+                Attachment.uploaded_by_user_id == alice.id
+            )
+        )
+    ).scalars().all()
+
+    assert len(attachment_records) == 2
+    assert {
+        link.attachment_id for link in forwarded.attachments
+    } == {first.id, second.id}
+
+    original_links = (
+        await db_session.execute(
+            select(MessageAttachment).where(
+                MessageAttachment.message_id == original.id
+            )
+        )
+    ).scalars().all()
+
+    forwarded_links = (
+        await db_session.execute(
+            select(MessageAttachment).where(
+                MessageAttachment.message_id == forwarded.id
+            )
+        )
+    ).scalars().all()
+
+    assert len(original_links) == 2
+    assert len(forwarded_links) == 2
+    assert {
+        link.attachment_id for link in original_links
+    } == {
+        link.attachment_id for link in forwarded_links
+    }
+
+    assert {
+        link.id for link in original_links
+    }.isdisjoint({
+        link.id for link in forwarded_links
+    })

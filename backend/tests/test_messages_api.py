@@ -10,6 +10,35 @@ from app.models.conversation_member import ConversationMember
 from app.models.message import Message
 from app.models.message_receipt import MessageReceipt
 
+from app.models.attachment import Attachment
+from app.models.message_attachment import MessageAttachment
+from app.models.user import User
+
+
+
+async def create_test_attachment(
+    db_session,
+    *,
+    owner_id: uuid.UUID,
+    status: str = "ready",
+    file_name: str = "photo.jpg",
+) -> Attachment:
+    attachment = Attachment(
+        uploaded_by_user_id=owner_id,
+        storage_provider="supabase",
+        bucket="nextext-media",
+        storage_key=f"test/{uuid.uuid4()}.jpg",
+        file_name=file_name,
+        mime_type="image/jpeg",
+        media_type="image",
+        size_bytes=1024,
+        status=status,
+    )
+
+    db_session.add(attachment)
+    await db_session.flush()
+
+    return attachment
 
 async def register_user(api_client, phone_number: str, username: str):
     otp_response = await api_client.post(
@@ -64,6 +93,83 @@ async def login_user(api_client, phone_number: str):
         json={"verification_id": otp_data["verification_id"]},
     )
     assert login_response.status_code == 200
+
+
+async def create_test_attachment(
+    db_session,
+    *,
+    owner_id: uuid.UUID,
+    status: str = "ready",
+    file_name: str = "photo.jpg",
+) -> Attachment:
+    attachment = Attachment(
+        uploaded_by_user_id=owner_id,
+        storage_provider="supabase",
+        bucket="nextext-media",
+        storage_key=f"test/{uuid.uuid4()}.jpg",
+        file_name=file_name,
+        mime_type="image/jpeg",
+        media_type="image",
+        size_bytes=1024,
+        status=status,
+    )
+
+    db_session.add(attachment)
+    await db_session.flush()
+
+    return attachment
+
+
+async def create_test_direct_conversation(
+    api_client,
+    db_session,
+    *,
+    alice_phone: str,
+    bob_phone: str,
+    alice_username: str,
+    bob_username: str,
+):
+    alice_data = await register_and_login(
+        api_client,
+        alice_phone,
+        alice_username,
+    )
+
+    bob_data = await register_user(
+        api_client,
+        bob_phone,
+        bob_username,
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": bob_phone},
+    )
+    assert contact_response.status_code == 201
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob_data["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+    bob = await db_session.get(
+        User,
+        uuid.UUID(bob_data["id"]),
+    )
+
+    assert alice is not None
+    assert bob is not None
+
+    return (
+        alice,
+        bob,
+        conversation_response.json()["id"],
+    )
 
 
 async def register_and_login(api_client, phone_number: str, username: str):
@@ -3904,7 +4010,7 @@ async def test_clearing_conversation_only_affects_current_user(
 async def test_departed_group_member_cannot_send_or_retrieve_group_messages(
     api_client,
 ):
-    alice = await register_and_login(
+    await register_and_login(
         api_client,
         "+237699300401",
         "group_access_alice",
@@ -3957,7 +4063,7 @@ async def test_departed_group_member_cannot_send_or_retrieve_group_messages(
 async def test_new_group_member_starts_with_fresh_message_history(
     api_client,
 ):
-    alice = await register_and_login(
+    await register_and_login(
         api_client,
         "+237699300405",
         "new_member_alice",
@@ -4046,3 +4152,311 @@ async def test_new_group_member_starts_with_fresh_message_history(
         "Message before Carol joined",
         "Message after Carol joined",
     }
+    
+
+async def test_user_can_send_attachment_only_message(
+    api_client,
+    db_session,
+):
+    alice, _, conversation_id = await create_test_direct_conversation(
+        api_client,
+        db_session,
+        alice_phone="+237699301001",
+        bob_phone="+237699301002",
+        alice_username="api_media_only_alice",
+        bob_username="api_media_only_bob",
+    )
+
+    attachment = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+    )
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={
+            "attachment_ids": [str(attachment.id)],
+        },
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["content"] is None
+    assert len(data["attachments"]) == 1
+    assert data["attachments"][0]["attachment_id"] == str(attachment.id)
+    assert data["attachments"][0]["attachment"]["file_name"] == "photo.jpg"
+    assert data["attachments"][0]["attachment"]["status"] == "ready"
+
+
+async def test_user_can_send_text_with_multiple_attachments(
+    api_client,
+    db_session,
+):
+    alice, _, conversation_id = await create_test_direct_conversation(
+        api_client,
+        db_session,
+        alice_phone="+237699301011",
+        bob_phone="+237699301012",
+        alice_username="api_media_multi_alice",
+        bob_username="api_media_multi_bob",
+    )
+
+    first = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="first.jpg",
+    )
+    second = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="second.jpg",
+    )
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={
+            "content": "Here are my photos.",
+            "attachment_ids": [
+                str(first.id),
+                str(second.id),
+            ],
+        },
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["content"] == "Here are my photos."
+    assert [
+        item["attachment"]["file_name"]
+        for item in data["attachments"]
+    ] == ["first.jpg", "second.jpg"]
+
+    assert [
+        item["position"]
+        for item in data["attachments"]
+    ] == [0, 1]
+
+
+async def test_user_cannot_send_another_users_attachment(
+    api_client,
+    db_session,
+):
+    alice, bob, conversation_id = await create_test_direct_conversation(
+        api_client,
+        db_session,
+        alice_phone="+237699301021",
+        bob_phone="+237699301022",
+        alice_username="api_media_owner_alice",
+        bob_username="api_media_owner_bob",
+    )
+
+    attachment = await create_test_attachment(
+        db_session,
+        owner_id=bob.id,
+    )
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={
+            "content": "Trying to use Bob's attachment.",
+            "attachment_ids": [str(attachment.id)],
+        },
+    )
+
+    assert response.status_code == 400
+
+    saved_message = await db_session.scalar(
+        select(Message).where(
+            Message.conversation_id == uuid.UUID(conversation_id),
+        )
+    )
+    assert saved_message is None
+
+
+async def test_user_cannot_send_pending_attachment(
+    api_client,
+    db_session,
+):
+    alice, _, conversation_id = await create_test_direct_conversation(
+        api_client,
+        db_session,
+        alice_phone="+237699301031",
+        bob_phone="+237699301032",
+        alice_username="api_media_pending_alice",
+        bob_username="api_media_pending_bob",
+    )
+
+    attachment = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        status="pending",
+    )
+
+    response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={
+            "content": "This upload is not ready.",
+            "attachment_ids": [str(attachment.id)],
+        },
+    )
+
+    assert response.status_code == 400
+
+    saved_message = await db_session.scalar(
+        select(Message).where(
+            Message.conversation_id == uuid.UUID(conversation_id),
+        )
+    )
+    assert saved_message is None
+
+
+async def test_message_history_returns_attachment_metadata(
+    api_client,
+    db_session,
+):
+    alice, _, conversation_id = await create_test_direct_conversation(
+        api_client,
+        db_session,
+        alice_phone="+237699301041",
+        bob_phone="+237699301042",
+        alice_username="api_media_history_alice",
+        bob_username="api_media_history_bob",
+    )
+
+    attachment = await create_test_attachment(
+        db_session,
+        owner_id=alice.id,
+        file_name="history-photo.jpg",
+    )
+
+    send_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={
+            "attachment_ids": [str(attachment.id)],
+        },
+    )
+
+    assert send_response.status_code == 201
+
+    history_response = await api_client.get(
+        f"/api/v1/conversations/{conversation_id}/messages",
+    )
+
+    assert history_response.status_code == 200
+
+    messages = history_response.json()["messages"]
+
+    assert len(messages) == 1
+
+    returned_message = messages[0]
+
+    assert returned_message["id"] == send_response.json()["id"]
+    assert len(returned_message["attachments"]) == 1
+    assert (
+        returned_message["attachments"][0]["attachment"]["file_name"]
+        == "history-photo.jpg"
+    )
+
+
+async def test_forwarded_message_api_returns_attachment_metadata(
+    api_client,
+    db_session,
+):
+    alice = await register_and_login(
+        api_client,
+        "+237699300605",
+        "forward_media_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300606",
+        "forward_media_bob",
+    )
+
+    carol = await register_user(
+        api_client,
+        "+237699300607",
+        "forward_media_carol",
+    )
+
+    for phone_number in ["+237699300606", "+237699300607"]:
+        response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert response.status_code == 201
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": bob["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    conversation_id = conversation_response.json()["id"]
+
+    attachments = [
+        await create_test_attachment(
+            db_session,
+            owner_id=uuid.UUID(alice["id"]),
+            file_name="first.jpg",
+        ),
+        await create_test_attachment(
+            db_session,
+            owner_id=uuid.UUID(alice["id"]),
+            file_name="second.jpg",
+        ),
+    ]
+
+    attachment_ids = [str(item.id) for item in attachments]
+
+    original_response = await api_client.post(
+        f"/api/v1/conversations/{conversation_id}/messages",
+        json={
+            "content": "Check these photos.",
+            "attachment_ids": attachment_ids,
+        },
+    )
+    assert original_response.status_code == 201
+
+    original = original_response.json()
+
+    forward_response = await api_client.post(
+        (
+            f"/api/v1/conversations/{conversation_id}"
+            f"/messages/{original['id']}/forward"
+        ),
+        json={"destination_user_id": carol["id"]},
+    )
+
+    assert forward_response.status_code == 201
+
+    forwarded = forward_response.json()
+
+    assert forwarded["is_forwarded"] is True
+    assert forwarded["content"] == "Check these photos."
+    assert len(forwarded["attachments"]) == 2
+
+    assert [
+        item["attachment_id"]
+        for item in forwarded["attachments"]
+    ] == attachment_ids
+
+    assert [
+        item["position"]
+        for item in forwarded["attachments"]
+    ] == [0, 1]
+
+    assert [
+        item["attachment"]["file_name"]
+        for item in forwarded["attachments"]
+    ] == ["first.jpg", "second.jpg"]
+
+    assert all(
+        item["attachment"]["status"] == "ready"
+        for item in forwarded["attachments"]
+    )

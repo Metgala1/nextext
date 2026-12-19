@@ -1,3 +1,4 @@
+
 import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,18 +44,28 @@ class BroadcastMessageService:
         *,
         owner: User,
         broadcast_list_id: uuid.UUID,
-        content: str,
+        content: str | None,
+        attachment_ids: list[uuid.UUID] | None = None,
     ) -> dict:
-        # 1. Validate the text once, before touching anything.
-        cleaned_content = content.strip() if content else ""
+        # 1. Validate the message before touching anything.
+        cleaned_content = content.strip() if content else None
+        attachment_ids = attachment_ids or []
 
-        if not cleaned_content:
+        if not cleaned_content and not attachment_ids:
             raise InvalidMessageError(
-                "Message content cannot be empty."
+                "A broadcast must contain text or at least one attachment."
             )
 
-        if len(cleaned_content) > MAX_BROADCAST_LENGTH:
+        if (
+            cleaned_content
+            and len(cleaned_content) > MAX_BROADCAST_LENGTH
+        ):
             raise InvalidMessageError("Message is too long.")
+
+        if len(attachment_ids) != len(set(attachment_ids)):
+            raise InvalidMessageError(
+                "Duplicate attachments are not allowed."
+            )
 
         # 2. Only the owner can send to a list.
         broadcast_list = await BroadcastListRepository.get_owned(
@@ -82,8 +93,7 @@ class BroadcastMessageService:
             )
 
         # 4. Deliver one ordinary direct message per recipient.
-        #    Each delivery runs in its own savepoint, so a failure
-        #    undoes only that recipient's work.
+        # Each delivery runs in its own savepoint.
         deliveries: list[tuple[uuid.UUID, Message]] = []
         skipped_user_ids: list[uuid.UUID] = []
 
@@ -105,6 +115,7 @@ class BroadcastMessageService:
                         conversation_id=conversation.id,
                         sender=owner,
                         content=cleaned_content,
+                        attachment_ids=attachment_ids,
                     )
 
             except (
@@ -138,7 +149,7 @@ class BroadcastMessageService:
             "deliveries": deliveries,
             "skipped_user_ids": skipped_user_ids,
         }
-    
+
     @staticmethod
     async def get_broadcast_history(
         db: AsyncSession,
@@ -146,7 +157,6 @@ class BroadcastMessageService:
         owner: User,
         broadcast_list_id: uuid.UUID,
     ) -> list[dict]:
-
         # 1. Verify that this list belongs to the requesting user.
         broadcast_list = await BroadcastListRepository.get_owned(
             db,
@@ -174,6 +184,7 @@ class BroadcastMessageService:
                     "id": delivery.send_id,
                     "broadcast_list_id": broadcast_list.id,
                     "content": message.content,
+                    "attachments": message.attachments,
                     "created_at": message.created_at,
                     "recipient_ids": [],
                 }

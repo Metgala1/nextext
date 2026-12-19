@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.attachments import router as attachments_router
 from app.api.auth import router as auth_router
 from app.api.blocks import router as blocks_router
 from app.api.broadcast_lists import router as broadcast_lists_router
@@ -93,5 +94,10 @@ app.include_router(
 
 app.include_router(
     broadcast_lists_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    attachments_router,
     prefix="/api/v1",
 )
