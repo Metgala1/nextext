@@ -84,6 +84,7 @@ async def test_upload_requires_authentication(api_client):
     assert response.status_code == 401
 
 
+
 @pytest.mark.asyncio
 async def test_authenticated_user_can_prepare_attachment_upload(
     api_client,
@@ -107,14 +108,18 @@ async def test_authenticated_user_can_prepare_attachment_upload(
         status="pending",
         created_at=datetime.now(UTC),
         uploaded_at=None,
+        bucket="nextext-media",
+        storage_key="users/test-user/test-file",
     )
 
     upload_details = {
-        "upload_endpoint": (
-            "https://test.storage.supabase.co/"
-            "storage/v1/upload/resumable"
+        "upload_url": (
+            "https://testproject.supabase.co/"
+            "storage/v1/object/upload/sign/"
+            "nextext-media/users/test-user/test-file?token=test-token"
         ),
-        "token": "temporary-test-token",
+        "bucket": "nextext-media",
+        "storage_key": "users/test-user/test-file",
     }
 
     create_upload_mock = AsyncMock(
@@ -139,14 +144,18 @@ async def test_authenticated_user_can_prepare_attachment_upload(
     assert response.status_code == 201
 
     data = response.json()
+
     assert data["attachment"]["id"] == str(attachment.id)
     assert data["attachment"]["file_name"] == "photo.jpg"
     assert data["attachment"]["media_type"] == "image"
     assert data["attachment"]["status"] == "pending"
-    assert data["upload_endpoint"] == upload_details["upload_endpoint"]
-    assert data["token"] == "temporary-test-token"
+
+    assert data["upload_url"] == upload_details["upload_url"]
+    assert data["bucket"] == "nextext-media"
+    assert data["storage_key"] == "users/test-user/test-file"
 
     create_upload_mock.assert_awaited_once()
+
 
 
 @pytest.mark.asyncio

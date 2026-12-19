@@ -1,3 +1,4 @@
+
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -33,13 +34,15 @@ async def test_get_object_metadata_returns_file_metadata(
 ):
     response = MagicMock()
     response.status_code = 200
-    response.headers = {
-        "content-length": "2048",
-        "content-type": "image/jpeg",
+    response.json.return_value = {
+        "metadata": {
+            "size": 2048,
+            "mimetype": "image/jpeg",
+        }
     }
 
     client = MagicMock()
-    client.head = AsyncMock(return_value=response)
+    client.get = AsyncMock(return_value=response)
 
     class MockAsyncClient:
         def __init__(self, *args, **kwargs):
@@ -66,7 +69,7 @@ async def test_get_object_metadata_returns_file_metadata(
         "mime_type": "image/jpeg",
     }
 
-    client.head.assert_awaited_once()
+    client.get.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -78,7 +81,7 @@ async def test_get_object_metadata_raises_when_object_is_missing(
     response.status_code = 404
 
     client = MagicMock()
-    client.head = AsyncMock(return_value=response)
+    client.get = AsyncMock(return_value=response)
 
     class MockAsyncClient:
         def __init__(self, *args, **kwargs):
@@ -108,7 +111,7 @@ async def test_get_object_metadata_raises_on_supabase_server_error(
     mock_supabase_settings,
 ):
     request = httpx.Request(
-        "HEAD",
+        "GET",
         "https://testproject.supabase.co",
     )
     response = httpx.Response(
@@ -117,7 +120,7 @@ async def test_get_object_metadata_raises_on_supabase_server_error(
     )
 
     client = MagicMock()
-    client.head = AsyncMock(return_value=response)
+    client.get = AsyncMock(return_value=response)
 
     class MockAsyncClient:
         def __init__(self, *args, **kwargs):
@@ -157,13 +160,15 @@ async def test_get_object_metadata_rejects_invalid_metadata(
 ):
     response = MagicMock()
     response.status_code = 200
-    response.headers = {
-        "content-length": "invalid",
-        "content-type": "image/jpeg",
+    response.json.return_value = {
+        "metadata": {
+            "size": "invalid",
+            "mimetype": "image/jpeg",
+        }
     }
 
     client = MagicMock()
-    client.head = AsyncMock(return_value=response)
+    client.get = AsyncMock(return_value=response)
 
     class MockAsyncClient:
         def __init__(self, *args, **kwargs):

@@ -21,6 +21,21 @@ export type StatusReplyPreview = {
 };
 
 
+export type MessageAttachment = {
+  id: string;
+  attachmentId: string;
+  fileName: string;
+  mimeType: string;
+  mediaType: "image" | "video" | "audio" | "document";
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  durationSeconds: number | null;
+  status: "pending" | "ready" | "failed";
+};
+
+
+
 export type Message = {
   id: string;
   text: string;
@@ -45,6 +60,7 @@ export type Message = {
   pinnedScope?: "personal" | "group";
   replyToStatusPreview?: StatusReplyPreview;
   isForwarded?: boolean;
+  attachments?: MessageAttachment[];
 };
 
 export function getSampleMessages(

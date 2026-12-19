@@ -5,15 +5,12 @@ from unittest.mock import AsyncMock
 from sqlalchemy import select
 
 import app.api.messages as messages_api
+from app.models.attachment import Attachment
 from app.models.conversation import Conversation
 from app.models.conversation_member import ConversationMember
 from app.models.message import Message
 from app.models.message_receipt import MessageReceipt
-
-from app.models.attachment import Attachment
-from app.models.message_attachment import MessageAttachment
 from app.models.user import User
-
 
 
 async def create_test_attachment(
@@ -4245,7 +4242,7 @@ async def test_user_cannot_send_another_users_attachment(
     api_client,
     db_session,
 ):
-    alice, bob, conversation_id = await create_test_direct_conversation(
+    _, bob, conversation_id = await create_test_direct_conversation(
         api_client,
         db_session,
         alice_phone="+237699301021",

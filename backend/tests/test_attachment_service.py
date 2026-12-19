@@ -1,3 +1,4 @@
+
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -46,15 +47,12 @@ def test_rejects_empty_file():
 
 
 def test_rejects_file_larger_than_configured_limit():
-    from app.core.config import settings
-
     with pytest.raises(InvalidAttachmentError):
         AttachmentService.validate_upload(
             file_name="video.mp4",
             mime_type="video/mp4",
             size_bytes=settings.MAX_ATTACHMENT_SIZE_BYTES + 1,
         )
-
 
 
 @pytest.mark.asyncio
@@ -70,8 +68,11 @@ async def test_create_upload_returns_attachment_and_upload_details(
     )
 
     upload_details = {
-        "token": "test-token",
-        "upload_endpoint": "https://test.storage.supabase.co/storage/v1/upload/resumable",
+        "upload_url": (
+            "https://testproject.supabase.co/"
+            "storage/v1/object/upload/sign/"
+            "nextext-media/users/test/file?token=test-token"
+        ),
     }
 
     create_mock = AsyncMock(return_value=attachment)
@@ -87,7 +88,7 @@ async def test_create_upload_returns_attachment_and_upload_details(
         create_mock,
     )
     monkeypatch.setattr(
-        "app.services.attachment_service.StorageService.create_signed_upload_token",
+        "app.services.attachment_service.StorageService.create_signed_upload_url",
         storage_mock,
     )
 
@@ -104,7 +105,11 @@ async def test_create_upload_returns_attachment_and_upload_details(
     )
 
     assert result_attachment is attachment
-    assert result_details == upload_details
+    assert result_details == {
+        **upload_details,
+        "bucket": "nextext-media",
+        "storage_key": f"users/{user_id}/test-file",
+    }
 
     create_mock.assert_awaited_once()
     storage_mock.assert_awaited_once_with(
@@ -152,7 +157,7 @@ async def test_create_upload_marks_attachment_failed_when_supabase_fails(
         create_mock,
     )
     monkeypatch.setattr(
-        "app.services.attachment_service.StorageService.create_signed_upload_token",
+        "app.services.attachment_service.StorageService.create_signed_upload_url",
         storage_mock,
     )
     monkeypatch.setattr(

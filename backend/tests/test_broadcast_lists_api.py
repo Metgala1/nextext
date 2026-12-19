@@ -1,5 +1,4 @@
 import uuid
-
 from unittest.mock import AsyncMock
 
 from sqlalchemy import select
@@ -7,7 +6,6 @@ from sqlalchemy import select
 import app.api.broadcast_lists as broadcasts_api
 from app.models.broadcast_message import BroadcastMessage
 from app.models.message import Message
-
 from tests.helpers import login_user, register_and_login, register_user
 
 

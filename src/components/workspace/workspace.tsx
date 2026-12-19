@@ -42,7 +42,7 @@ import {
   getBroadcastMessageHistoryApi,
 } from "@/lib/broadcasts-api";
 
-
+import { uploadAndConfirmAttachment } from "@/lib/attachment-workflow";
 
 import {
   getBlockedUsers,
@@ -1588,6 +1588,7 @@ async function handleForwardMessage(
           read_at: null,
           edited_at: null,
           reactions: [],
+          attachments: savedMessage.attachments ?? [],
         },
         currentUserId,
       );
@@ -2082,7 +2083,11 @@ async function handleConfirmAction() {
   
 
 
-async function handleSendMessage(text: string): Promise<void> {
+async function handleSendMessage(
+  text: string,
+  files: File[],
+  onUploadProgress: (fileIndex: number, percentage: number) => void,
+): Promise<void> {
   let conversationId: string;
   let conversationName: string;
 
@@ -2157,48 +2162,37 @@ async function handleSendMessage(text: string): Promise<void> {
     return;
   }
 
-  // The same message service handles both cases.
-  let savedMessage: Awaited<ReturnType<typeof sendMessage>>;
+    // 1. Upload and confirm every selected file.
+  const uploadedAttachments = [];
 
-  try {
-    savedMessage = await sendMessage(
-      conversationId,
-      text,
-      replyingToMessage?.id,
-    );
-  } catch (error) {
-    console.log(
-      error instanceof Error
-        ? error.message
-        : "Your message couldn't be sent. Please try again.",
+  for (const [index, file] of files.entries()) {
+    const attachment = await uploadAndConfirmAttachment(
+      file,
+      (progress) => {
+        onUploadProgress(index, progress.percentage);
+      },
     );
 
-    return;
+    uploadedAttachments.push(attachment);
   }
+
+  // 2. Extract the attachment IDs returned by FastAPI.
+  const attachmentIds = uploadedAttachments.map(
+    (attachment) => attachment.id,
+  );
+
+  // 3. Persist the message with its text and attachments.
+  const savedMessage = await sendMessage(
+    conversationId,
+    text,
+    replyingToMessage?.id,
+    attachmentIds,
+  );
   // Convert the backend response into our frontend Message format.
-  const newMessage: Message = {
-    id: savedMessage.id,
-    text: savedMessage.content ?? text,
-    sender: "me",
-    senderId: savedMessage.sender_id ?? currentUserId,
-    timestamp: new Date(savedMessage.created_at).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    }),
-    status: "sent",
-    ...(replyingToMessage
-      ? {
-          replyTo: replyingToMessage.id,
-          replyToText: replyingToMessage.text,
-          replyToSender: replyingToMessage.sender,
-          replyToSenderId:
-            replyingToMessage.senderId ??
-            (replyingToMessage.sender === "me"
-              ? currentUserId
-              : `${conversationId}-contact`),
-        }
-      : {}),
-  };
+  const newMessage = mapApiMessageToUI(
+  savedMessage,
+  currentUserId,
+  );
 
   // Clear the reply only after successful persistence.
   setReplyingToMessage(null);
@@ -2217,7 +2211,10 @@ async function handleSendMessage(text: string): Promise<void> {
       conversation.id === conversationId
         ? {
             ...conversation,
-            lastMessage: `You: ${text}`,
+            lastMessage: `You: ${
+              text.trim() ||
+              (uploadedAttachments.length > 0 ? "Attachment" : "")
+            }`,
             timestamp: newMessage.timestamp,
           }
         : conversation,

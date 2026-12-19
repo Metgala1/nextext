@@ -40,21 +40,11 @@ export type MessageResponse = {
   delivered_at: string | null;
   read_at: string | null;
   reactions: MessageReactionSummary[];
+  attachments: MessageAttachmentResponse[];
 };
 
 // A forwarded message response has a smaller response structure.
-export type ForwardMessageResponse = {
-  id: string;
-  conversation_id: string;
-  sender_id: string | null;
-  content: string | null;
-  is_forwarded: boolean;
-  reply_to_message_id: string | null;
-  reply_to_message: MessageReplyPreview | null;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
-};
+export type ForwardMessageResponse = MessageResponse;
 
 // Message history uses the same complete message structure.
 export type MessageHistoryItem = MessageResponse;
@@ -81,22 +71,55 @@ export type PinnedMessageResponse = {
   message: MessageResponse;
 };
 
+
+export type AttachmentStatus = "pending" | "ready" | "failed";
+
+export type AttachmentMediaType = "image" | "video" | "audio" | "document";
+
+export type AttachmentResponse = {
+  id: string;
+  file_name: string;
+  mime_type: string;
+  media_type: AttachmentMediaType;
+  size_bytes: number;
+  width: number | null;
+  height: number | null;
+  duration_seconds: number | null;
+  status: AttachmentStatus;
+  created_at: string;
+  uploaded_at: string | null;
+};
+
+export type MessageAttachmentResponse = {
+  id: string;
+  message_id: string;
+  attachment_id: string;
+  position: number;
+  attachment: AttachmentResponse;
+  created_at: string;
+};
+
+
+
 export async function sendMessage(
   conversationId: string,
   content: string,
   replyToMessageId?: string,
+  attachmentIds: string[] = [],
 ): Promise<MessageResponse> {
   return apiRequest<MessageResponse>(
     `/api/v1/conversations/${conversationId}/messages`,
     {
       method: "POST",
       body: JSON.stringify({
-        content,
+        content: content.trim() || null,
+        attachment_ids: attachmentIds,
         ...(replyToMessageId ? { reply_to_message_id: replyToMessageId } : {}),
       }),
     },
   );
 }
+
 
 export async function getConversationMessages(
   conversationId: string,

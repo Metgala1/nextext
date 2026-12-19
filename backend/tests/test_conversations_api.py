@@ -3,12 +3,12 @@ from uuid import UUID
 
 from sqlalchemy import func, select, update
 
+from app.models.conversation import Conversation
 from app.models.conversation_member import ConversationMember
+from app.models.message import Message
 from app.models.user import User
 from app.repositories.conversation_repository import ConversationRepository
 
-from app.models.message import Message
-from app.models.conversation import Conversation
 
 async def register_user(
     api_client,

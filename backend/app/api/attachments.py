@@ -52,8 +52,9 @@ async def create_attachment_upload(
 
         return AttachmentUploadResponse(
             attachment=attachment,
-            upload_endpoint=upload_details["upload_endpoint"],
-            token=upload_details["token"],
+            upload_url=upload_details["upload_url"],
+            bucket=upload_details["bucket"],
+            storage_key=upload_details["storage_key"],
         )
 
     except InvalidAttachmentError as error:

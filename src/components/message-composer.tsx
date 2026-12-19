@@ -1,4 +1,3 @@
-
 import {
   Send,
   Paperclip,
@@ -7,13 +6,23 @@ import {
   Mic,
   X,
   Save,
+  File as FileIcon,
+  FileText,
+  FileSpreadsheet,
+  Film,
+  Music,
+  Play,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Message } from "@/data/messages";
 
 type MessageComposerProps = {
-  onSend: (text: string) => Promise<void>;
+  onSend: (
+  text: string,
+  files: File[],
+  onUploadProgress: (fileIndex: number, percentage: number) => void,
+  ) => Promise<void>;
   disabled?: boolean;
   replyingTo?: Message | null;
   onCancelReply?: () => void;
@@ -23,6 +32,150 @@ type MessageComposerProps = {
   onCancelEdit: () => void;
   onTypingChange: (isTyping: boolean) => void;
 };
+
+const MAX_FILE_SIZE = 50 * 1024 * 1024;
+
+const ALLOWED_FILE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/wav",
+  "audio/webm",
+  "application/pdf",
+  "text/plain",
+  "text/csv",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+]);
+
+const ACCEPTED_FILE_TYPES = [...ALLOWED_FILE_TYPES].join(",");
+
+function formatFileSize(size: number) {
+  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getFileExtension(name: string) {
+  const parts = name.split(".");
+  return parts.length > 1 ? parts.pop()!.toUpperCase() : "FILE";
+}
+
+function getTypeIcon(type: string) {
+  if (type.startsWith("audio/")) return Music;
+  if (type.startsWith("video/")) return Film;
+  if (type === "application/pdf" || type === "text/plain") return FileText;
+  if (type === "text/csv" || type.includes("spreadsheetml")) {
+    return FileSpreadsheet;
+  }
+  return FileIcon;
+}
+
+function FilePreviewCard({
+  file,
+  onRemove,
+  progress,
+  isSending,
+}: {
+  file: File;
+  onRemove: () => void;
+  progress?: number;
+  isSending: boolean;
+}) {
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const isImage = file.type.startsWith("image/");
+  const isVideo = file.type.startsWith("video/");
+
+
+  // Create the object URL once per file and release it on cleanup.
+  useEffect(() => {
+    if (!isImage && !isVideo) return;
+
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+
+    return () => URL.revokeObjectURL(url);
+  }, [file, isImage, isVideo]);
+
+  const Icon = getTypeIcon(file.type);
+
+  return (
+    <div className="group relative flex w-60 shrink-0 items-center gap-3 rounded-default border border-border bg-surface-elevated p-2 pr-8">
+      <div className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface">
+        {isImage && previewUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={previewUrl}
+            alt={file.name}
+            className="size-full object-cover"
+          />
+        ) : isVideo && previewUrl ? (
+          <>
+            <video
+              src={previewUrl}
+              preload="metadata"
+              muted
+              className="size-full object-cover"
+            />
+            <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+              <Play size={18} className="text-white" fill="white" />
+            </span>
+          </>
+        ) : (
+          <div className="flex flex-col items-center gap-0.5 text-text-secondary">
+            <Icon size={22} strokeWidth={1.6} />
+            <span className="text-[10px] font-semibold">
+              {getFileExtension(file.name)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <p
+          className="truncate text-sm font-medium text-foreground"
+          title={file.name}
+        >
+          {file.name}
+        </p>
+        <p className="text-xs text-text-secondary">
+          {getFileExtension(file.name)} · {formatFileSize(file.size)}
+        </p>
+      </div>
+
+      <button
+        type="button"
+        aria-label={`Remove ${file.name}`}
+        onClick={onRemove}
+        disabled={isSending}
+        className="absolute right-1.5 top-1.5 rounded-full p-1 text-text-secondary transition-colors hover:bg-surface hover:text-foreground"
+      >
+        <X size={14} />
+      </button>
+      {isSending && progress !== undefined && (
+        <div className="absolute inset-x-2 bottom-0">
+          <div className="h-1 overflow-hidden rounded-full bg-border">
+            <div
+              className="h-full rounded-full bg-accent transition-all duration-200"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
+          <p className="mt-1 text-[10px] text-text-secondary">
+            Uploading {progress}%
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function MessageComposer({
   onSend,
@@ -36,10 +189,68 @@ export default function MessageComposer({
   onTypingChange,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState("");
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isTypingRef = useRef(false);
+
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<Record<number, number>>({});
+
+  function handleFileSelection(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+
+    setFileError(null);
+
+    const invalidFile = files.find(
+      (file) =>
+        !ALLOWED_FILE_TYPES.has(file.type) ||
+        file.size > MAX_FILE_SIZE ||
+        file.size === 0,
+    );
+
+    if (invalidFile) {
+      setFileError(
+        `${invalidFile.name} is unsupported, empty, or larger than 50 MB.`,
+      );
+      event.target.value = "";
+      return;
+    }
+
+    setSelectedFiles((previous) => {
+      const newFiles = files.filter(
+        (file) =>
+          !previous.some(
+            (existing) =>
+              existing.name === file.name &&
+              existing.size === file.size &&
+              existing.lastModified === file.lastModified,
+          ),
+      );
+
+      return [...previous, ...newFiles];
+    });
+
+    event.target.value = "";
+  }
+
+  function removeSelectedFile(index: number) {
+    setSelectedFiles((previous) =>
+      previous.filter((_, fileIndex) => fileIndex !== index),
+    );
+  }
+
+  function clearSelectedFiles() {
+    setSelectedFiles([]);
+    setFileError(null);
+  }
+
+  const totalSize = selectedFiles.reduce((sum, file) => sum + file.size, 0);
 
   const stopTyping = useCallback(() => {
     if (typingTimerRef.current) {
@@ -96,25 +307,46 @@ export default function MessageComposer({
   }, [editingMessage, disabled]);
 
   async function handleSend() {
-    if (disabled) return;
+  if (disabled || isSending) return;
 
-    const trimmedMessage = draft.trim();
+  const trimmedMessage = draft.trim();
 
-    if (!trimmedMessage) return;
+  if (!trimmedMessage && selectedFiles.length === 0) return;
 
-    if (editingMessage) {
-      onSaveEdit(editingMessage.id, trimmedMessage);
-      setDraft("");
-      return;
-    }
-
-    try {
-      await onSend(trimmedMessage);
-      setDraft("");
-    } catch (error) {
-      console.error("Failed to send message:", error);
-    }
+  if (editingMessage) {
+    onSaveEdit(editingMessage.id, trimmedMessage);
+    setDraft("");
+    return;
   }
+
+  setIsSending(true);
+  setSendError(null);
+  setUploadProgress({});
+
+  try {
+    await onSend(trimmedMessage, selectedFiles, (fileIndex, percentage) => {
+      setUploadProgress((previous) => ({
+        ...previous,
+        [fileIndex]: percentage,
+      }));
+    });
+
+    setDraft("");
+    setSelectedFiles([]);
+    setFileError(null);
+    setUploadProgress({});
+  } catch (error) {
+    console.error("Failed to send message:", error);
+
+    setSendError(
+      error instanceof Error
+        ? error.message
+        : "Failed to send message. Please try again.",
+    );
+  } finally {
+    setIsSending(false);
+  }
+}
 
   function handleCancelEdit() {
     setDraft("");
@@ -141,6 +373,24 @@ export default function MessageComposer({
         void handleSend();
       }}
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={ACCEPTED_FILE_TYPES}
+        multiple
+        className="hidden"
+        onChange={handleFileSelection}
+      />
+
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/gif"
+        multiple
+        className="hidden"
+        onChange={handleFileSelection}
+      />
+
       {/* Editing banner */}
       {editingMessage && (
         <div className="mb-2 flex items-center justify-between rounded-lg border border-border bg-surface-elevated px-3 py-2">
@@ -191,6 +441,46 @@ export default function MessageComposer({
         </div>
       )}
 
+      {/* Selected file previews */}
+      {selectedFiles.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between px-1 text-xs text-text-secondary">
+            <span>
+              {selectedFiles.length}{" "}
+              {selectedFiles.length === 1 ? "file" : "files"} ·{" "}
+              {formatFileSize(totalSize)}
+            </span>
+
+            <button
+              type="button"
+              onClick={clearSelectedFiles}
+              className="transition-colors hover:text-foreground"
+            >
+              Clear all
+            </button>
+          </div>
+
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {selectedFiles.map((file, index) => (
+              <FilePreviewCard
+              key={`${file.name}-${file.size}-${file.lastModified}`}
+              file={file}
+              progress={uploadProgress[index]}
+              isSending={isSending}
+              onRemove={() => removeSelectedFile(index)}
+            />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {fileError && <p className="text-sm text-red-500">{fileError}</p>}
+      {sendError && (
+        <p role="alert" className="text-sm text-red-500">
+          {sendError}
+        </p>
+      )}
+
       <div className="flex items-end gap-2">
         <div className="flex min-w-0 flex-1 items-end gap-2">
           {/* Attachment and utility controls */}
@@ -198,7 +488,8 @@ export default function MessageComposer({
             <button
               type="button"
               aria-label="Attach a file"
-              disabled={disabled}
+              disabled={disabled || Boolean(editingMessage)}
+              onClick={() => fileInputRef.current?.click()}
               className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
             >
               <Paperclip size={19} strokeWidth={1.8} />
@@ -207,7 +498,8 @@ export default function MessageComposer({
             <button
               type="button"
               aria-label="Add an image"
-              disabled={disabled}
+              disabled={disabled || Boolean(editingMessage)}
+              onClick={() => imageInputRef.current?.click()}
               className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
             >
               <ImageIcon size={19} strokeWidth={1.8} />
@@ -231,9 +523,7 @@ export default function MessageComposer({
               ref={inputRef}
               type="text"
               placeholder={
-                disabled
-                  ? "Messaging is disabled"
-                  : "Write a message..."
+                disabled ? "Messaging is disabled" : "Write a message..."
               }
               className="w-full min-w-0 bg-transparent py-3 text-sm text-foreground outline-none placeholder:text-text-secondary disabled:cursor-not-allowed"
               value={draft}
@@ -256,11 +546,21 @@ export default function MessageComposer({
         {/* Send or save */}
         <button
           type="submit"
-          disabled={disabled || !draft.trim()}
+          disabled={
+            disabled ||
+            isSending ||
+            (!draft.trim() && selectedFiles.length === 0)
+          }
           className="flex size-12 shrink-0 items-center justify-center rounded-default bg-accent text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           aria-label={editingMessage ? "Save changes" : "Send message"}
         >
-          {editingMessage ? <Save size={18} /> : <Send size={18} />}
+          {editingMessage ? (
+            <Save size={18} />
+          ) : isSending ? (
+            <span className="size-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+          ) : (
+            <Send size={18} />
+          )}
         </button>
       </div>
     </form>

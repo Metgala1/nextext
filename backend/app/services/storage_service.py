@@ -13,48 +13,14 @@ class StorageObjectNotFoundError(StorageServiceError):
     """Raised when the uploaded object does not exist."""
 
 class StorageService:
-
+   
     @staticmethod
-    def _get_tus_endpoint() -> str:
-        """Build the Supabase TUS resumable upload endpoint."""
-
-        if not settings.SUPABASE_URL:
-            raise StorageServiceError(
-                "Supabase Storage is not configured."
-            )
-
-        parsed_url = urlparse(settings.SUPABASE_URL)
-        hostname = parsed_url.hostname
-
-        if (
-            parsed_url.scheme != "https"
-            or not hostname
-            or not hostname.endswith(".supabase.co")
-        ):
-            raise StorageServiceError(
-                "Invalid Supabase project URL."
-            )
-
-        project_ref = hostname.removesuffix(".supabase.co")
-
-        if not project_ref:
-            raise StorageServiceError(
-                "Invalid Supabase project URL."
-            )
-
-        storage_hostname = f"{project_ref}.storage.supabase.co"
-
-        return (
-            f"https://{storage_hostname}"
-            "/storage/v1/upload/resumable"
-        )
-
-    @staticmethod
-    async def create_signed_upload_token(
+    async def create_signed_upload_url(
         *,
         bucket: str,
         storage_key: str,
     ) -> dict[str, str]:
+        """Create a short-lived URL for a direct file upload."""
 
         # 1. Validate the storage location.
         if not bucket or not storage_key:
@@ -62,18 +28,11 @@ class StorageService:
                 "Bucket and storage path are required."
             )
 
-        if storage_key.startswith("/"):
-            raise StorageServiceError(
-                "Storage path must not start with a slash."
-            )
-
-        if any(
+        if storage_key.startswith("/") or any(
             part in {".", ".."}
             for part in storage_key.split("/")
         ):
-            raise StorageServiceError(
-                "Invalid storage path."
-            )
+            raise StorageServiceError("Invalid storage path.")
 
         # 2. Verify Supabase configuration.
         if not settings.SUPABASE_URL or not settings.SUPABASE_SECRET_KEY:
@@ -81,55 +40,77 @@ class StorageService:
                 "Supabase Storage is not configured."
             )
 
-        # 3. Safely encode the bucket and storage path.
+        # 3. Encode the storage location safely.
         encoded_bucket = quote(bucket, safe="")
         encoded_storage_key = quote(storage_key, safe="/")
 
-        url = (
+        request_url = (
             f"{settings.SUPABASE_URL.rstrip('/')}"
             f"/storage/v1/object/upload/sign/"
             f"{encoded_bucket}/{encoded_storage_key}"
         )
 
-        # 4. Authenticate with Supabase.
         headers = {
             "apikey": settings.SUPABASE_SECRET_KEY,
-            "Authorization": f"Bearer {settings.SUPABASE_SECRET_KEY}",
         }
 
-        # 5. Request a signed upload token.
+        # 4. Ask Supabase to create a signed upload URL.
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 response = await client.post(
-                    url,
+                    request_url,
                     headers=headers,
                     json={},
                 )
-
                 response.raise_for_status()
 
         except httpx.HTTPError as error:
             raise StorageServiceError(
-                "Could not create a signed upload token."
+                "Could not create a signed upload URL."
             ) from error
 
-        # 6. Extract the token and construct the TUS endpoint.
+        # 5. Extract and validate the URL returned by Supabase.
         try:
             data = response.json()
-            token = data["token"]
+            returned_url = data["url"]
 
-            if not isinstance(token, str) or not token:
-                raise ValueError("Invalid upload token.")
+            if not isinstance(returned_url, str) or not returned_url:
+                raise ValueError("Invalid signed upload URL.")
+
+            project_url = settings.SUPABASE_URL.rstrip("/")
+
+            if returned_url.startswith("/storage/v1/"):
+                upload_url = f"{project_url}{returned_url}"
+
+            elif returned_url.startswith("/"):
+                upload_url = f"{project_url}/storage/v1{returned_url}"
+
+            else:
+                upload_url = returned_url
+
+            parsed_upload_url = urlparse(upload_url)
+            parsed_project_url = urlparse(project_url)
+
+            if (
+                parsed_upload_url.scheme != "https"
+                or parsed_upload_url.hostname
+                != parsed_project_url.hostname
+                or not parsed_upload_url.path.startswith(
+                    "/storage/v1/object/upload/sign/"
+                )
+                or not parsed_upload_url.query
+            ):
+                raise ValueError("Unexpected signed upload URL.")
 
             return {
-                "token": token,
-                "upload_endpoint": StorageService._get_tus_endpoint(),
+                "upload_url": upload_url,
             }
 
         except (ValueError, KeyError, TypeError) as error:
             raise StorageServiceError(
-                "Supabase returned an invalid upload response."
+                "Supabase returned an invalid signed upload URL."
             ) from error
+
 
     
     @staticmethod
@@ -169,14 +150,11 @@ class StorageService:
 
         headers = {
             "apikey": settings.SUPABASE_SECRET_KEY,
-            "Authorization": (
-                f"Bearer {settings.SUPABASE_SECRET_KEY}"
-            ),
         }
 
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.head(
+                response = await client.get(
                     url,
                     headers=headers,
                 )
@@ -197,8 +175,11 @@ class StorageService:
             ) from error
 
         try:
-            size_bytes = int(response.headers["content-length"])
-            mime_type = response.headers["content-type"].split(";")[0].strip().lower()
+            data = response.json()
+            metadata = data["metadata"]
+
+            size_bytes = int(metadata["size"])
+            mime_type = metadata["mimetype"].split(";")[0].strip().lower()
 
             if size_bytes <= 0 or not mime_type:
                 raise ValueError("Invalid object metadata.")
@@ -208,7 +189,7 @@ class StorageService:
                 "mime_type": mime_type,
             }
 
-        except (KeyError, ValueError, TypeError) as error:
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise StorageServiceError(
                 "Supabase returned invalid object metadata."
             ) from error

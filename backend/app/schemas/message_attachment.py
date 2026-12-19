@@ -43,6 +43,7 @@ class AttachmentUploadRequest(BaseModel):
 
 class AttachmentUploadResponse(BaseModel):
     attachment: AttachmentResponse
-    upload_endpoint: str
-    token: str
+    upload_url: str
+    bucket: str
+    storage_key: str
 

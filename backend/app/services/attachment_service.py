@@ -167,13 +167,17 @@ class AttachmentService:
         # 5. Request the signed upload token.
         try:
             upload_details = (
-                await StorageService.create_signed_upload_token(
+                await StorageService.create_signed_upload_url(
                     bucket=attachment.bucket,
                     storage_key=attachment.storage_key,
                 )
             )
 
-            return attachment, upload_details
+            return attachment, {
+                **upload_details,
+                "bucket": attachment.bucket,
+                "storage_key": attachment.storage_key,
+            }
 
         except StorageServiceError as error:
             # 6. Mark the attachment as failed.

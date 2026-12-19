@@ -1,4 +1,9 @@
-import type { Message, MessageStatus, MessageReaction } from "@/data/messages";
+import type {
+  Message,
+  MessageStatus,
+  MessageReaction,
+  MessageAttachment,
+} from "@/data/messages";
 import type { MessageHistoryItem } from "@/lib/messages-api";
 
 export function mapApiMessageToUI(
@@ -17,6 +22,21 @@ export function mapApiMessageToUI(
       ? "delivered"
       : "sent";
 
+  const attachments: MessageAttachment[] = (apiMessage.attachments ?? []).map(
+    ({ attachment }): MessageAttachment => ({
+      id: attachment.id,
+      attachmentId: attachment.id,
+      fileName: attachment.file_name,
+      mimeType: attachment.mime_type,
+      mediaType: attachment.media_type,
+      sizeBytes: attachment.size_bytes,
+      width: attachment.width,
+      height: attachment.height,
+      durationSeconds: attachment.duration_seconds,
+      status: attachment.status,
+    }),
+  );
+
   return {
     id: apiMessage.id,
     text: apiMessage.content ?? "",
@@ -27,7 +47,8 @@ export function mapApiMessageToUI(
       minute: "2-digit",
     }),
 
-    // Convert backend reaction fields to the frontend format.
+    attachments,
+
     reactions: (apiMessage.reactions ?? []).map(
       (reaction): MessageReaction => ({
         emoji: reaction.emoji,
