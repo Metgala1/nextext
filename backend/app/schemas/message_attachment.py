@@ -20,6 +20,7 @@ class AttachmentResponse(BaseModel):
     status: Literal["pending", "ready", "failed"]
     created_at: datetime
     uploaded_at: datetime | None = None
+    download_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

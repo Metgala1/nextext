@@ -14,6 +14,7 @@ from app.repositories.broadcast_message_repository import (
 from app.repositories.broadcast_recipient_repository import (
     BroadcastRecipientRepository,
 )
+from app.schemas.message import MessageResponse
 from app.services.broadcast_list_service import (
     BroadcastListNotFoundError,
 )
@@ -25,6 +26,7 @@ from app.services.conversation_service import (
     ContactRequiredError,
     ConversationService,
 )
+from app.services.message_response_service import MessageResponseService
 from app.services.message_service import (
     InvalidMessageError,
     MessageService,
@@ -150,6 +152,7 @@ class BroadcastMessageService:
             "skipped_user_ids": skipped_user_ids,
         }
 
+    
     @staticmethod
     async def get_broadcast_history(
         db: AsyncSession,
@@ -178,17 +181,33 @@ class BroadcastMessageService:
         # 3. Group deliveries belonging to the same send.
         grouped_messages: dict[uuid.UUID, dict] = {}
 
+        # Reuse signed URLs for attachments shared across broadcast sends.
+        url_cache: dict[uuid.UUID, str] = {}
+
         for delivery, message in records:
             if delivery.send_id not in grouped_messages:
+                # Build the normal message response.
+                message_response = MessageResponse.model_validate(message)
+
+                # Add temporary download URLs to ready attachments.
+                message_response = (
+                    await MessageResponseService.add_download_urls(
+                        message_response,
+                        message,
+                        url_cache=url_cache,
+                    )
+                )
+
                 grouped_messages[delivery.send_id] = {
                     "id": delivery.send_id,
                     "broadcast_list_id": broadcast_list.id,
                     "content": message.content,
-                    "attachments": message.attachments,
+                    "attachments": message_response.attachments,
                     "created_at": message.created_at,
                     "recipient_ids": [],
                 }
 
+            # Add this delivery's recipient to the grouped send.
             grouped_messages[delivery.send_id][
                 "recipient_ids"
             ].append(delivery.recipient_id)

@@ -43,6 +43,7 @@ from app.services.conversation_authorization_service import (
     ConversationAuthorizationService,
 )
 from app.services.conversation_service import BlockedUserError, ConversationService
+from app.services.message_response_service import MessageResponseService
 from app.utils.message_cursor import (
     MessageCursor,
     decode_cursor,
@@ -358,6 +359,7 @@ class MessageService:
     
     
    
+  
     @staticmethod
     async def get_message_history(
         db: AsyncSession,
@@ -467,7 +469,22 @@ class MessageService:
             for message, delivered_at, read_at in messages
         ]
 
-        # 11. Generate the next pagination cursor.
+        # 11. Generate temporary download URLs for ready attachments.
+        # Reuse URLs when the same attachment appears more than once.
+        url_cache: dict[uuid.UUID, str] = {}
+
+        for (message, _, _), response in zip(
+            messages,
+            response_messages,
+            strict=True,
+        ):
+            await MessageResponseService.add_download_urls(
+                response,
+                message,
+                url_cache=url_cache,
+            )
+
+        # 12. Generate the next pagination cursor.
         next_cursor = None
 
         if has_more and messages:
@@ -485,6 +502,7 @@ class MessageService:
             next_cursor=next_cursor,
             has_more=has_more,
         )
+
 
 
 

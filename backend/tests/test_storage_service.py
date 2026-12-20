@@ -35,10 +35,11 @@ async def test_get_object_metadata_returns_file_metadata(
     response = MagicMock()
     response.status_code = 200
     response.json.return_value = {
-        "metadata": {
-            "size": 2048,
-            "mimetype": "image/jpeg",
-        }
+        "id": "test-object-id",
+        "name": "photo.jpg",
+        "size": 2048,
+        "content_type": "image/jpeg",
+        "metadata": {},
     }
 
     client = MagicMock()
@@ -187,6 +188,177 @@ async def test_get_object_metadata_rejects_invalid_metadata(
 
     with pytest.raises(StorageServiceError):
         await StorageService.get_object_metadata(
+            bucket="nextext-media",
+            storage_key="users/test/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_create_signed_download_url_returns_valid_url(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    response = MagicMock()
+    response.json.return_value = {
+        "signedURL": (
+            "/storage/v1/object/sign/nextext-media/"
+            "users/test/photo.jpg?token=test-token"
+        )
+    }
+
+    client = MagicMock()
+    client.post = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    result = await StorageService.create_signed_download_url(
+        bucket="nextext-media",
+        storage_key="users/test/photo.jpg",
+    )
+
+    assert result == (
+        "https://testproject.supabase.co"
+        "/storage/v1/object/sign/nextext-media/"
+        "users/test/photo.jpg?token=test-token"
+    )
+
+    client.post.assert_awaited_once()
+    assert client.post.await_args.kwargs["json"] == {
+        "expiresIn": 3600,
+    }
+
+
+@pytest.mark.asyncio
+async def test_create_signed_download_url_accepts_short_relative_url(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    response = MagicMock()
+    response.json.return_value = {
+        "signedURL": (
+            "/object/sign/nextext-media/"
+            "users/test/photo.jpg?token=test-token"
+        )
+    }
+
+    client = MagicMock()
+    client.post = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    result = await StorageService.create_signed_download_url(
+        bucket="nextext-media",
+        storage_key="users/test/photo.jpg",
+        expires_in=1800,
+    )
+
+    assert result.startswith(
+        "https://testproject.supabase.co/storage/v1/object/sign/"
+    )
+    assert "token=test-token" in result
+
+
+@pytest.mark.asyncio
+async def test_create_signed_download_url_raises_on_supabase_error(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    request = httpx.Request(
+        "POST",
+        "https://testproject.supabase.co",
+    )
+    response = httpx.Response(500, request=request)
+
+    client = MagicMock()
+    client.post = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    with pytest.raises(StorageServiceError):
+        await StorageService.create_signed_download_url(
+            bucket="nextext-media",
+            storage_key="users/test/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_create_signed_download_url_rejects_invalid_storage_path():
+    with pytest.raises(StorageServiceError):
+        await StorageService.create_signed_download_url(
+            bucket="nextext-media",
+            storage_key="../private/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_create_signed_download_url_rejects_invalid_response(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    response = MagicMock()
+    response.json.return_value = {
+        "signedURL": "https://evil.example/malicious?token=test",
+    }
+
+    client = MagicMock()
+    client.post = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    with pytest.raises(StorageServiceError):
+        await StorageService.create_signed_download_url(
             bucket="nextext-media",
             storage_key="users/test/photo.jpg",
         )

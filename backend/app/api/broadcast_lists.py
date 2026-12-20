@@ -34,7 +34,7 @@ from app.services.broadcast_message_service import (
     BroadcastMessageService,
     EmptyBroadcastListError,
 )
-from app.services.message_service import InvalidMessageError
+from app.services.message_service import InvalidMessageError, MessageResponseService
 from app.websockets.router import (
     broadcast_conversation_event,
     broadcast_inbox_event,
@@ -294,13 +294,26 @@ async def send_broadcast_message(
             attachment_ids=request.attachment_ids
         )
 
-        deliveries = [
-            BroadcastDeliveryResponse(
-                recipient_id=recipient_id,
-                message=MessageResponse.model_validate(message),
+        url_cache: dict[uuid.UUID, str] = {}
+        deliveries = []
+
+        for recipient_id, message in result["deliveries"]:
+            message_response = MessageResponse.model_validate(message)
+
+            message_response = (
+                await MessageResponseService.add_download_urls(
+                    message_response,
+                    message,
+                    url_cache=url_cache,
+                )
             )
-            for recipient_id, message in result["deliveries"]
-        ]
+
+            deliveries.append(
+                BroadcastDeliveryResponse(
+                    recipient_id=recipient_id,
+                    message=message_response,
+                )
+            )
 
         response = BroadcastSendResponse(
             send_id=result["send_id"],

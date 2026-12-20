@@ -30,6 +30,7 @@ from app.services.conversation_service import (
     BlockedUserError,
     ContactRequiredError,
 )
+from app.services.message_response_service import MessageResponseService
 from app.services.message_service import (
     InvalidMessageError,
     MessageNotFoundError,
@@ -76,6 +77,11 @@ async def send_message(
         await db.commit()
 
         response = MessageResponse.model_validate(message)
+
+        response = await MessageResponseService.add_download_urls(
+            response,
+            message,
+        )
 
         try:
             await broadcast_conversation_event(
@@ -205,6 +211,11 @@ async def update_message(
         await db.commit()
 
         response = MessageResponse.model_validate(message)
+
+        response = await MessageResponseService.add_download_urls(
+            response,
+            message,
+        )
 
         try:
             await broadcast_conversation_event(
@@ -349,6 +360,11 @@ async def forward_message(
 
         # 2. Convert the saved message into the API response schema.
         response = MessageResponse.model_validate(message)
+
+        response = await MessageResponseService.add_download_urls(
+                response,
+                message,
+            )
 
         # 3. Notify the destination conversation through WebSocket.
         try:
@@ -513,6 +529,7 @@ async def unstar_message(
         await db.rollback()
         raise
 
+
 @starred_router.get(
     "/starred",
     response_model=list[StarredMessageResponse],
@@ -526,13 +543,29 @@ async def get_starred_messages(
         user=current_user,
     )
 
-    return [
-        StarredMessageResponse(
-            starred_at=starred_message.created_at,
-            message=message,
+    url_cache: dict[uuid.UUID, str] = {}
+    responses = []
+
+    for starred_message, message in starred_messages:
+        message_response = MessageResponse.model_validate(message)
+
+        message_response = (
+            await MessageResponseService.add_download_urls(
+                message_response,
+                message,
+                url_cache=url_cache,
+            )
         )
-        for starred_message, message in starred_messages
-    ]
+
+        responses.append(
+            StarredMessageResponse(
+                starred_at=starred_message.created_at,
+                message=message_response,
+            )
+        )
+
+    return responses
+
 
 @router.post(
     "/{conversation_id}/messages/{message_id}/pin",
@@ -595,6 +628,7 @@ async def pin_message(
         await db.rollback()
         raise
 
+
 @router.get(
     "/{conversation_id}/pins",
     response_model=list[PinnedMessageResponse],
@@ -611,20 +645,36 @@ async def get_pinned_messages(
             sender=current_user,
         )
 
-        return [
-            PinnedMessageResponse(
-                pinned_at=pinned_message.created_at,
-                scope=pinned_message.scope,
-                message=message,
+        url_cache: dict[uuid.UUID, str] = {}
+        responses = []
+
+        for pinned_message, message in pinned_messages:
+            message_response = MessageResponse.model_validate(message)
+
+            message_response = (
+                await MessageResponseService.add_download_urls(
+                    message_response,
+                    message,
+                    url_cache=url_cache,
+                )
             )
-            for pinned_message, message in pinned_messages
-        ]
+
+            responses.append(
+                PinnedMessageResponse(
+                    pinned_at=pinned_message.created_at,
+                    scope=pinned_message.scope,
+                    message=message_response,
+                )
+            )
+
+        return responses
 
     except ConversationAccessError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error),
         ) from error
+
 
 @router.delete(
     "/{conversation_id}/pins/{scope}",
