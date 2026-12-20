@@ -34,6 +34,7 @@ export function mapApiMessageToUI(
       height: attachment.height,
       durationSeconds: attachment.duration_seconds,
       status: attachment.status,
+      downloadUrl: attachment.download_url ?? null,
     }),
   );
 

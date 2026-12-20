@@ -1,8 +1,6 @@
 import { CURRENT_USER_ID } from "./users";
-export type MessageStatus =
-  | "sent"
-  | "delivered"
-  | "read";
+
+export type MessageStatus = "sent" | "delivered" | "read";
 
 export type MessageReaction = {
   emoji: string;
@@ -20,7 +18,6 @@ export type StatusReplyPreview = {
   };
 };
 
-
 export type MessageAttachment = {
   id: string;
   attachmentId: string;
@@ -32,9 +29,8 @@ export type MessageAttachment = {
   height: number | null;
   durationSeconds: number | null;
   status: "pending" | "ready" | "failed";
+  downloadUrl: string | null;
 };
-
-
 
 export type Message = {
   id: string;
@@ -63,36 +59,4 @@ export type Message = {
   attachments?: MessageAttachment[];
 };
 
-export function getSampleMessages(
-  conversationId: string,
-  contactName: string,
-): Message[] {
-  const messageTexts = [
-    `Hey ${contactName}, how's everything going?`,
-    "Things are going well. I've been making progress on the project.",
-    "That's good to hear! What have you been working on?",
-    "I'm improving the messaging interface one component at a time.",
-    "Nice approach. Have you tested it on different screen sizes?",
-    "Yes, I'm checking the layout and independent scrolling.",
-    "Great! We should also make sure long messages wrap correctly.",
-    "Agreed. I'll test that before moving on to the composer.",
-    "Sounds like a plan. Keep me updated!",
-    "Will do. Thanks for checking in.",
-  ];
 
-  return Array.from({ length: 40 }, (_, index): Message => {
-    const sender = index % 3 === 0 ? "them" : "me";
-
-    return {
-      id: `${conversationId}-message-${index + 1}`,
-      text: messageTexts[index % messageTexts.length],
-      sender,
-      senderId:
-        sender === "me"
-          ? CURRENT_USER_ID
-          : `${conversationId}-contact`,
-      timestamp: `10:${String(index % 60).padStart(2, "0")}`,
-      status: sender === "me" ? "read" : undefined,
-    };
-  });
-}

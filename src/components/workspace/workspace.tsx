@@ -147,7 +147,6 @@ import WorkSpaceLoader from "../loaders/workspace-loader";
 
 
 import {
-  getSampleMessages,
   type Message,
   type MessageStatus,
 } from "@/data/messages";
@@ -1418,8 +1417,7 @@ async function handleTogglePinMessage(message: Message) {
     selectedConversation.type === "group" ? "group" : "personal";
 
   const existingMessages =
-    conversationMessages[conversationId] ??
-    getSampleMessages(conversationId, selectedConversation.name);
+    conversationMessages[conversationId]
 
   const targetMessage = existingMessages.find(
     (item) => item.id === message.id,
@@ -1518,13 +1516,7 @@ async function handleDeleteMessage(): Promise<void> {
     // 2. Remove it from the frontend after successful deletion.
     setConversationMessages((previousMessages) => {
       const existingMessages =
-        previousMessages[conversationId] ??
-        getSampleMessages(
-          conversationId,
-          conversations.find(
-            (conversation) => conversation.id === conversationId,
-          )?.name ?? "",
-        );
+        previousMessages[conversationId] 
 
       return {
         ...previousMessages,
@@ -2290,12 +2282,7 @@ const isContactTyping = typingUserIds.length > 0;
 
     setConversationMessages((previousMessages) => {
       const existingMessages =
-        previousMessages[recipientConversation.id] ??
-        getSampleMessages(
-          recipientConversation.id,
-          recipientConversation.name
-        );
-
+        previousMessages[recipientConversation.id]
       return {
         ...previousMessages,
         [recipientConversation.id]: [...existingMessages, newMessage],
@@ -2323,23 +2310,24 @@ const isContactTyping = typingUserIds.length > 0;
   [conversations]
 );
 
-  function getLatestOutgoingMessage() {
-    if (!selectedConversation) return null;
+  
+function getLatestOutgoingMessage() {
+  if (!selectedConversation) return null;
 
-    const currentMessages =
-      conversationMessages[selectedConversation.id] ??
-      getSampleMessages(selectedConversation.id, selectedConversation.name);
+  const currentMessages =
+    conversationMessages[selectedConversation.id] ?? [];
 
-    return (
-      [...currentMessages]
-        .reverse()
-        .find((message) =>
-          message.senderId
-            ? message.senderId === currentUserId
-            : message.sender === "me",
-        ) ?? null
-    );
-  }
+  return (
+    [...currentMessages]
+      .reverse()
+      .find((message) =>
+        message.senderId
+          ? message.senderId === currentUserId
+          : message.sender === "me",
+      ) ?? null
+  );
+}
+
 
  function handleSelectConversation(conversationId: string) {
   setSelectedConversationId(conversationId);

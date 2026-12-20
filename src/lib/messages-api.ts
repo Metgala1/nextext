@@ -88,6 +88,7 @@ export type AttachmentResponse = {
   status: AttachmentStatus;
   created_at: string;
   uploaded_at: string | null;
+  download_url: string | null;
 };
 
 export type MessageAttachmentResponse = {

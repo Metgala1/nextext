@@ -141,11 +141,17 @@ class MessageRepository:
                 ),
             )
         )
-        
+
+        # Only retrieve messages belonging to the requested conversation.
+        statement = statement.where(
+            Message.conversation_id == conversation_id
+        )
+
         # Exclude messages that have been soft-deleted.
         statement = statement.where(
             Message.deleted_at.is_(None)
         )
+
         # Hide messages sent before or when this user cleared the conversation.
         if cleared_at is not None:
             statement = statement.where(
@@ -167,7 +173,10 @@ class MessageRepository:
         # Retrieve newest messages first.
         statement = (
             statement
-            .order_by(Message.created_at.desc(), Message.id.desc())
+            .order_by(
+                Message.created_at.desc(),
+                Message.id.desc(),
+            )
             .limit(limit + 1)
         )
 

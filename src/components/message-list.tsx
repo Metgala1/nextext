@@ -18,6 +18,7 @@ import type { MessageAction } from "./message-actions";
 import ReactionPicker from "./reaction-picker";
 import type { ConversationParticipant } from "@/data/conversation";
 import StatusReplyPreview from "@/components/status-reply-preview";
+import MessageAttachments from "./message-attachments";
 
 type MessageListProps = {
   messages: Message[];
@@ -985,6 +986,13 @@ export default function MessageList({
                     <Forward size={12} />
                     <span>Forwarded</span>
                   </div>
+                )}
+
+                {message.attachments && message.attachments.length > 0 && (
+                  <MessageAttachments
+                    attachments={message.attachments}
+                    isMine={isMine}
+                  />
                 )}
 
                 <p className="whitespace-pre-wrap break-words text-sm leading-6">
