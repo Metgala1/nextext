@@ -609,6 +609,91 @@ async def test_active_member_can_add_message_reaction(
     assert reactions[0].user_id == alice.id
     assert reactions[0].emoji == "❤️"
 
+async def test_message_history_only_returns_messages_from_requested_conversation(
+    api_client,
+    db_session,
+):
+    # 1. Create Alice's direct conversation with Bob.
+    alice_data, bob_conversation_id = await create_test_conversation(
+        api_client,
+        alice_phone="+237699300701",
+        bob_phone="+237699300702",
+        alice_username="history_isolation_alice",
+        bob_username="history_isolation_bob",
+    )
+
+    # 2. Register Charlie.
+    charlie_data = await register_user(
+        api_client,
+        "+237699300703",
+        "history_isolation_charlie",
+    )
+
+    # 3. Alice adds Charlie as a contact.
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300703"},
+    )
+    assert contact_response.status_code == 201
+
+    # 4. Create Alice's separate direct conversation with Charlie.
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": charlie_data["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    charlie_conversation_id = uuid.UUID(
+        conversation_response.json()["id"]
+    )
+
+    assert bob_conversation_id != charlie_conversation_id
+
+    # 5. Retrieve Alice.
+    alice = await db_session.get(
+        User,
+        uuid.UUID(alice_data["id"]),
+    )
+    assert alice is not None
+
+    # 6. Send different messages in both conversations.
+    bob_message = await MessageService.send_message(
+        db_session,
+        conversation_id=bob_conversation_id,
+        sender=alice,
+        content="Private message for Bob",
+    )
+
+    charlie_message = await MessageService.send_message(
+        db_session,
+        conversation_id=charlie_conversation_id,
+        sender=alice,
+        content="Private message for Charlie",
+    )
+
+    # 7. Retrieve Bob's conversation history.
+    bob_history = await MessageService.get_message_history(
+        db_session,
+        conversation_id=bob_conversation_id,
+        sender=alice,
+    )
+
+    # 8. Retrieve Charlie's conversation history.
+    charlie_history = await MessageService.get_message_history(
+        db_session,
+        conversation_id=charlie_conversation_id,
+        sender=alice,
+    )
+
+    # 9. Each conversation must contain only its own messages.
+    assert [message.id for message in bob_history.messages] == [
+        bob_message.id,
+    ]
+
+    assert [message.id for message in charlie_history.messages] == [
+        charlie_message.id,
+    ]
+
 
 async def test_selecting_same_emoji_removes_message_reaction(
     api_client,
