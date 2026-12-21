@@ -2,7 +2,6 @@ import {
   Send,
   Paperclip,
   Image as ImageIcon,
-  Smile,
   Mic,
   X,
   Save,
@@ -12,6 +11,9 @@ import {
   Film,
   Music,
   Play,
+  Pause,
+  Square,
+  Smile,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -97,46 +99,52 @@ function FilePreviewCard({
 
   // Create the object URL once per file and release it on cleanup.
   useEffect(() => {
-    if (!isImage && !isVideo) return;
+  const url = URL.createObjectURL(file);
+  setPreviewUrl(url);
 
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-
-    return () => URL.revokeObjectURL(url);
-  }, [file, isImage, isVideo]);
+  return () => URL.revokeObjectURL(url);
+}, [file]);
 
   const Icon = getTypeIcon(file.type);
 
   return (
     <div className="group relative flex w-60 shrink-0 items-center gap-3 rounded-default border border-border bg-surface-elevated p-2 pr-8">
       <div className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface">
-        {isImage && previewUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
+        
+      {isImage && previewUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={previewUrl}
+          alt={file.name}
+          className="size-full object-cover"
+        />
+      ) : isVideo && previewUrl ? (
+        <>
+          <video
             src={previewUrl}
-            alt={file.name}
+            preload="metadata"
+            muted
             className="size-full object-cover"
           />
-        ) : isVideo && previewUrl ? (
-          <>
-            <video
-              src={previewUrl}
-              preload="metadata"
-              muted
-              className="size-full object-cover"
-            />
-            <span className="absolute inset-0 flex items-center justify-center bg-black/30">
-              <Play size={18} className="text-white" fill="white" />
-            </span>
-          </>
-        ) : (
-          <div className="flex flex-col items-center gap-0.5 text-text-secondary">
-            <Icon size={22} strokeWidth={1.6} />
-            <span className="text-[10px] font-semibold">
-              {getFileExtension(file.name)}
-            </span>
-          </div>
-        )}
+          <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+            <Play size={18} className="text-white" fill="white" />
+          </span>
+        </>
+      ) : file.type.startsWith("audio/") && previewUrl ? (
+        <audio
+          src={previewUrl}
+          controls
+          className="h-10 w-full"
+        />
+      ) : (
+        <div className="flex flex-col items-center gap-0.5 text-text-secondary">
+          <Icon size={22} strokeWidth={1.6} />
+          <span className="text-[10px] font-semibold">
+            {getFileExtension(file.name)}
+          </span>
+        </div>
+      )}
+
       </div>
 
       <div className="min-w-0 flex-1">
@@ -177,6 +185,15 @@ function FilePreviewCard({
   );
 }
 
+function formatDuration(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const remainingSeconds = seconds % 60;
+
+  return `${String(minutes).padStart(2, "0")}:${String(
+    remainingSeconds,
+  ).padStart(2, "0")}`;
+}
+
 export default function MessageComposer({
   onSend,
   disabled = false,
@@ -201,6 +218,16 @@ export default function MessageComposer({
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<Record<number, number>>({});
+
+  const [isRecording, setIsRecording] = useState(false);
+  const [isRecordingPaused, setIsRecordingPaused] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
 
   function handleFileSelection(event: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
@@ -249,6 +276,138 @@ export default function MessageComposer({
     setSelectedFiles([]);
     setFileError(null);
   }
+
+
+function releaseMicrophone() {
+  mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+  mediaStreamRef.current = null;
+}
+
+async function startRecording() {
+  if (disabled || isSending || isRecording) return;
+
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    setRecordingError("Audio recording is not supported by this browser.");
+    return;
+  }
+
+  try {
+    setRecordingError(null);
+    setRecordingSeconds(0);
+    audioChunksRef.current = [];
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+    });
+
+    mediaStreamRef.current = stream;
+
+    const supportedTypes = [
+      "audio/webm;codecs=opus",
+      "audio/ogg;codecs=opus",
+      "audio/mp4",
+    ];
+
+    const mimeType = supportedTypes.find((type) =>
+      MediaRecorder.isTypeSupported(type),
+    );
+
+    const recorder = mimeType
+      ? new MediaRecorder(stream, { mimeType })
+      : new MediaRecorder(stream);
+
+    mediaRecorderRef.current = recorder;
+
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) {
+        audioChunksRef.current.push(event.data);
+      }
+    };
+
+    recorder.onerror = () => {
+      setRecordingError("Recording failed. Please try again.");
+      releaseMicrophone();
+      setIsRecording(false);
+      setIsRecordingPaused(false);
+    };
+
+    recorder.onstop = () => {
+      const actualMimeType = recorder.mimeType || mimeType || "audio/webm";
+      const baseMimeType = actualMimeType.split(";")[0].trim().toLowerCase();
+
+      const extension = baseMimeType === "audio/ogg"
+        ? "ogg"
+        : baseMimeType === "audio/mp4"
+          ? "m4a"
+          : "webm";
+
+      const audioBlob = new Blob(audioChunksRef.current, {
+        type: baseMimeType,
+      });
+
+      if (audioBlob.size > 0) {
+        const audioFile = new File(
+          [audioBlob],
+          `voice-message-${Date.now()}.${extension}`,
+          {
+            type: baseMimeType,
+          },
+        );
+
+        if (audioFile.size > MAX_FILE_SIZE) {
+          setRecordingError("Recording exceeds the 50 MB limit.");
+        } else {
+          setSelectedFiles((previous) => [...previous, audioFile]);
+        }
+      }
+
+      audioChunksRef.current = [];
+      releaseMicrophone();
+      setIsRecording(false);
+      setIsRecordingPaused(false);
+      setRecordingSeconds(0);
+    };
+
+    recorder.start(250);
+    setIsRecording(true);
+    setIsRecordingPaused(false);
+  } catch (error) {
+    releaseMicrophone();
+
+    setRecordingError(
+      error instanceof Error && error.name === "NotAllowedError"
+        ? "Microphone permission was denied."
+        : "Could not access the microphone. Check your microphone settings.",
+    );
+  }
+}
+
+function pauseRecording() {
+  const recorder = mediaRecorderRef.current;
+
+  if (!recorder || recorder.state !== "recording") return;
+
+  recorder.pause();
+  setIsRecordingPaused(true);
+}
+
+function resumeRecording() {
+  const recorder = mediaRecorderRef.current;
+
+  if (!recorder || recorder.state !== "paused") return;
+
+  recorder.resume();
+  setIsRecordingPaused(false);
+}
+
+function stopRecording() {
+  const recorder = mediaRecorderRef.current;
+
+  if (recorder && recorder.state !== "inactive") {
+    recorder.stop();
+  }
+}
+
 
   const totalSize = selectedFiles.reduce((sum, file) => sum + file.size, 0);
 
@@ -361,6 +520,31 @@ export default function MessageComposer({
 
     return () => stopTyping();
   }, [disabled, stopTyping]);
+
+  
+  useEffect(() => {
+  if (!isRecording || isRecordingPaused) return;
+
+  const interval = window.setInterval(() => {
+    setRecordingSeconds((previous) => previous + 1);
+  }, 1000);
+
+  return () => window.clearInterval(interval);
+}, [isRecording, isRecordingPaused]);
+
+useEffect(() => {
+  return () => {
+    const recorder = mediaRecorderRef.current;
+
+    if (recorder && recorder.state !== "inactive") {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.stop();
+    }
+
+    releaseMicrophone();
+  };
+}, []);
 
   const disabledControlClass =
     "disabled:cursor-not-allowed disabled:opacity-50";
@@ -480,6 +664,11 @@ export default function MessageComposer({
           {sendError}
         </p>
       )}
+      {recordingError && (
+        <p role="alert" className="text-sm text-red-500">
+          {recordingError}
+        </p>
+      )}
 
       <div className="flex items-end gap-2">
         <div className="flex min-w-0 flex-1 items-end gap-2">
@@ -506,13 +695,13 @@ export default function MessageComposer({
             </button>
 
             <button
-              type="button"
-              aria-label="Add an emoji"
-              disabled={disabled}
-              className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
-            >
-              <Smile size={19} strokeWidth={1.8} />
-            </button>
+            type="button"
+            aria-label="Add an emoji"
+            disabled={disabled}
+            className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
+          >
+            <Smile size={19} strokeWidth={1.8} />
+          </button>
           </div>
 
           {/* Message input */}
@@ -532,15 +721,57 @@ export default function MessageComposer({
             />
           </label>
 
-          {/* Voice message control */}
+          
+        {/* Voice message controls */}
+        {!isRecording ? (
           <button
             type="button"
             aria-label="Record a voice message"
-            disabled={disabled}
+            disabled={disabled || isSending || Boolean(editingMessage)}
+            onClick={() => void startRecording()}
             className={`mb-1 flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
           >
             <Mic size={19} strokeWidth={1.8} />
           </button>
+        ) : (
+          <div className="mb-1 flex shrink-0 items-center gap-2 rounded-default border border-red-500/30 bg-surface-elevated px-3 py-2">
+            <span className="size-2 animate-pulse rounded-full bg-red-500" />
+
+            <span className="min-w-[42px] font-mono text-sm text-foreground">
+              {formatDuration(recordingSeconds)}
+            </span>
+
+            {isRecordingPaused ? (
+              <button
+                type="button"
+                aria-label="Resume recording"
+                onClick={resumeRecording}
+                className="text-text-secondary hover:text-foreground"
+              >
+                <Play size={17} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                aria-label="Pause recording"
+                onClick={pauseRecording}
+                className="text-text-secondary hover:text-foreground"
+              >
+                <Pause size={17} />
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-label="Stop recording"
+              onClick={stopRecording}
+              className="text-red-500 hover:text-red-400"
+            >
+              <Square size={16} fill="currentColor" />
+            </button>
+          </div>
+        )}
+
         </div>
 
         {/* Send or save */}
