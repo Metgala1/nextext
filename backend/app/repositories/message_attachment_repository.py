@@ -20,10 +20,38 @@ class MessageAttachmentRepository:
         if not attachment_ids:
             return []
 
-        statement = select(Attachment).where(
-            Attachment.id.in_(attachment_ids),
-            Attachment.uploaded_by_user_id == uploaded_by_user_id,
-            Attachment.status == "ready",
+        statement = (
+            select(Attachment)
+            .where(
+                Attachment.id.in_(attachment_ids),
+                Attachment.uploaded_by_user_id == uploaded_by_user_id,
+                Attachment.status == "ready",
+            )
+            .order_by(Attachment.id)
+            .with_for_update()
+        )
+
+        result = await db.execute(statement)
+
+        return list(result.scalars().all())
+    
+    @staticmethod
+    async def get_ready_by_ids(
+        db: AsyncSession,
+        *,
+        attachment_ids: list[uuid.UUID],
+    ) -> list[Attachment]:
+        if not attachment_ids:
+            return []
+
+        statement = (
+            select(Attachment)
+            .where(
+                Attachment.id.in_(attachment_ids),
+                Attachment.status == "ready",
+            )
+            .order_by(Attachment.id)
+            .with_for_update()
         )
 
         result = await db.execute(statement)

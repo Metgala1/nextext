@@ -582,6 +582,19 @@ class MessageService:
             link.attachment_id
             for link in original_message.attachments
         ]
+        
+        if attachment_ids:
+            ready_attachments = (
+                await MessageAttachmentRepository.get_ready_by_ids(
+                    db,
+                    attachment_ids=attachment_ids,
+                )
+            )
+
+            if len(ready_attachments) != len(attachment_ids):
+                raise InvalidMessageError(
+                    "One or more attachments are unavailable."
+                )
 
         if attachment_ids:
             await MessageAttachmentRepository.create_for_message(
