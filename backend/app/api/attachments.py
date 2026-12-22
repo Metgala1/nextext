@@ -71,6 +71,10 @@ async def create_attachment_upload(
             detail=str(error),
         ) from error
 
+    except Exception:
+        await db.rollback()
+        raise
+
 
 @router.post(
     "/uploads/{attachment_id}/confirm",
@@ -94,27 +98,38 @@ async def confirm_attachment_upload(
         return attachment
 
     except AttachmentNotFoundError as error:
+        await db.rollback()
+
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(error),
         ) from error
 
     except AttachmentNotReadyError as error:
+        await db.rollback()
+
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(error),
         ) from error
 
     except AttachmentMetadataMismatchError as error:
+        await db.rollback()
+
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(error),
         ) from error
 
     except AttachmentVerificationError as error:
+        await db.rollback()
         logger.exception("Failed to verify uploaded attachment.")
 
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(error),
         ) from error
+
+    except Exception:
+        await db.rollback()
+        raise

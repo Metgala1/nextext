@@ -261,7 +261,7 @@ async def test_confirm_upload_verifies_and_marks_attachment_ready(
     mark_ready_mock = AsyncMock(return_value=attachment)
 
     monkeypatch.setattr(
-        "app.services.attachment_service.AttachmentRepository.get_owned_by_id",
+        "app.services.attachment_service.AttachmentRepository.get_owned_by_id_for_update",
         get_owned_mock,
     )
     monkeypatch.setattr(
@@ -305,7 +305,7 @@ async def test_confirm_upload_rejects_attachment_not_owned_by_user(
     metadata_mock = AsyncMock()
 
     monkeypatch.setattr(
-        "app.services.attachment_service.AttachmentRepository.get_owned_by_id",
+        "app.services.attachment_service.AttachmentRepository.get_owned_by_id_for_update",
         get_owned_mock,
     )
     monkeypatch.setattr(
@@ -342,7 +342,7 @@ async def test_confirm_upload_rejects_missing_supabase_object(
     )
 
     monkeypatch.setattr(
-        "app.services.attachment_service.AttachmentRepository.get_owned_by_id",
+        "app.services.attachment_service.AttachmentRepository.get_owned_by_id_for_update",
         AsyncMock(return_value=attachment),
     )
     monkeypatch.setattr(
@@ -386,7 +386,7 @@ async def test_confirm_upload_rejects_metadata_mismatch(
     )
 
     monkeypatch.setattr(
-        "app.services.attachment_service.AttachmentRepository.get_owned_by_id",
+        "app.services.attachment_service.AttachmentRepository.get_owned_by_id_for_update",
         AsyncMock(return_value=attachment),
     )
     monkeypatch.setattr(
@@ -440,7 +440,7 @@ async def test_confirm_upload_returns_already_ready_attachment(
     mark_ready_mock = AsyncMock()
 
     monkeypatch.setattr(
-        "app.services.attachment_service.AttachmentRepository.get_owned_by_id",
+        "app.services.attachment_service.AttachmentRepository.get_owned_by_id_for_update",
         get_owned_mock,
     )
     monkeypatch.setattr(

@@ -205,7 +205,7 @@ class AttachmentService:
     ) -> Attachment:
 
         # 1. Retrieve the attachment belonging to this user.
-        attachment = await AttachmentRepository.get_owned_by_id(
+        attachment = await AttachmentRepository.get_owned_by_id_for_update(
             db,
             attachment_id=attachment_id,
             user_id=user_id,
@@ -263,10 +263,12 @@ class AttachmentService:
             )
 
         # 7. Retrieve the record again before updating it.
-        attachment = await AttachmentRepository.get_owned_by_id(
-            db,
-            attachment_id=attachment_id,
-            user_id=user_id,
+        attachment = (
+            await AttachmentRepository.get_owned_by_id_for_update(
+                db,
+                attachment_id=attachment_id,
+                user_id=user_id,
+            )
         )
 
         if attachment is None:

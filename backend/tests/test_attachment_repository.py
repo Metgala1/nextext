@@ -1,9 +1,12 @@
 import uuid
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.models.message_attachment import MessageAttachment
 from app.repositories.attachment_repository import AttachmentRepository
+from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.message_repository import MessageRepository
 from app.repositories.user_repository import UserRepository
 
 
@@ -16,8 +19,14 @@ async def create_test_user(db_session, username):
     )
 
 
-async def create_test_attachment(db_session, user_id):
-    return await AttachmentRepository.create(
+async def create_test_attachment(
+    db_session,
+    user_id,
+    *,
+    status="pending",
+    created_at=None,
+):
+    attachment = await AttachmentRepository.create(
         db_session,
         uploaded_by_user_id=user_id,
         bucket="nextext-media",
@@ -27,6 +36,15 @@ async def create_test_attachment(db_session, user_id):
         media_type="image",
         size_bytes=2048,
     )
+
+    attachment.status = status
+
+    if created_at is not None:
+        attachment.created_at = created_at
+
+    await db_session.flush()
+
+    return attachment
 
 
 @pytest.mark.asyncio
@@ -112,3 +130,157 @@ async def test_mark_ready_records_timezone_aware_upload_timestamp(
     assert result.uploaded_at.utcoffset() == UTC.utcoffset(
         result.uploaded_at
     )
+
+
+
+@pytest.mark.asyncio
+async def test_cleanup_candidates_returns_old_pending_attachments(db_session):
+    user = await create_test_user(db_session, "cleanup_pending_user")
+
+    old_time = datetime.now(UTC) - timedelta(hours=25)
+
+    attachment = await create_test_attachment(
+        db_session,
+        user.id,
+        status="pending",
+        created_at=old_time,
+    )
+
+    result = await AttachmentRepository.get_cleanup_candidates(
+        db_session,
+        older_than=datetime.now(UTC) - timedelta(hours=24),
+    )
+
+    assert [item.id for item in result] == [attachment.id]
+
+
+@pytest.mark.asyncio
+async def test_cleanup_candidates_returns_old_failed_attachments(db_session):
+    user = await create_test_user(db_session, "cleanup_failed_user")
+
+    old_time = datetime.now(UTC) - timedelta(hours=25)
+
+    attachment = await create_test_attachment(
+        db_session,
+        user.id,
+        status="failed",
+        created_at=old_time,
+    )
+
+    result = await AttachmentRepository.get_cleanup_candidates(
+        db_session,
+        older_than=datetime.now(UTC) - timedelta(hours=24),
+    )
+
+    assert [item.id for item in result] == [attachment.id]
+
+
+@pytest.mark.asyncio
+async def test_cleanup_candidates_excludes_recent_attachments(db_session):
+    user = await create_test_user(db_session, "cleanup_recent_user")
+
+    attachment = await create_test_attachment(
+        db_session,
+        user.id,
+        created_at=datetime.now(UTC) - timedelta(hours=2),
+    )
+
+    result = await AttachmentRepository.get_cleanup_candidates(
+        db_session,
+        older_than=datetime.now(UTC) - timedelta(hours=24),
+    )
+
+    assert attachment.id not in [item.id for item in result]
+
+
+@pytest.mark.asyncio
+async def test_cleanup_candidates_excludes_ready_attachments(db_session):
+    user = await create_test_user(db_session, "cleanup_ready_user")
+
+    attachment = await create_test_attachment(
+        db_session,
+        user.id,
+        status="ready",
+        created_at=datetime.now(UTC) - timedelta(days=2),
+    )
+
+    result = await AttachmentRepository.get_cleanup_candidates(
+        db_session,
+        older_than=datetime.now(UTC) - timedelta(hours=24),
+    )
+
+    assert attachment.id not in [item.id for item in result]
+
+@pytest.mark.asyncio
+async def test_cleanup_candidates_excludes_message_linked_attachments(
+    db_session,
+):
+    alice = await create_test_user(db_session, "cleanup_linked_alice")
+    bob = await create_test_user(db_session, "cleanup_linked_bob")
+
+    attachment = await create_test_attachment(
+        db_session,
+        alice.id,
+        status="pending",
+        created_at=datetime.now(UTC) - timedelta(days=2),
+    )
+
+    conversation = await ConversationRepository.create_direct(
+        db_session,
+        created_by_id=alice.id,
+        user_low_id=min(alice.id, bob.id),
+        user_high_id=max(alice.id, bob.id),
+    )
+
+    message = await MessageRepository.create(
+        db_session,
+        conversation_id=conversation.id,
+        sender_id=alice.id,
+        content="Attachment protection test",
+    )
+
+    db_session.add(
+        MessageAttachment(
+            message_id=message.id,
+            attachment_id=attachment.id,
+            position=0,
+        )
+    )
+
+    await db_session.flush()
+
+    result = await AttachmentRepository.get_cleanup_candidates(
+        db_session,
+        older_than=datetime.now(UTC) - timedelta(hours=24),
+    )
+
+    assert attachment.id not in [item.id for item in result]
+    
+@pytest.mark.asyncio
+async def test_cleanup_candidates_respects_batch_size(db_session):
+    user = await create_test_user(db_session, "cleanup_batch_user")
+
+    old_date = datetime.now(UTC) - timedelta(days=2)
+
+    attachments = [
+        await create_test_attachment(
+            db_session,
+            user.id,
+            status="pending",
+            created_at=old_date,
+        )
+        for _ in range(3)
+    ]
+
+    result = await AttachmentRepository.get_cleanup_candidates(
+        db_session,
+        older_than=datetime.now(UTC) - timedelta(hours=24),
+        batch_size=2,
+    )
+
+    result_ids = {attachment.id for attachment in result}
+    expected_ids = {attachment.id for attachment in attachments}
+
+    assert len(result) == 2
+    assert result_ids.issubset(expected_ids)
+    
