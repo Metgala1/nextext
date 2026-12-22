@@ -56,7 +56,28 @@ class AttachmentRepository:
         result = await db.execute(statement)
 
         return result.scalar_one_or_none()
+    
+    @staticmethod
+    async def get_owned_by_id_for_update(
+        db: AsyncSession,
+        *,
+        attachment_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> Attachment | None:
 
+        statement = (
+            select(Attachment)
+            .where(
+                Attachment.id == attachment_id,
+                Attachment.uploaded_by_user_id == user_id,
+            )
+            .with_for_update()
+        )
+
+        result = await db.execute(statement)
+
+        return result.scalar_one_or_none()
+    
     @staticmethod
     async def mark_failed(
         db: AsyncSession,
@@ -83,3 +104,42 @@ class AttachmentRepository:
         await db.flush()
 
         return attachment
+
+    @staticmethod
+    async def get_cleanup_candidates(
+        db: AsyncSession,
+        *,
+        older_than: datetime,
+        batch_size: int = 50,
+    ) -> list[Attachment]:
+        """Lock and return stale, unlinked attachments for cleanup."""
+
+        statement = (
+            select(Attachment)
+            .where(
+                Attachment.storage_provider == "supabase",
+                Attachment.status.in_(["pending", "failed"]),
+                Attachment.created_at <= older_than,
+                ~Attachment.message_links.any(),
+            )
+            .order_by(
+                Attachment.created_at,
+                Attachment.id,
+            )
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+        )
+
+        result = await db.execute(statement)
+
+        return list(result.scalars().all())
+    
+    @staticmethod
+    async def delete(
+        db: AsyncSession,
+        attachment: Attachment,
+    ) -> None:
+        """Delete an attachment database record."""
+
+        await db.delete(attachment)
+        await db.flush()

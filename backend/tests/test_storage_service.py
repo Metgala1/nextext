@@ -362,3 +362,371 @@ async def test_create_signed_download_url_rejects_invalid_response(
             bucket="nextext-media",
             storage_key="users/test/photo.jpg",
         )
+
+
+@pytest.mark.parametrize(
+    "returned_url",
+    [
+        "https://testproject.supabase.co/storage/v1/object/sign/"
+        "another-bucket/users/test/photo.jpg?token=test",
+        "https://testproject.supabase.co/storage/v1/object/sign/"
+        "nextext-media/users/another/photo.jpg?token=test",
+        "https://testproject.supabase.co:8443/storage/v1/object/sign/"
+        "nextext-media/users/test/photo.jpg?token=test",
+        "https://user@testproject.supabase.co/storage/v1/object/sign/"
+        "nextext-media/users/test/photo.jpg?token=test",
+        "https://testproject.supabase.co/storage/v1/object/sign/"
+        "nextext-media/users/test/photo.jpg?token=test#fragment",
+    ],
+)
+@pytest.mark.asyncio
+async def test_create_signed_download_url_rejects_tampered_urls(
+    monkeypatch,
+    mock_supabase_settings,
+    returned_url,
+):
+    response = MagicMock()
+    response.json.return_value = {"signedURL": returned_url}
+
+    client = MagicMock()
+    client.post = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    with pytest.raises(StorageServiceError):
+        await StorageService.create_signed_download_url(
+            bucket="nextext-media",
+            storage_key="users/test/photo.jpg",
+        )
+
+
+
+@pytest.mark.asyncio
+async def test_delete_object_sends_correct_request(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    response = MagicMock()
+    response.status_code = 200
+
+    client = MagicMock()
+    client.request = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    await StorageService.delete_object(
+        bucket="nextext-media",
+        storage_key="users/test/photo.jpg",
+    )
+
+    client.request.assert_awaited_once()
+
+    call = client.request.await_args
+
+    assert call.args[0] == "DELETE"
+
+    assert call.args[1] == (
+        "https://testproject.supabase.co"
+        "/storage/v1/object/nextext-media"
+    )
+    assert call.kwargs["headers"] == {
+        "apikey": "test-secret",
+    }
+    assert call.kwargs["json"] == {
+        "prefixes": ["users/test/photo.jpg"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_delete_object_raises_on_supabase_error(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    request = httpx.Request(
+        "DELETE",
+        "https://testproject.supabase.co",
+    )
+    response = httpx.Response(500, request=request)
+
+    client = MagicMock()
+    client.request = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    with pytest.raises(StorageServiceError):
+        await StorageService.delete_object(
+            bucket="nextext-media",
+            storage_key="users/test/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_object_rejects_invalid_storage_path():
+    with pytest.raises(StorageServiceError):
+        await StorageService.delete_object(
+            bucket="nextext-media",
+            storage_key="../private/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_object_rejects_empty_bucket():
+    with pytest.raises(StorageServiceError):
+        await StorageService.delete_object(
+            bucket="",
+            storage_key="users/test/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_object_rejects_missing_configuration(
+    monkeypatch,
+):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "SUPABASE_URL", None)
+    monkeypatch.setattr(settings, "SUPABASE_SECRET_KEY", None)
+
+    with pytest.raises(StorageServiceError):
+        await StorageService.delete_object(
+            bucket="nextext-media",
+            storage_key="users/test/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_object_treats_no_such_key_as_success(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    request = httpx.Request(
+        "DELETE",
+        "https://testproject.supabase.co",
+    )
+    response = httpx.Response(
+        404,
+        request=request,
+        json={"code": "NoSuchKey"},
+    )
+
+    client = MagicMock()
+    client.request = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    await StorageService.delete_object(
+        bucket="nextext-media",
+        storage_key="users/test/photo.jpg",
+    )
+
+
+@pytest.mark.asyncio
+async def test_delete_object_rejects_no_such_bucket(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    request = httpx.Request(
+        "DELETE",
+        "https://testproject.supabase.co",
+    )
+    response = httpx.Response(
+        404,
+        request=request,
+        json={"code": "NoSuchBucket"},
+    )
+
+    client = MagicMock()
+    client.request = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    with pytest.raises(StorageServiceError):
+        await StorageService.delete_object(
+            bucket="nextext-media",
+            storage_key="users/test/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_object_rejects_access_denied(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    request = httpx.Request(
+        "DELETE",
+        "https://testproject.supabase.co",
+    )
+    response = httpx.Response(
+        403,
+        request=request,
+        json={"code": "AccessDenied"},
+    )
+
+    client = MagicMock()
+    client.request = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    with pytest.raises(StorageServiceError):
+        await StorageService.delete_object(
+            bucket="nextext-media",
+            storage_key="users/test/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_object_rejects_malformed_404_response(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    request = httpx.Request(
+        "DELETE",
+        "https://testproject.supabase.co",
+    )
+    response = httpx.Response(
+        404,
+        request=request,
+        text="Not found",
+    )
+
+    client = MagicMock()
+    client.request = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    with pytest.raises(StorageServiceError):
+        await StorageService.delete_object(
+            bucket="nextext-media",
+            storage_key="users/test/photo.jpg",
+        )
+
+
+@pytest.mark.asyncio
+async def test_delete_object_rejects_unrelated_404_error(
+    monkeypatch,
+    mock_supabase_settings,
+):
+    request = httpx.Request(
+        "DELETE",
+        "https://testproject.supabase.co",
+    )
+    response = httpx.Response(
+        404,
+        request=request,
+        json={"code": "SomeOtherError"},
+    )
+
+    client = MagicMock()
+    client.request = AsyncMock(return_value=response)
+
+    class MockAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return client
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(
+        "app.services.storage_service.httpx.AsyncClient",
+        MockAsyncClient,
+    )
+
+    with pytest.raises(StorageServiceError):
+        await StorageService.delete_object(
+            bucket="nextext-media",
+            storage_key="users/test/photo.jpg",
+        )
