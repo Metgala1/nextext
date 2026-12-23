@@ -407,3 +407,267 @@ async def test_non_participant_cannot_access_call(
         deps.call.id,
     )
 
+@pytest.fixture
+def missed_call_dependencies(monkeypatch):
+    caller_id = uuid.uuid4()
+    recipient_id = uuid.uuid4()
+
+    now = datetime.now(UTC)
+
+    call = SimpleNamespace(
+        id=uuid.uuid4(),
+        initiator_id=caller_id,
+        status="ringing",
+    )
+
+    caller = SimpleNamespace(
+        user_id=caller_id,
+        status="joined",
+        joined_at=now,
+        left_at=None,
+    )
+
+    recipient = SimpleNamespace(
+        user_id=recipient_id,
+        status="ringing",
+        joined_at=None,
+        left_at=None,
+    )
+
+    expired_calls_mock = AsyncMock(return_value=[call])
+    participants_mock = AsyncMock(
+        return_value=[caller, recipient]
+    )
+
+    monkeypatch.setattr(
+        CallRepository,
+        "get_expired_ringing_calls",
+        expired_calls_mock,
+    )
+
+    monkeypatch.setattr(
+        CallRepository,
+        "get_participants_for_update",
+        participants_mock,
+    )
+
+    return SimpleNamespace(
+        caller_id=caller_id,
+        recipient_id=recipient_id,
+        call=call,
+        caller=caller,
+        recipient=recipient,
+        expired_calls=expired_calls_mock,
+        participants=participants_mock,
+    )
+    
+@pytest.fixture
+def missed_call_dependencies(monkeypatch):
+    caller_id = uuid.uuid4()
+    recipient_id = uuid.uuid4()
+
+    now = datetime.now(UTC)
+
+    call = SimpleNamespace(
+        id=uuid.uuid4(),
+        initiator_id=caller_id,
+        status="ringing",
+    )
+
+    caller = SimpleNamespace(
+        user_id=caller_id,
+        status="joined",
+        joined_at=now,
+        left_at=None,
+    )
+
+    recipient = SimpleNamespace(
+        user_id=recipient_id,
+        status="ringing",
+        joined_at=None,
+        left_at=None,
+    )
+
+    expired_calls_mock = AsyncMock(return_value=[call])
+    participants_mock = AsyncMock(
+        return_value=[caller, recipient]
+    )
+
+    monkeypatch.setattr(
+        CallRepository,
+        "get_expired_ringing_calls",
+        expired_calls_mock,
+    )
+
+    monkeypatch.setattr(
+        CallRepository,
+        "get_participants_for_update",
+        participants_mock,
+    )
+
+    return SimpleNamespace(
+        caller_id=caller_id,
+        recipient_id=recipient_id,
+        call=call,
+        caller=caller,
+        recipient=recipient,
+        expired_calls=expired_calls_mock,
+        participants=participants_mock,
+    )
+    
+@pytest.mark.asyncio
+async def test_expired_call_is_marked_as_missed(
+    db_session,
+    missed_call_dependencies,
+):
+    deps = missed_call_dependencies
+
+    results = await CallService.expire_missed_calls(
+        db_session,
+        timeout_seconds=30,
+    )
+
+    assert deps.call.status == "missed"
+
+    assert deps.caller.status == "left"
+    assert deps.caller.left_at is not None
+
+    assert deps.recipient.status == "missed"
+    assert deps.recipient.left_at is None
+
+    assert results == [
+        (deps.call, [deps.recipient_id])
+    ]
+
+
+@pytest.mark.asyncio
+async def test_expire_missed_calls_returns_empty_when_no_calls_expired(
+    db_session,
+    monkeypatch,
+):
+    expired_calls_mock = AsyncMock(return_value=[])
+
+    participants_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        CallRepository,
+        "get_expired_ringing_calls",
+        expired_calls_mock,
+    )
+
+    monkeypatch.setattr(
+        CallRepository,
+        "get_participants_for_update",
+        participants_mock,
+    )
+
+    results = await CallService.expire_missed_calls(
+        db_session,
+        timeout_seconds=30,
+    )
+
+    assert results == []
+    participants_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_expire_missed_calls_skips_invalid_participant_count(
+    db_session,
+    missed_call_dependencies,
+):
+    deps = missed_call_dependencies
+
+    deps.participants.return_value = [deps.caller]
+
+    results = await CallService.expire_missed_calls(
+        db_session,
+        timeout_seconds=30,
+    )
+
+    assert results == []
+    assert deps.call.status == "ringing"
+    assert deps.caller.status == "joined"
+    assert deps.caller.left_at is None
+
+
+@pytest.mark.asyncio
+async def test_expire_missed_calls_skips_invalid_participant_states(
+    db_session,
+    missed_call_dependencies,
+):
+    deps = missed_call_dependencies
+
+    deps.recipient.status = "joined"
+
+    results = await CallService.expire_missed_calls(
+        db_session,
+        timeout_seconds=30,
+    )
+
+    assert results == []
+    assert deps.call.status == "ringing"
+    assert deps.caller.status == "joined"
+    assert deps.caller.left_at is None
+    assert deps.recipient.status == "joined"
+
+
+@pytest.mark.asyncio
+async def test_expire_missed_calls_processes_multiple_calls(
+    db_session,
+    missed_call_dependencies,
+):
+    deps = missed_call_dependencies
+
+    second_call = SimpleNamespace(
+        id=uuid.uuid4(),
+        initiator_id=uuid.uuid4(),
+        status="ringing",
+    )
+
+    second_caller = SimpleNamespace(
+        user_id=second_call.initiator_id,
+        status="joined",
+        joined_at=datetime.now(UTC),
+        left_at=None,
+    )
+
+    second_recipient_id = uuid.uuid4()
+
+    second_recipient = SimpleNamespace(
+        user_id=second_recipient_id,
+        status="ringing",
+        joined_at=None,
+        left_at=None,
+    )
+
+    deps.expired_calls.return_value = [
+        deps.call,
+        second_call,
+    ]
+
+    deps.participants.side_effect = [
+        [deps.caller, deps.recipient],
+        [second_caller, second_recipient],
+    ]
+
+    results = await CallService.expire_missed_calls(
+        db_session,
+        timeout_seconds=30,
+        batch_size=50,
+    )
+
+    assert len(results) == 2
+
+    assert deps.call.status == "missed"
+    assert second_call.status == "missed"
+
+    assert deps.caller.status == "left"
+    assert deps.recipient.status == "missed"
+
+    assert second_caller.status == "left"
+    assert second_recipient.status == "missed"
+
+    assert results[1] == (
+        second_call,
+        [second_recipient_id],
+    )

@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,13 +21,25 @@ from app.api.messages import (
 from app.api.users import router as users_router
 from app.core.config import settings
 from app.db.database import engine
+from app.services.call_expiry_worker import run_call_expiry_worker
 from app.websockets.router import router as websocket_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
-    await engine.dispose()
+    expiry_task = asyncio.create_task(
+        run_call_expiry_worker()
+    )
+
+    try:
+        yield
+    finally:
+        expiry_task.cancel()
+
+        with suppress(asyncio.CancelledError):
+            await expiry_task
+
+        await engine.dispose()
 
 app = FastAPI(
     title=settings.APP_NAME,

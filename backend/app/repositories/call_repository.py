@@ -1,6 +1,6 @@
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -120,6 +120,30 @@ class CallRepository:
             select(CallParticipant)
             .where(CallParticipant.call_id == call_id)
             .order_by(CallParticipant.user_id)
+        )
+
+        return list(result.scalars().all())
+    
+    @staticmethod
+    async def get_expired_ringing_calls(
+        db: AsyncSession,
+        *,
+        timeout_seconds: int,
+        batch_size: int = 50,
+    ) -> list[Call]:
+        cutoff = datetime.now(UTC) - timedelta(
+            seconds=timeout_seconds
+        )
+
+        result = await db.execute(
+            select(Call)
+            .where(
+                Call.status == "ringing",
+                Call.created_at <= cutoff,
+            )
+            .order_by(Call.created_at)
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
         )
 
         return list(result.scalars().all())

@@ -368,3 +368,71 @@ class CallService:
         )
 
         return call, other_participant.user_id
+    
+    @staticmethod
+    async def expire_missed_calls(
+        db: AsyncSession,
+        *,
+        timeout_seconds: int = 30,
+        batch_size: int = 50,
+    ) -> list[tuple[Call, list[uuid.UUID]]]:
+        expired_calls = await CallRepository.get_expired_ringing_calls(
+            db,
+            timeout_seconds=timeout_seconds,
+            batch_size=batch_size,
+        )
+
+        expired_results = []
+
+        for call in expired_calls:
+            participants = (
+                await CallRepository.get_participants_for_update(
+                    db,
+                    call.id,
+                )
+            )
+
+            if len(participants) != 2:
+                continue
+
+            caller = next(
+                (
+                    participant
+                    for participant in participants
+                    if participant.user_id == call.initiator_id
+                ),
+                None,
+            )
+
+            recipient = next(
+                (
+                    participant
+                    for participant in participants
+                    if participant.user_id != call.initiator_id
+                ),
+                None,
+            )
+
+            if (
+                caller is None
+                or recipient is None
+                or caller.status != "joined"
+                or caller.joined_at is None
+                or recipient.status != "ringing"
+            ):
+                continue
+
+            now = datetime.now(UTC)
+
+            caller.status = "left"
+            caller.left_at = now
+
+            recipient.status = "missed"
+
+            call.status = "missed"
+
+            expired_results.append(
+                (call, [recipient.user_id])
+            )
+
+        return expired_results
