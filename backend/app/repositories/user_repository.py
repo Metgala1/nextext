@@ -19,6 +19,20 @@ class UserRepository:
         )
 
         return result.scalar_one_or_none()
+    
+    @staticmethod
+    async def get_many_by_ids_for_update(
+        db: AsyncSession,
+        user_ids: list[uuid.UUID],
+    ) -> list[User]:
+        result = await db.execute(
+            select(User)
+            .where(User.id.in_(user_ids))
+            .order_by(User.id)
+            .with_for_update()
+        )
+
+        return list(result.scalars().all())
 
     @staticmethod
     async def get_by_phone_number(

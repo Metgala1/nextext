@@ -1,0 +1,499 @@
+
+from uuid import UUID
+
+from sqlalchemy import select
+
+from app.models.call import Call
+from app.models.call_participant import CallParticipant
+from tests.helpers import (
+    login_user,
+    register_and_login,
+    register_user,
+)
+
+
+async def create_direct_conversation(
+    api_client,
+    caller_phone: str,
+    caller_username: str,
+    recipient_phone: str,
+    recipient_username: str,
+):
+    """Register two users and create their direct conversation."""
+
+    caller = await register_and_login(
+        api_client,
+        caller_phone,
+        caller_username,
+    )
+
+    recipient = await register_user(
+        api_client,
+        recipient_phone,
+        recipient_username,
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": recipient_phone},
+    )
+    assert contact_response.status_code == 201
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": recipient["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    return caller, recipient, conversation_response.json()
+
+
+async def test_user_can_create_audio_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    caller, recipient, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300001",
+        "call_audio_caller",
+        "+237699300002",
+        "call_audio_recipient",
+    )
+
+    # Keep this test focused on call creation, without requiring
+    # an active WebSocket connection.
+    from app.api.calls import manager
+
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        lambda user_id: False,
+    )
+
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+
+    data = response.json()
+
+    assert data["conversation_id"] == conversation["id"]
+    assert data["initiator_id"] == caller["id"]
+    assert data["call_type"] == "audio"
+    assert data["status"] == "ringing"
+    assert data["started_at"] is None
+    assert data["ended_at"] is None
+
+    call = await db_session.get(Call, UUID(data["id"]))
+    assert call is not None
+
+    participants = (
+        await db_session.scalars(
+            select(CallParticipant).where(
+                CallParticipant.call_id == call.id
+            )
+        )
+    ).all()
+
+    assert len(participants) == 2
+
+    participant_statuses = {
+        str(participant.user_id): participant.status
+        for participant in participants
+    }
+
+    assert participant_statuses == {
+        caller["id"]: "joined",
+        recipient["id"]: "ringing",
+    }
+
+
+async def test_create_call_requires_authentication(api_client):
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": (
+                "00000000-0000-0000-0000-000000000001"
+            ),
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 401
+
+
+async def test_create_call_rejects_nonexistent_conversation(
+    api_client,
+):
+    await register_and_login(
+        api_client,
+        "+237699300003",
+        "call_missing_owner",
+    )
+
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": (
+                "00000000-0000-0000-0000-000000000099"
+            ),
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Conversation not found."
+
+
+async def test_create_call_rejects_group_conversation(
+    api_client,
+):
+    await register_and_login(
+        api_client,
+        "+237699300004",
+        "call_group_alice",
+    )
+
+    bob = await register_user(
+        api_client,
+        "+237699300005",
+        "call_group_bob",
+    )
+
+    charlie = await register_user(
+        api_client,
+        "+237699300006",
+        "call_group_charlie",
+    )
+
+    for phone_number in (
+        "+237699300005",
+        "+237699300006",
+    ):
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert contact_response.status_code == 201
+
+    group_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Call Test Group",
+            "description": "Testing group call rejection",
+            "participant_ids": [
+                bob["id"],
+                charlie["id"],
+            ],
+        },
+    )
+
+    assert group_response.status_code == 201, group_response.text
+
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": group_response.json()["id"],
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Calls are only available in direct conversations."
+    )
+
+
+async def test_create_call_rejects_blocked_participants(
+    api_client,
+):
+    _, recipient, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300007",
+        "call_blocked_caller",
+        "+237699300008",
+        "call_blocked_recipient",
+    )
+
+    block_response = await api_client.post(
+        "/api/v1/blocks",
+        json={"blocked_user_id": recipient["id"]},
+    )
+
+    assert block_response.status_code == 201
+
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "This conversation is unavailable."
+    )
+
+async def test_create_call_rejects_busy_caller(api_client, monkeypatch):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, first_conversation = await create_direct_conversation(
+        api_client,
+        "+237699300011",
+        "busy_caller",
+        "+237699300012",
+        "busy_recipient",
+    )
+
+    first_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": first_conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert first_response.status_code == 201
+
+    other = await register_user(
+        api_client,
+        "+237699300013",
+        "busy_other",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300013"},
+    )
+    assert contact_response.status_code == 201
+
+    conversation_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": other["id"]},
+    )
+    assert conversation_response.status_code == 200
+
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation_response.json()["id"],
+            "call_type": "video",
+        },
+    )
+
+    assert response.status_code == 409
+    
+async def test_create_call_rejects_busy_recipient(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    await register_user(
+        api_client,
+        "+237699300014",
+        "busy_first_caller",
+    )
+    recipient = await register_user(
+        api_client,
+        "+237699300015",
+        "busy_shared_recipient",
+    )
+
+    # Authenticate the first caller.
+    await login_user(api_client, "+237699300014")
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300015"},
+    )
+    assert contact_response.status_code == 201
+
+    first_conversation = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": recipient["id"]},
+    )
+    assert first_conversation.status_code == 200
+
+    first_call = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": first_conversation.json()["id"],
+            "call_type": "audio",
+        },
+    )
+    assert first_call.status_code == 201
+
+    # Authenticate a second caller who wants to call the same recipient.
+    await register_and_login(
+        api_client,
+        "+237699300016",
+        "busy_second_caller",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300015"},
+    )
+    assert contact_response.status_code == 201
+
+    second_conversation = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": recipient["id"]},
+    )
+    assert second_conversation.status_code == 200
+
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": second_conversation.json()["id"],
+            "call_type": "video",
+        },
+    )
+
+    assert response.status_code == 409
+    
+async def test_create_call_rejects_ongoing_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300017",
+        "ongoing_caller",
+        "+237699300018",
+        "ongoing_recipient",
+    )
+
+    first_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert first_response.status_code == 201
+
+    call = await db_session.get(
+        Call,
+        UUID(first_response.json()["id"]),
+    )
+    assert call is not None
+
+    call.status = "ongoing"
+    await db_session.flush()
+
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "video",
+        },
+    )
+
+    assert response.status_code == 409
+    
+async def test_create_call_allows_new_call_after_ended_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300019",
+        "ended_caller",
+        "+237699300020",
+        "ended_recipient",
+    )
+
+    first_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert first_response.status_code == 201
+
+    call = await db_session.get(
+        Call,
+        UUID(first_response.json()["id"]),
+    )
+    assert call is not None
+
+    call.status = "ended"
+    await db_session.flush()
+
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    
+async def test_create_call_allows_new_call_after_rejected_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300021",
+        "rejected_caller",
+        "+237699300022",
+        "rejected_recipient",
+    )
+
+    first_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert first_response.status_code == 201
+
+    call = await db_session.get(
+        Call,
+        UUID(first_response.json()["id"]),
+    )
+    assert call is not None
+
+    call.status = "rejected"
+    await db_session.flush()
+
+    response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "video",
+        },
+    )
+
+    assert response.status_code == 201, response.text

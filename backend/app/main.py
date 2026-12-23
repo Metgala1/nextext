@@ -7,6 +7,7 @@ from app.api.attachments import router as attachments_router
 from app.api.auth import router as auth_router
 from app.api.blocks import router as blocks_router
 from app.api.broadcast_lists import router as broadcast_lists_router
+from app.api.calls import router as calls_router
 from app.api.contacts import router as contacts_router
 from app.api.conversations import router as conversations_router
 from app.api.health import router as health_router
@@ -99,5 +100,10 @@ app.include_router(
 
 app.include_router(
     attachments_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    calls_router,
     prefix="/api/v1",
 )
