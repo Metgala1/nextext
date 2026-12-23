@@ -48,7 +48,34 @@ class CallRepository:
         await db.flush()
 
         return call
-    
+
+    @staticmethod
+    async def get_by_id_for_update(
+        db: AsyncSession,
+        call_id: uuid.UUID,
+    ) -> Call | None:
+        result = await db.execute(
+            select(Call)
+            .where(Call.id == call_id)
+            .with_for_update()
+        )
+
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_participants_for_update(
+        db: AsyncSession,
+        call_id: uuid.UUID,
+    ) -> list[CallParticipant]:
+        result = await db.execute(
+            select(CallParticipant)
+            .where(CallParticipant.call_id == call_id)
+            .order_by(CallParticipant.user_id)
+            .with_for_update()
+        )
+
+        return list(result.scalars().all())
+
     @staticmethod
     async def has_active_call(
         db: AsyncSession,
@@ -71,3 +98,28 @@ class CallRepository:
         )
 
         return result.scalar_one_or_none() is not None
+
+    
+    @staticmethod
+    async def get_by_id(
+        db: AsyncSession,
+        call_id: uuid.UUID,
+    ) -> Call | None:
+        result = await db.execute(
+            select(Call).where(Call.id == call_id)
+        )
+
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_participants(
+        db: AsyncSession,
+        call_id: uuid.UUID,
+    ) -> list[CallParticipant]:
+        result = await db.execute(
+            select(CallParticipant)
+            .where(CallParticipant.call_id == call_id)
+            .order_by(CallParticipant.user_id)
+        )
+
+        return list(result.scalars().all())

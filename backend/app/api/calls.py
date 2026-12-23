@@ -1,4 +1,6 @@
+
 import logging
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,9 +11,11 @@ from app.models.user import User
 from app.schemas.call import CallCreate, CallResponse
 from app.services.call_service import (
     CallAlreadyActiveError,
+    CallError,
     CallNotAllowedError,
     CallNotFoundError,
     CallService,
+    CallStateError,
     CallUserUnavailableError,
 )
 from app.websockets.connection_manager import manager
@@ -22,6 +26,116 @@ router = APIRouter(
     prefix="/calls",
     tags=["Calls"],
 )
+
+
+async def notify_call_participant(
+    *,
+    recipient_id: uuid.UUID,
+    call: object,
+    event: str,
+) -> None:
+    """Send a best-effort call lifecycle notification."""
+
+    if not manager.is_connected(recipient_id):
+        return
+
+    try:
+        notification_sent = await manager.send_personal_message(
+            message={
+                "event": event,
+                "call": {
+                    "id": str(call.id),
+                    "conversation_id": str(call.conversation_id),
+                    "initiator_id": (
+                        str(call.initiator_id)
+                        if call.initiator_id
+                        else None
+                    ),
+                    "call_type": call.call_type,
+                    "status": call.status,
+                    "started_at": (
+                        call.started_at.isoformat()
+                        if call.started_at
+                        else None
+                    ),
+                    "ended_at": (
+                        call.ended_at.isoformat()
+                        if call.ended_at
+                        else None
+                    ),
+                },
+            },
+            user_id=recipient_id,
+        )
+
+        if not notification_sent:
+            logger.warning(
+                "Call notification %s was not delivered for call %s.",
+                event,
+                call.id,
+            )
+
+    except Exception:
+        logger.exception(
+            "Could not send call notification %s for call %s.",
+            event,
+            call.id,
+        )
+
+
+async def perform_call_action(
+    *,
+    db: AsyncSession,
+    call_id: uuid.UUID,
+    current_user: User,
+    action: str,
+    event: str,
+):
+    """Execute a call lifecycle action and notify the other participant."""
+
+    try:
+        service_method = getattr(CallService, action)
+
+        call, recipient_id = await service_method(
+            db,
+            call_id=call_id,
+            user_id=current_user.id,
+        )
+
+        await db.commit()
+
+    except CallNotFoundError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except CallNotAllowedError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+    except CallStateError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        raise
+
+    await notify_call_participant(
+        recipient_id=recipient_id,
+        call=call,
+        event=event,
+    )
+
+    return call
 
 
 @router.post(
@@ -64,47 +178,94 @@ async def create_call(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Participant unavailable.",
         ) from error
-        
+
     except CallAlreadyActiveError as error:
-            await db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=str(error),
-            ) from error
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
 
     except Exception:
         await db.rollback()
         raise
-    
 
-    # The call is already committed. Notification failure must not
-    # turn a successful call creation into an HTTP failure.
-    if manager.is_connected(recipient_id):
-        try:
-            notification_sent = await manager.send_personal_message(
-                message={
-                    "event": "call.incoming", 
-                    "call": {
-                        "id": str(call.id),
-                        "conversation_id": str(call.conversation_id),
-                        "initiator_id": str(call.initiator_id),
-                        "call_type": call.call_type,
-                        "status": call.status,
-                    },
-                },
-                user_id=recipient_id,
-            )
-
-            if not notification_sent:
-                logger.warning(
-                    "Incoming-call notification was not delivered for call %s.",
-                    call.id,
-                )
-
-        except Exception:
-            logger.exception(
-                "Could not send incoming-call notification for call %s.",
-                call.id,
-            )
+    await notify_call_participant(
+        recipient_id=recipient_id,
+        call=call,
+        event="call.incoming",
+    )
 
     return call
+
+
+@router.post(
+    "/{call_id}/accept",
+    response_model=CallResponse,
+)
+async def accept_call(
+    call_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await perform_call_action(
+        db=db,
+        call_id=call_id,
+        current_user=current_user,
+        action="accept_call",
+        event="call.accepted",
+    )
+
+
+@router.post(
+    "/{call_id}/reject",
+    response_model=CallResponse,
+)
+async def reject_call(
+    call_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await perform_call_action(
+        db=db,
+        call_id=call_id,
+        current_user=current_user,
+        action="reject_call",
+        event="call.rejected",
+    )
+
+
+@router.post(
+    "/{call_id}/cancel",
+    response_model=CallResponse,
+)
+async def cancel_call(
+    call_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await perform_call_action(
+        db=db,
+        call_id=call_id,
+        current_user=current_user,
+        action="cancel_call",
+        event="call.cancelled",
+    )
+
+
+@router.post(
+    "/{call_id}/end",
+    response_model=CallResponse,
+)
+async def end_call(
+    call_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await perform_call_action(
+        db=db,
+        call_id=call_id,
+        current_user=current_user,
+        action="end_call",
+        event="call.ended",
+    )

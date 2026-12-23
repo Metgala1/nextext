@@ -16,6 +16,11 @@ from app.models.user import User
 from app.repositories.contact_repository import ContactRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
+from app.services.call_service import (
+    CallNotFoundError,
+    CallService,
+    CallStateError,
+)
 from app.services.conversation_authorization_service import (
     ConversationAccessError,
 )
@@ -61,6 +66,190 @@ async def broadcast_presence_event(
             # A recipient may disconnect while we are sending.
             continue
 
+async def handle_call_signaling_event(
+    websocket: WebSocket,
+    user_id: UUID,
+    payload: dict,
+    event: str,
+) -> None:
+    try:
+        call_id = UUID(str(payload.get("call_id")))
+    except (ValueError, TypeError, AttributeError):
+        await websocket.send_json({
+            "event": "error",
+            "code": "invalid_call_id",
+        })
+        return
+
+    # Validate the event-specific WebRTC data.
+    if event in ("call.offer", "call.answer"):
+        description = payload.get("description")
+
+        expected_type = (
+            "offer" if event == "call.offer" else "answer"
+        )
+
+        if (
+            not isinstance(description, dict)
+            or description.get("type") != expected_type
+            or not isinstance(description.get("sdp"), str)
+            or not description["sdp"]
+            or len(description["sdp"]) > 65536
+        ):
+            await websocket.send_json({
+                "event": "error",
+                "code": "invalid_call_description",
+            })
+            return
+
+        signaling_data = {
+            "description": {
+                "type": expected_type,
+                "sdp": description["sdp"],
+            },
+        }
+
+    else:
+        candidate = payload.get("candidate")
+
+        candidate_value = (
+            candidate.get("candidate")
+            if isinstance(candidate, dict)
+            else None
+        )
+
+        if (
+            not isinstance(candidate, dict)
+            or not isinstance(candidate_value, str)
+            or (
+                candidate_value != ""
+                and not candidate_value.strip()
+            )
+            or len(candidate_value) > 8192
+        ):
+            await websocket.send_json({
+                "event": "error",
+                "code": "invalid_ice_candidate",
+            })
+            return
+
+        sdp_mid = candidate.get("sdpMid")
+        sdp_mline_index = candidate.get("sdpMLineIndex")
+        username_fragment = candidate.get("usernameFragment")
+
+        if (
+            sdp_mid is not None
+            and (
+                not isinstance(sdp_mid, str)
+                or len(sdp_mid) > 256
+            )
+        ):
+            await websocket.send_json({
+                "event": "error",
+                "code": "invalid_ice_candidate",
+            })
+            return
+
+        if (
+            sdp_mline_index is not None
+            and (
+                type(sdp_mline_index) is not int
+                or sdp_mline_index < 0
+            )
+        ):
+            await websocket.send_json({
+                "event": "error",
+                "code": "invalid_ice_candidate",
+            })
+            return
+
+        if (
+            username_fragment is not None
+            and (
+                not isinstance(username_fragment, str)
+                or len(username_fragment) > 256
+            )
+        ):
+            await websocket.send_json({
+                "event": "error",
+                "code": "invalid_ice_candidate",
+            })
+            return
+
+        signaling_data = {
+            "candidate": {
+                "candidate": candidate_value,
+                "sdpMid": sdp_mid,
+                "sdpMLineIndex": sdp_mline_index,
+                "usernameFragment": username_fragment,
+            },
+        }
+
+    # Authorize the sender and derive the recipient from persisted data.
+    async with AsyncSessionLocal() as db:
+        try:
+            call, recipient_id = (
+                await CallService.authorize_signaling(
+                    db=db,
+                    call_id=call_id,
+                    user_id=user_id,
+                )
+            )
+        except CallNotFoundError:
+            await websocket.send_json({
+                "event": "error",
+                "code": "call_not_found",
+            })
+            return
+        except CallStateError:
+            await websocket.send_json({
+                "event": "error",
+                "code": "call_not_ongoing",
+            })
+            return
+
+    # Offers must come from the initiator; answers from the recipient.
+    if event == "call.offer" and call.initiator_id != user_id:
+        await websocket.send_json({
+            "event": "error",
+            "code": "invalid_call_signaling_role",
+        })
+        return
+
+    if event == "call.answer" and call.initiator_id == user_id:
+        await websocket.send_json({
+            "event": "error",
+            "code": "invalid_call_signaling_role",
+        })
+        return
+
+    if not manager.is_connected(recipient_id):
+        await websocket.send_json({
+            "event": "error",
+            "code": "call_participant_disconnected",
+        })
+        return
+
+    outgoing_payload = {
+        "event": event,
+        "call_id": str(call_id),
+        "sender_id": str(user_id),
+        **signaling_data,
+    }
+
+    try:
+        sent = await manager.send_personal_message(
+            message=outgoing_payload,
+            user_id=recipient_id,
+        )
+    except (WebSocketDisconnect, RuntimeError, OSError):
+        sent = False
+
+    if not sent:
+        await websocket.send_json({
+            "event": "error",
+            "code": "call_signaling_delivery_failed",
+        })
 
 async def send_presence_snapshot(
     user_id: UUID,
@@ -182,6 +371,9 @@ async def handle_room_event(
         "typing.stop",
         "message.delivered",
         "message.read",
+        "call.offer",
+        "call.answer",
+        "call.ice_candidate",
     )
 
     if event not in supported_events:
@@ -189,6 +381,19 @@ async def handle_room_event(
             "event": "error",
             "code": "unsupported_event",
         })
+        return
+    
+    if event in (
+        "call.offer",
+        "call.answer",
+        "call.ice_candidate",
+    ):
+        await handle_call_signaling_event(
+            websocket=websocket,
+            user_id=user_id,
+            payload=payload,
+            event=event,
+        )
         return
 
     # Handle delivery acknowledgements separately because they

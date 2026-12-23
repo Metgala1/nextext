@@ -3,6 +3,8 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from unittest.mock import AsyncMock
+
 from app.models.call import Call
 from app.models.call_participant import CallParticipant
 from tests.helpers import (
@@ -497,3 +499,468 @@ async def test_create_call_allows_new_call_after_rejected_call(
     )
 
     assert response.status_code == 201, response.text
+    
+async def test_recipient_can_accept_ringing_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    caller, recipient, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300021",
+        "accept_caller",
+        "+237699300022",
+        "accept_recipient",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert create_response.status_code == 201
+
+    call_id = create_response.json()["id"]
+
+    await login_user(api_client, "+237699300022")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/accept",
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "ongoing"
+    assert response.json()["started_at"] is not None
+
+    call = await db_session.get(Call, UUID(call_id))
+    assert call.status == "ongoing"
+
+    participants = (
+        await db_session.scalars(
+            select(CallParticipant).where(
+                CallParticipant.call_id == call.id
+            )
+        )
+    ).all()
+
+    assert len(participants) == 2
+    assert all(participant.status == "joined" for participant in participants)
+    assert all(participant.joined_at is not None for participant in participants)
+
+
+async def test_recipient_can_reject_ringing_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    caller, recipient, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300023",
+        "reject_caller",
+        "+237699300024",
+        "reject_recipient",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "video",
+        },
+    )
+    assert create_response.status_code == 201
+
+    call_id = create_response.json()["id"]
+
+    await login_user(api_client, "+237699300024")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/reject",
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "rejected"
+    assert response.json()["ended_at"] is None
+
+    call = await db_session.get(Call, UUID(call_id))
+
+    participants = (
+        await db_session.scalars(
+            select(CallParticipant).where(
+                CallParticipant.call_id == call.id
+            )
+        )
+    ).all()
+
+    statuses = {
+        str(participant.user_id): participant.status
+        for participant in participants
+    }
+
+    assert statuses == {
+        caller["id"]: "left",
+        recipient["id"]: "declined",
+    }
+
+
+async def test_caller_can_cancel_ringing_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    caller, recipient, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300025",
+        "cancel_caller",
+        "+237699300026",
+        "cancel_recipient",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert create_response.status_code == 201
+
+    call_id = create_response.json()["id"]
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/cancel",
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "cancelled"
+    assert response.json()["ended_at"] is None
+
+    call = await db_session.get(Call, UUID(call_id))
+
+    participants = (
+        await db_session.scalars(
+            select(CallParticipant).where(
+                CallParticipant.call_id == call.id
+            )
+        )
+    ).all()
+
+    statuses = {
+        str(participant.user_id): participant.status
+        for participant in participants
+    }
+
+    assert statuses == {
+        caller["id"]: "left",
+        recipient["id"]: "ringing",
+    }
+
+
+async def test_participant_can_end_ongoing_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    caller, recipient, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300027",
+        "end_caller",
+        "+237699300028",
+        "end_recipient",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert create_response.status_code == 201
+
+    call_id = create_response.json()["id"]
+
+    await login_user(api_client, "+237699300028")
+
+    accept_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/accept",
+    )
+    assert accept_response.status_code == 200
+
+    await login_user(api_client, "+237699300027")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/end",
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "ended"
+    assert response.json()["ended_at"] is not None
+
+    call = await db_session.get(Call, UUID(call_id))
+
+    participants = (
+        await db_session.scalars(
+            select(CallParticipant).where(
+                CallParticipant.call_id == call.id
+            )
+        )
+    ).all()
+
+    assert all(participant.status == "left" for participant in participants)
+    assert all(participant.left_at is not None for participant in participants)
+
+
+async def test_nonparticipant_cannot_accept_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300029",
+        "outsider_caller",
+        "+237699300030",
+        "outsider_recipient",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert create_response.status_code == 201
+
+    call_id = create_response.json()["id"]
+
+    await register_and_login(
+        api_client,
+        "+237699300031",
+        "call_outsider",
+    )
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/accept",
+    )
+
+    assert response.status_code == 404
+
+    call = await db_session.get(Call, UUID(call_id))
+    assert call.status == "ringing"
+    
+async def prepare_call_notification_test(
+    api_client,
+    monkeypatch,
+    caller_phone: str,
+    caller_username: str,
+    recipient_phone: str,
+    recipient_username: str,
+):
+    from app.api.calls import manager
+
+    send_mock = AsyncMock(return_value=True)
+
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        lambda user_id: True,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_mock,
+    )
+
+    caller, recipient, conversation = await create_direct_conversation(
+        api_client,
+        caller_phone,
+        caller_username,
+        recipient_phone,
+        recipient_username,
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert create_response.status_code == 201, create_response.text
+
+    return caller, recipient, create_response.json(), send_mock
+
+
+async def test_call_creation_notifies_recipient(
+    api_client,
+    monkeypatch,
+):
+    _, recipient, call, send_mock = await prepare_call_notification_test(
+        api_client,
+        monkeypatch,
+        "+237699300101",
+        "notify_create_caller",
+        "+237699300102",
+        "notify_create_recipient",
+    )
+
+    send_mock.assert_awaited_once()
+
+    kwargs = send_mock.await_args.kwargs
+
+    assert kwargs["user_id"] == UUID(recipient["id"])
+    assert kwargs["message"]["event"] == "call.incoming"
+    assert kwargs["message"]["call"]["id"] == call["id"]
+
+
+async def test_accepting_call_notifies_caller(
+    api_client,
+    monkeypatch,
+):
+    caller, _, call, send_mock = await prepare_call_notification_test(
+        api_client,
+        monkeypatch,
+        "+237699300103",
+        "notify_accept_caller",
+        "+237699300104",
+        "notify_accept_recipient",
+    )
+
+    send_mock.reset_mock()
+
+    await login_user(api_client, "+237699300104")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call['id']}/accept",
+    )
+
+    assert response.status_code == 200, response.text
+    send_mock.assert_awaited_once()
+
+    kwargs = send_mock.await_args.kwargs
+
+    assert kwargs["user_id"] == UUID(caller["id"])
+    assert kwargs["message"]["event"] == "call.accepted"
+    assert kwargs["message"]["call"]["status"] == "ongoing"
+
+
+async def test_rejecting_call_notifies_caller(
+    api_client,
+    monkeypatch,
+):
+    caller, _, call, send_mock = await prepare_call_notification_test(
+        api_client,
+        monkeypatch,
+        "+237699300105",
+        "notify_reject_caller",
+        "+237699300106",
+        "notify_reject_recipient",
+    )
+
+    send_mock.reset_mock()
+
+    await login_user(api_client, "+237699300106")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call['id']}/reject",
+    )
+
+    assert response.status_code == 200, response.text
+    send_mock.assert_awaited_once()
+
+    kwargs = send_mock.await_args.kwargs
+
+    assert kwargs["user_id"] == UUID(caller["id"])
+    assert kwargs["message"]["event"] == "call.rejected"
+    assert kwargs["message"]["call"]["status"] == "rejected"
+
+
+async def test_cancelling_call_notifies_recipient(
+    api_client,
+    monkeypatch,
+):
+    _, recipient, call, send_mock = await prepare_call_notification_test(
+        api_client,
+        monkeypatch,
+        "+237699300107",
+        "notify_cancel_caller",
+        "+237699300108",
+        "notify_cancel_recipient",
+    )
+
+    send_mock.reset_mock()
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call['id']}/cancel",
+    )
+
+    assert response.status_code == 200, response.text
+    send_mock.assert_awaited_once()
+
+    kwargs = send_mock.await_args.kwargs
+
+    assert kwargs["user_id"] == UUID(recipient["id"])
+    assert kwargs["message"]["event"] == "call.cancelled"
+    assert kwargs["message"]["call"]["status"] == "cancelled"
+
+
+async def test_ending_call_notifies_other_participant(
+    api_client,
+    monkeypatch,
+):
+    caller, recipient, call, send_mock = await prepare_call_notification_test(
+        api_client,
+        monkeypatch,
+        "+237699300109",
+        "notify_end_caller",
+        "+237699300110",
+        "notify_end_recipient",
+    )
+
+    await login_user(api_client, "+237699300110")
+
+    accept_response = await api_client.post(
+        f"/api/v1/calls/{call['id']}/accept",
+    )
+    assert accept_response.status_code == 200
+
+    send_mock.reset_mock()
+
+    await login_user(api_client, "+237699300109")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call['id']}/end",
+    )
+
+    assert response.status_code == 200, response.text
+    send_mock.assert_awaited_once()
+
+    kwargs = send_mock.await_args.kwargs
+
+    assert kwargs["user_id"] == UUID(recipient["id"])
+    assert kwargs["message"]["event"] == "call.ended"
+    assert kwargs["message"]["call"]["status"] == "ended"

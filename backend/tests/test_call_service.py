@@ -3,6 +3,12 @@ import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from datetime import UTC, datetime
+
+from app.services.call_service import (
+    CallNotFoundError,
+)
+
 import pytest
 
 from app.repositories.call_repository import CallRepository
@@ -216,3 +222,188 @@ async def test_create_call_rejects_blocked_participants(
 
     deps.create.assert_not_awaited()
     deps.locked_users.assert_not_awaited()
+
+
+@pytest.fixture
+def call_lifecycle_dependencies(monkeypatch):
+    caller_id = uuid.uuid4()
+    recipient_id = uuid.uuid4()
+    outsider_id = uuid.uuid4()
+    call_id = uuid.uuid4()
+
+    now = datetime.now(UTC)
+
+    call = SimpleNamespace(
+        id=call_id,
+        initiator_id=caller_id,
+        status="ringing",
+        started_at=None,
+        ended_at=None,
+    )
+
+    caller = SimpleNamespace(
+        user_id=caller_id,
+        status="joined",
+        joined_at=now,
+        left_at=None,
+    )
+
+    recipient = SimpleNamespace(
+        user_id=recipient_id,
+        status="ringing",
+        joined_at=None,
+        left_at=None,
+    )
+
+    get_call_mock = AsyncMock(return_value=call)
+    get_participants_mock = AsyncMock(
+        return_value=[caller, recipient]
+    )
+
+    monkeypatch.setattr(
+        CallRepository,
+        "get_by_id_for_update",
+        get_call_mock,
+    )
+    monkeypatch.setattr(
+        CallRepository,
+        "get_participants_for_update",
+        get_participants_mock,
+    )
+
+    return SimpleNamespace(
+        caller_id=caller_id,
+        recipient_id=recipient_id,
+        outsider_id=outsider_id,
+        call=call,
+        caller=caller,
+        recipient=recipient,
+        get_call=get_call_mock,
+        get_participants=get_participants_mock,
+    )
+
+
+@pytest.mark.asyncio
+async def test_recipient_can_accept_call(
+    db_session,
+    call_lifecycle_dependencies,
+):
+    deps = call_lifecycle_dependencies
+
+    call, other_user_id = await CallService.accept_call(
+        db_session,
+        call_id=deps.call.id,
+        user_id=deps.recipient_id,
+    )
+
+    assert call.status == "ongoing"
+    assert call.started_at is not None
+
+    assert deps.recipient.status == "joined"
+    assert deps.recipient.joined_at is not None
+
+    assert other_user_id == deps.caller_id
+
+
+@pytest.mark.asyncio
+async def test_recipient_can_reject_call(
+    db_session,
+    call_lifecycle_dependencies,
+):
+    deps = call_lifecycle_dependencies
+
+    call, other_user_id = await CallService.reject_call(
+        db_session,
+        call_id=deps.call.id,
+        user_id=deps.recipient_id,
+    )
+
+    assert call.status == "rejected"
+    assert call.ended_at is None
+
+    assert deps.recipient.status == "declined"
+    assert deps.recipient.left_at is None
+
+    assert deps.caller.status == "left"
+    assert deps.caller.left_at is not None
+
+    assert other_user_id == deps.caller_id
+
+
+@pytest.mark.asyncio
+async def test_caller_can_cancel_ringing_call(
+    db_session,
+    call_lifecycle_dependencies,
+):
+    deps = call_lifecycle_dependencies
+
+    call, other_user_id = await CallService.cancel_call(
+        db_session,
+        call_id=deps.call.id,
+        user_id=deps.caller_id,
+    )
+
+    assert call.status == "cancelled"
+    assert call.ended_at is None
+
+    assert deps.caller.status == "left"
+    assert deps.caller.left_at is not None
+
+    assert deps.recipient.status == "ringing"
+
+    assert other_user_id == deps.recipient_id
+
+
+@pytest.mark.asyncio
+async def test_joined_participant_can_end_ongoing_call(
+    db_session,
+    call_lifecycle_dependencies,
+):
+    deps = call_lifecycle_dependencies
+
+    now = datetime.now(UTC)
+
+    deps.call.status = "ongoing"
+    deps.call.started_at = now
+
+    deps.recipient.status = "joined"
+    deps.recipient.joined_at = now
+
+    call, other_user_id = await CallService.end_call(
+        db_session,
+        call_id=deps.call.id,
+        user_id=deps.caller_id,
+    )
+
+    assert call.status == "ended"
+    assert call.ended_at is not None
+    assert call.ended_at >= call.started_at
+
+    assert deps.caller.status == "left"
+    assert deps.caller.left_at is not None
+
+    assert deps.recipient.status == "left"
+    assert deps.recipient.left_at is not None
+
+    assert other_user_id == deps.recipient_id
+
+
+@pytest.mark.asyncio
+async def test_non_participant_cannot_access_call(
+    db_session,
+    call_lifecycle_dependencies,
+):
+    deps = call_lifecycle_dependencies
+
+    with pytest.raises(CallNotFoundError):
+        await CallService.accept_call(
+            db_session,
+            call_id=deps.call.id,
+            user_id=deps.outsider_id,
+        )
+
+    deps.get_call.assert_awaited_once_with(
+        db_session,
+        deps.call.id,
+    )
+

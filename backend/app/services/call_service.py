@@ -1,7 +1,11 @@
+
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.call import Call
+from app.models.call_participant import CallParticipant
 from app.repositories.call_repository import CallRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.user_block_repository import UserBlockRepository
@@ -17,21 +21,68 @@ class CallError(Exception):
 
 
 class CallNotFoundError(CallError):
-    """The conversation is unavailable to the caller."""
+    """The conversation or call is unavailable."""
 
 
 class CallNotAllowedError(CallError):
-    """The requested call is not allowed."""
+    """The requested call action is not allowed."""
 
 
 class CallUserUnavailableError(CallError):
     """The caller or recipient has an inactive account."""
-    
+
+
 class CallAlreadyActiveError(CallError):
     """A participant is already involved in an active call."""
 
 
+class CallStateError(CallError):
+    """The call is not in a state that permits this action."""
+
+
 class CallService:
+
+    @staticmethod
+    async def _get_call_context(
+        db: AsyncSession,
+        *,
+        call_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> tuple[Call, list[CallParticipant], CallParticipant, CallParticipant]:
+        """Retrieve and lock a call and its two participants."""
+
+        call = await CallRepository.get_by_id_for_update(
+            db,
+            call_id,
+        )
+
+        if call is None:
+            raise CallNotFoundError("Call not found.")
+
+        participants = await CallRepository.get_participants_for_update(
+            db,
+            call_id,
+        )
+
+        own_participant = next(
+            (
+                participant
+                for participant in participants
+                if participant.user_id == user_id
+            ),
+            None,
+        )
+
+        if own_participant is None or len(participants) != 2:
+            raise CallNotFoundError("Call not found.")
+
+        other_participant = next(
+            participant
+            for participant in participants
+            if participant.user_id != user_id
+        )
+
+        return call, participants, own_participant, other_participant
 
     @staticmethod
     async def create_call(
@@ -113,7 +164,7 @@ class CallService:
             raise CallNotAllowedError(
                 "This conversation is unavailable."
             )
-        
+
         # 8. Lock both users before checking for active calls.
         locked_users = await UserRepository.get_many_by_ids_for_update(
             db,
@@ -146,3 +197,174 @@ class CallService:
         )
 
         return call, recipient_id
+
+    @staticmethod
+    async def accept_call(
+        db: AsyncSession,
+        *,
+        call_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> tuple[Call, uuid.UUID]:
+        call, _, own, other = await CallService._get_call_context(
+            db,
+            call_id=call_id,
+            user_id=user_id,
+        )
+
+        if call.status != "ringing":
+            raise CallStateError("This call is no longer ringing.")
+
+        if call.initiator_id == user_id or own.status != "ringing":
+            raise CallNotAllowedError(
+                "Only the recipient can accept this call."
+            )
+
+        now = datetime.now(UTC)
+
+        own.status = "joined"
+        own.joined_at = now
+
+        call.status = "ongoing"
+        call.started_at = now
+
+        return call, other.user_id
+
+    @staticmethod
+    async def reject_call(
+        db: AsyncSession,
+        *,
+        call_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> tuple[Call, uuid.UUID]:
+        call, participants, own, other = (
+            await CallService._get_call_context(
+                db,
+                call_id=call_id,
+                user_id=user_id,
+            )
+        )
+
+        if call.status != "ringing":
+            raise CallStateError("This call is no longer ringing.")
+
+        if call.initiator_id == user_id or own.status != "ringing":
+            raise CallNotAllowedError(
+                "Only the recipient can reject this call."
+            )
+
+        now = datetime.now(UTC)
+
+        own.status = "declined"
+
+        for participant in participants:
+            if participant.user_id == call.initiator_id:
+                participant.status = "left"
+                participant.left_at = now
+                break
+
+        call.status = "rejected"
+
+        return call, other.user_id
+
+    @staticmethod
+    async def cancel_call(
+        db: AsyncSession,
+        *,
+        call_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> tuple[Call, uuid.UUID]:
+        call, _, own, other = await CallService._get_call_context(
+            db,
+            call_id=call_id,
+            user_id=user_id,
+        )
+
+        if call.status != "ringing":
+            raise CallStateError("Only a ringing call can be cancelled.")
+
+        if call.initiator_id != user_id or own.status != "joined":
+            raise CallNotAllowedError(
+                "Only the caller can cancel this call."
+            )
+
+        own.status = "left"
+        own.left_at = datetime.now(UTC)
+
+        call.status = "cancelled"
+
+        return call, other.user_id
+
+    @staticmethod
+    async def end_call(
+        db: AsyncSession,
+        *,
+        call_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> tuple[Call, uuid.UUID]:
+        call, participants, own, other = (
+            await CallService._get_call_context(
+                db,
+                call_id=call_id,
+                user_id=user_id,
+            )
+        )
+
+        if call.status != "ongoing":
+            raise CallStateError("Only an ongoing call can be ended.")
+
+        if own.status != "joined":
+            raise CallNotAllowedError(
+                "Only a joined participant can end this call."
+            )
+
+        now = datetime.now(UTC)
+
+        for participant in participants:
+            if participant.status == "joined":
+                participant.status = "left"
+                participant.left_at = now
+
+        call.status = "ended"
+        call.ended_at = now
+
+        return call, other.user_id
+    
+    
+    @staticmethod
+    async def authorize_signaling(
+        db: AsyncSession,
+        call_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> tuple[Call, uuid.UUID]:
+        call = await CallRepository.get_by_id(db, call_id)
+
+        if call is None:
+            raise CallNotFoundError("Call not found.")
+
+        participants = await CallRepository.get_participants(db, call_id)
+
+        if len(participants) != 2:
+            raise CallNotFoundError("Call not found.")
+
+        own_participant = next(
+            (participant for participant in participants
+             if participant.user_id == user_id),
+            None,
+        )
+
+        if own_participant is None:
+            raise CallNotFoundError("Call not found.")
+
+        if call.status != "ongoing":
+            raise CallStateError("Call is not ongoing.")
+
+        if any(participant.status != "joined" for participant in participants):
+            raise CallStateError("Both participants must be joined.")
+
+        other_participant = next(
+            participant
+            for participant in participants
+            if participant.user_id != user_id
+        )
+
+        return call, other_participant.user_id

@@ -1441,3 +1441,509 @@ async def test_message_read_rejects_undelivered_message(monkeypatch):
     })
 
     db.commit.assert_not_awaited()
+
+
+
+
+async def test_call_offer_and_answer_are_forwarded_to_other_participant(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    caller_id = uuid4()
+    recipient_id = uuid4()
+    call_id = uuid4()
+
+    async def fake_authorize_signaling(db, *, call_id, user_id):
+        assert call_id == expected_call_id
+
+        if user_id == caller_id:
+            return (
+                SimpleNamespace(initiator_id=caller_id),
+                recipient_id,
+            )
+
+        assert user_id == recipient_id
+        return (
+            SimpleNamespace(initiator_id=caller_id),
+            caller_id,
+        )
+
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        fake_authorize_signaling,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        lambda user_id: user_id in (caller_id, recipient_id),
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    expected_call_id = call_id
+
+    for event, description_type, sender_id, target_id in (
+        ("call.offer", "offer", caller_id, recipient_id),
+        ("call.answer", "answer", recipient_id, caller_id),
+    ):
+        description = {
+            "type": description_type,
+            "sdp": f"example-{description_type}-sdp",
+        }
+
+        await websocket_routes.handle_room_event(
+            websocket=websocket,
+            user_id=sender_id,
+            payload={
+                "event": event,
+                "call_id": str(call_id),
+                "description": description,
+            },
+        )
+
+        send_notification.assert_awaited_with(
+            user_id=target_id,
+            message={
+                "event": event,
+                "call_id": str(call_id),
+                "sender_id": str(sender_id),
+                "description": description,
+            },
+        )
+
+    assert send_notification.await_count == 2
+    websocket.send_json.assert_not_awaited()
+
+
+
+async def test_call_ice_candidate_is_forwarded_to_other_participant(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    caller_id = uuid4()
+    recipient_id = uuid4()
+    call_id = uuid4()
+
+    candidate = {
+        "candidate": "candidate:example",
+        "sdpMid": "0",
+        "sdpMLineIndex": 0,
+        "usernameFragment": "example",
+    }
+
+    async def fake_authorize_signaling(db, *, call_id, user_id):
+        return SimpleNamespace(id=call_id), recipient_id
+
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        fake_authorize_signaling,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        lambda user_id: user_id == recipient_id,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=caller_id,
+        payload={
+            "event": "call.ice_candidate",
+            "call_id": str(call_id),
+            "candidate": candidate,
+        },
+    )
+
+    send_notification.assert_awaited_once_with(
+        user_id=recipient_id,
+        message={
+            "event": "call.ice_candidate",
+            "call_id": str(call_id),
+            "sender_id": str(caller_id),
+            "candidate": candidate,
+        },
+    )
+
+
+async def test_call_signaling_rejects_unauthorized_participant(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    from app.services.call_service import CallNotFoundError
+
+    caller_id = uuid4()
+    call_id = uuid4()
+
+    async def fake_authorize_signaling(db, *, call_id, user_id):
+        raise CallNotFoundError("Call not found.")
+
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        fake_authorize_signaling,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=caller_id,
+        payload={
+            "event": "call.offer",
+            "call_id": str(call_id),
+            "description": {
+                "type": "offer",
+                "sdp": "example-sdp",
+            },
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "call_not_found",
+    })
+
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_invalid_sdp(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    authorize_signaling = AsyncMock()
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize_signaling,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=uuid4(),
+        payload={
+            "event": "call.offer",
+            "call_id": str(uuid4()),
+            "description": {
+                "type": "answer",
+                "sdp": "example-sdp",
+            },
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_call_description",
+    })
+
+    authorize_signaling.assert_not_awaited()
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_invalid_ice_candidate(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    authorize_signaling = AsyncMock()
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize_signaling,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=uuid4(),
+        payload={
+            "event": "call.ice_candidate",
+            "call_id": str(uuid4()),
+            "candidate": {
+                "candidate": "candidate:example",
+                "sdpMLineIndex": "not-an-integer",
+            },
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_ice_candidate",
+    })
+
+    authorize_signaling.assert_not_awaited()
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_accepts_empty_ice_candidate(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    caller_id = uuid4()
+    recipient_id = uuid4()
+    call_id = uuid4()
+
+    authorize_signaling = AsyncMock(
+        return_value=(
+            SimpleNamespace(initiator_id=caller_id),
+            recipient_id,
+        )
+    )
+    send_notification = AsyncMock(return_value=True)
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize_signaling,
+    )
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: True)
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=caller_id,
+        payload={
+            "event": "call.ice_candidate",
+            "call_id": str(call_id),
+            "candidate": {
+                "candidate": "",
+                "sdpMid": "0",
+                "sdpMLineIndex": 0,
+                "usernameFragment": "test-fragment",
+            },
+        },
+    )
+
+    send_notification.assert_awaited_once_with(
+        message={
+            "event": "call.ice_candidate",
+            "call_id": str(call_id),
+            "sender_id": str(caller_id),
+            "candidate": {
+                "candidate": "",
+                "sdpMid": "0",
+                "sdpMLineIndex": 0,
+                "usernameFragment": "test-fragment",
+            },
+        },
+        user_id=recipient_id,
+    )
+    websocket.send_json.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_whitespace_ice_candidate(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    authorize_signaling = AsyncMock()
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize_signaling,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=uuid4(),
+        payload={
+            "event": "call.ice_candidate",
+            "call_id": str(uuid4()),
+            "candidate": {"candidate": "   "},
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_ice_candidate",
+    })
+    authorize_signaling.assert_not_awaited()
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_missing_ice_candidate(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    authorize_signaling = AsyncMock()
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize_signaling,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=uuid4(),
+        payload={
+            "event": "call.ice_candidate",
+            "call_id": str(uuid4()),
+            "candidate": {},
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_ice_candidate",
+    })
+    authorize_signaling.assert_not_awaited()
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_oversized_ice_candidate(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    authorize_signaling = AsyncMock()
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize_signaling,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=uuid4(),
+        payload={
+            "event": "call.ice_candidate",
+            "call_id": str(uuid4()),
+            "candidate": {
+                "candidate": "x" * 8193,
+            },
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_ice_candidate",
+    })
+    authorize_signaling.assert_not_awaited()
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_invalid_username_fragment(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    authorize_signaling = AsyncMock()
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize_signaling,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=uuid4(),
+        payload={
+            "event": "call.ice_candidate",
+            "call_id": str(uuid4()),
+            "candidate": {
+                "candidate": "candidate:example",
+                "usernameFragment": 123,
+            },
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_ice_candidate",
+    })
+    authorize_signaling.assert_not_awaited()
+    send_notification.assert_not_awaited()
