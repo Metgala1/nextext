@@ -1,14 +1,28 @@
-export type CallType = "voice" | "video";
+export type CallType = "audio" | "video";
 
 export type CallDirection = "incoming" | "outgoing";
 
 export type CallStatus =
   | "ringing"
-  | "active"
-  | "completed"
+  | "ongoing"
+  | "ended"
   | "missed"
-  | "declined";
+  | "rejected"
+  | "cancelled";
 
+// Exact shape returned by the FastAPI CallResponse schema.
+export type CallApiRecord = {
+  id: string;
+  conversation_id: string;
+  initiator_id: string | null;
+  call_type: CallType;
+  status: CallStatus;
+  started_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+};
+
+// UI model: backend data enriched with the other participant's details.
 export type CallRecord = {
   id: string;
   conversationId: string;
@@ -18,7 +32,8 @@ export type CallRecord = {
   type: CallType;
   direction: CallDirection;
   status: CallStatus;
-  startedAt: string;
-  endedAt?: string;
+  createdAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
   duration?: number;
 };

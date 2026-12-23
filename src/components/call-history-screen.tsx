@@ -7,8 +7,6 @@ import {
   Video,
   PhoneCall,
   Search,
-  Trash2,
-  Trash,
 } from "lucide-react";
 
 import { useState } from "react";
@@ -19,22 +17,19 @@ type CallFilter = "all" | "missed" | "incoming" | "outgoing";
 type CallHistoryScreenProps = {
   calls: CallRecord[];
   onCall: (call: CallRecord) => void;
-  onSelectConversation: (conversationId: string) => void;
-  onDeleteCall: (callId: string) => void;
-  onClearHistory: () => void;
   onViewDetails: (call: CallRecord) => void;
 };
 
 function formatCallTime(timestamp: string) {
   const date = new Date(timestamp);
-  const now = new Date();
 
+  if (Number.isNaN(date.getTime())) return "Unknown time";
+
+  const now = new Date();
   const isToday = date.toDateString() === now.toDateString();
 
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
-
-  const isYesterday = date.toDateString() === yesterday.toDateString();
 
   if (isToday) {
     return date.toLocaleTimeString([], {
@@ -43,7 +38,7 @@ function formatCallTime(timestamp: string) {
     });
   }
 
-  if (isYesterday) {
+  if (date.toDateString() === yesterday.toDateString()) {
     return "Yesterday";
   }
 
@@ -68,31 +63,22 @@ function getCallDateGroup(timestamp: string) {
   const date = new Date(timestamp);
   const now = new Date();
 
-  if (Number.isNaN(date.getTime())) {
-    return "Earlier";
-  }
+  if (Number.isNaN(date.getTime())) return "Earlier";
 
   const startOfDay = (value: Date) =>
-    new Date(
-      value.getFullYear(),
-      value.getMonth(),
-      value.getDate()
-    );
+    new Date(value.getFullYear(), value.getMonth(), value.getDate());
 
   const today = startOfDay(now);
   const callDate = startOfDay(date);
 
   const differenceInDays = Math.floor(
-    (today.getTime() - callDate.getTime()) / 86_400_000
+    (today.getTime() - callDate.getTime()) / 86_400_000,
   );
 
   if (differenceInDays < 0) return "Upcoming";
   if (differenceInDays === 0) return "Today";
   if (differenceInDays === 1) return "Yesterday";
-
-  if (differenceInDays < 7) {
-    return "This week";
-  }
+  if (differenceInDays < 7) return "This week";
 
   return "Earlier";
 }
@@ -109,8 +95,6 @@ export default function CallHistoryScreen({
   calls,
   onCall,
   onViewDetails,
-  onDeleteCall,
-  onClearHistory,
 }: CallHistoryScreenProps) {
   const [activeFilter, setActiveFilter] = useState<CallFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -141,17 +125,15 @@ export default function CallHistoryScreen({
 
   const groupedCalls = filteredCalls.reduce<Record<string, CallRecord[]>>(
     (groups, call) => {
-      const group = getCallDateGroup(call.startedAt);
+      const group = getCallDateGroup(call.createdAt);
 
-      if (!groups[group]) {
-        groups[group] = [];
-      }
+      if (!groups[group]) groups[group] = [];
 
       groups[group].push(call);
 
       return groups;
     },
-    {}
+    {},
   );
 
   const sortedGroups = groupOrder
@@ -185,19 +167,8 @@ export default function CallHistoryScreen({
             Your recent calls
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={onClearHistory}
-          disabled={calls.length === 0}
-          className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-red-500 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          <Trash size={16} aria-hidden="true" />
-          <span>Clear history</span>
-        </button>
       </header>
 
-      {/* Search */}
       <div className="border-b border-border px-6 pt-4">
         <div className="relative">
           <Search
@@ -216,7 +187,6 @@ export default function CallHistoryScreen({
           />
         </div>
 
-        {/* Call filters */}
         <div className="flex flex-wrap items-center gap-2 py-3">
           {filters.map((filter) => (
             <button
@@ -240,7 +210,6 @@ export default function CallHistoryScreen({
         </div>
       </div>
 
-      {/* Call history */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {filteredCalls.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -273,7 +242,7 @@ export default function CallHistoryScreen({
                 <div className="divide-y divide-border">
                   {group.calls.map((call) => {
                     const isMissed = call.status === "missed";
-                    const isDeclined = call.status === "declined";
+                    const isRejected = call.status === "rejected";
 
                     const DirectionIcon =
                       call.direction === "incoming"
@@ -328,8 +297,8 @@ export default function CallHistoryScreen({
                               <span>
                                 {isMissed
                                   ? "Missed"
-                                  : isDeclined
-                                    ? "Declined"
+                                  : isRejected
+                                    ? "Rejected"
                                     : formatDuration(call.duration)}
                               </span>
                             </div>
@@ -338,18 +307,15 @@ export default function CallHistoryScreen({
 
                         <div className="flex shrink-0 flex-col items-end gap-2">
                           <span className="text-xs text-text-secondary">
-                            {formatCallTime(call.startedAt)}
+                            {formatCallTime(call.createdAt)}
                           </span>
 
                           <div className="flex items-center gap-3">
                             <div className="flex items-center gap-1.5 text-xs text-text-secondary">
-                              <CallIcon
-                                size={15}
-                                aria-hidden="true"
-                              />
+                              <CallIcon size={15} aria-hidden="true" />
 
                               <span>
-                                {call.type === "video" ? "Video" : "Voice"}
+                                {call.type === "video" ? "Video" : "Audio"}
                               </span>
                             </div>
 
@@ -360,16 +326,6 @@ export default function CallHistoryScreen({
                               className="flex size-9 items-center justify-center rounded-lg text-accent transition-colors hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                             >
                               <Phone size={17} aria-hidden="true" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => onDeleteCall(call.id)}
-                              aria-label={`Delete call with ${call.participantName}`}
-                              title="Delete call"
-                              className="rounded-lg p-2 text-secondary transition-colors hover:bg-white/5 hover:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4BA6C6]"
-                            >
-                              <Trash2 size={16} aria-hidden="true" />
                             </button>
                           </div>
                         </div>

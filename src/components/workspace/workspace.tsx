@@ -42,6 +42,18 @@ import {
   getBroadcastMessageHistoryApi,
 } from "@/lib/broadcasts-api";
 
+import { useWebRTCCall } from "@/hooks/use-webrtc-call";
+
+import {
+  createCall,
+  acceptCall,
+  rejectCall,
+  cancelCall,
+  endCall,
+} from "@/lib/calls-api";
+
+import type { CallApiRecord, CallType, CallRecord } from "@/data/call";
+
 import { uploadAndConfirmAttachment } from "@/lib/attachment-workflow";
 
 import {
@@ -91,9 +103,7 @@ import {
 import type { DirectConversation } from "@/data/conversation";
 
 import ActiveCallScreen from "@/components/active-call-screen";
-import type { CallRecord } from "@/data/call";
 import CallHistoryScreen from "@/components/call-history-screen"
-import { sampleCalls } from "@/data/call-samples";
 
 
 
@@ -207,6 +217,8 @@ const currentUser = user ?? {
 
 const currentUserId = currentUser.id;
 const [conversations, setConversations] = useState<Conversation[]>([]); 
+const conversationsRef = useRef(conversations);
+conversationsRef.current = conversations;
 const [starredMessageResponses, setStarredMessageResponses] =
   useState<StarredMessageResponse[]>([]);
 const [isConversationsLoading, setIsConversationsLoading] = useState(true);
@@ -235,6 +247,7 @@ const selectedConversationIdRef = useRef<string | null>(
   selectedConversationId,
 );
 const [isCreatingGroup, setIsCreatingGroup] = useState(false);
+
 
 
 selectedConversationIdRef.current = selectedConversationId;
@@ -589,15 +602,41 @@ const activeStatusMediaUrlsRef = useRef<Set<string>>(new Set());
 const [isStatusPrivacyOpen, setIsStatusPrivacyOpen] = useState(false);
 
 const [activeCall, setActiveCall] = useState<CallRecord | null>(null);
-const [callHistory, setCallHistory] = useState<CallRecord[]>(sampleCalls);
-const [isCallHistoryLoaded, setIsCallHistoryLoaded] =
-  useState(false);
+const [callHistory, setCallHistory] = useState<CallRecord[]>([]);
 const [incomingCall, setIncomingCall] = useState<CallRecord | null>(null);
-const [callToDelete, setCallToDelete] = useState<string | null>(null);
-const [isClearCallHistoryOpen, setIsClearCallHistoryOpen] =
-  useState(false);
 const [selectedCallDetails, setSelectedCallDetails] =
   useState<CallRecord | null>(null);
+
+
+  const {
+  localStream,
+  remoteStream,
+  mediaError,
+  isMuted,
+  isCameraEnabled,
+  toggleMute,
+  toggleCamera,
+} = useWebRTCCall({ call: activeCall });
+
+const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+
+useEffect(() => {
+  const audioElement = remoteAudioRef.current;
+
+  if (!audioElement) return;
+
+  audioElement.srcObject = remoteStream;
+
+  if (remoteStream) {
+    void audioElement.play().catch(() => {
+    });
+  }
+
+  return () => {
+    audioElement.srcObject = null;
+  };
+}, [remoteStream]);
+
 
 const [selectedContactDetails, setSelectedContactDetails] =
   useState<ContactResponse | null>(null);
@@ -613,149 +652,141 @@ function getInitials(name: string) {
     .toUpperCase();
 }
 
-function handleStartVoiceCall() {
-  if (!selectedConversation) return;
 
-  startCall(
-    selectedConversation.id,
-    selectedConversation.name,
-    selectedConversation.initials,
-    "voice",
+function mapCallToUI(
+  call: CallApiRecord,
+  direction: "incoming" | "outgoing",
+): CallRecord | null {
+  const conversation = conversationsRef.current.find(
+    (item) => item.id === call.conversation_id,
   );
-}
 
-function handleStartVideoCall() {
-  if (!selectedConversation) return;
+  if (!conversation || conversation.type !== "direct") {
+    return null;
+  }
 
-  startCall(
-    selectedConversation.id,
-    selectedConversation.name,
-    selectedConversation.initials,
-    "video",
+  const participant = getDirectParticipants(conversation).find(
+    (item) =>
+      item.id !== currentUserId,
   );
-}
 
-function startCall(
-  conversationId: string,
-  participantName: string,
-  participantInitials: string,
-  type: "voice" | "video",
-) {
-  const newCall: CallRecord = {
-    id: crypto.randomUUID(),
-    conversationId,
-    participantId: conversationId,
-    participantName,
-    participantInitials,
-    type,
-    direction: "outgoing",
-    status: "active",
-    startedAt: new Date().toISOString(),
-  };
+  if (!participant) return null;
 
-  setActiveCall(newCall);
- navigateToSection("Calls");
-}
+  const startedAt = call.started_at;
+  const endedAt = call.ended_at;
 
-function handleEndCall(duration: number) {
-  if (!activeCall) return;
+  const duration =
+    startedAt && endedAt
+      ? Math.max(
+          0,
+          Math.floor(
+            (new Date(endedAt).getTime() -
+              new Date(startedAt).getTime()) /
+              1000,
+          ),
+        )
+      : undefined;
 
-  const endedAt = new Date().toISOString();
-
-  const completedCall: CallRecord = {
-    ...activeCall,
-    status: "completed",
+  return {
+    id: call.id,
+    conversationId: call.conversation_id,
+    participantId: participant.id,
+    participantName: participant.name,
+    participantInitials: participant.initials,
+    type: call.call_type,
+    direction,
+    status: call.status,
+    createdAt: call.created_at,
+    startedAt,
     endedAt,
     duration,
   };
-
-  setCallHistory((previousCalls) => [
-    completedCall,
-    ...previousCalls,
-  ]);
-
-  setActiveCall(null);
 }
 
-function simulateIncomingCall() {
-  if (activeCall || incomingCall) return;
+async function startCall(
+  conversationId: string,
+  type: CallType,
+) {
+  try {
+    const response = await createCall({
+      conversationId,
+      callType: type,
+    });
 
-  const conversation = conversations.find(
-    (item) => item.type === "direct",
-  );
+    const call = mapCallToUI(response, "outgoing");
 
-  if (!conversation) return;
+    if (!call) {
+      console.error("Could not identify the other call participant.");
+      return;
+    }
 
-  setIncomingCall({
-    id: crypto.randomUUID(),
-    conversationId: conversation.id,
-    participantId: conversation.id,
-    participantName: conversation.name,
-    participantInitials: conversation.initials,
-    type: "voice",
-    direction: "incoming",
-    status: "ringing",
-    startedAt: new Date().toISOString(),
-  });
+    setActiveCall(call);
+    navigateToSection("Calls");
+  } catch (error) {
+    console.error("Failed to start call:", error);
+  }
 }
 
-function handleAcceptIncomingCall() {
+function handleStartVoiceCall() {
+  if (!selectedConversation || selectedConversation.type !== "direct") {
+    return;
+  }
+
+  void startCall(selectedConversation.id, "audio");
+}
+
+function handleStartVideoCall() {
+  if (!selectedConversation || selectedConversation.type !== "direct") {
+    return;
+  }
+
+  void startCall(selectedConversation.id, "video");
+}
+
+async function handleAcceptIncomingCall() {
   if (!incomingCall) return;
 
-  setActiveCall({
-    ...incomingCall,
-    status: "completed",
-    startedAt: new Date().toISOString(),
-  });
+  try {
+    const response = await acceptCall(incomingCall.id);
+    const call = mapCallToUI(response, "incoming");
 
-  setIncomingCall(null);
-  navigateToSection("Calls");
+    if (!call) return;
+
+    setActiveCall(call);
+    setIncomingCall(null);
+    navigateToSection("Calls");
+  } catch (error) {
+    console.error("Failed to accept call:", error);
+  }
 }
 
-function handleDeclineIncomingCall() {
+async function handleDeclineIncomingCall() {
   if (!incomingCall) return;
 
-  const declinedCall: CallRecord = {
-    ...incomingCall,
-    status: "declined",
-    endedAt: new Date().toISOString(),
-    duration: 0,
-  };
-
-  setCallHistory((previousCalls) => [
-    declinedCall,
-    ...previousCalls,
-  ]);
-
-  setIncomingCall(null);
+  try {
+    await rejectCall(incomingCall.id);
+    setIncomingCall(null);
+  } catch (error) {
+    console.error("Failed to reject call:", error);
+  }
 }
 
-const handleDeleteCall = (callId: string) => {
-  setCallToDelete(callId);
-};
+async function handleEndCall(_duration: number) {
+  if (!activeCall) return;
 
-const handleConfirmDeleteCall = () => {
-  if (!callToDelete) return;
+  try {
+    if (activeCall.status === "ringing") {
+      await cancelCall(activeCall.id);
+    } else if (activeCall.status === "ongoing") {
+      await endCall(activeCall.id);
+    }
 
-  setCallHistory((previousCalls) =>
-    previousCalls.filter((call) => call.id !== callToDelete)
-  );
+    setActiveCall(null);
+  } catch (error) {
+    console.error("Failed to end call:", error);
+  }
+}
 
-  setCallToDelete(null);
-};
-
-const handleCancelDeleteCall = () => {
-  setCallToDelete(null);
-};
-
-const handleClearCallHistory = () => {
-  setCallHistory([]);
-  setIsClearCallHistoryOpen(false);
-};
-
-const handleCancelClearCallHistory = () => {
-  setIsClearCallHistoryOpen(false);
-};
 
 const handlePublishTextStatus = useCallback(
   (
@@ -2389,58 +2420,6 @@ useEffect(() => {
   setCurrentTime(Date.now());
 }, []);
 
-useEffect(() => {
-  try {
-    const savedCalls = localStorage.getItem("nextext-call-history");
-
-    if (savedCalls) {
-      setCallHistory(JSON.parse(savedCalls) as CallRecord[]);
-    }
-  } catch (error) {
-    console.error("Failed to load call history:", error);
-  } finally {
-    setIsCallHistoryLoaded(true);
-  }
-}, []);
-
-useEffect(() => {
-  if (!isCallHistoryLoaded) return;
-
-  try {
-    localStorage.setItem(
-      "nextext-call-history",
-      JSON.stringify(callHistory)
-    );
-  } catch (error) {
-    console.error("Failed to save call history:", error);
-  }
-}, [callHistory, isCallHistoryLoaded]);
-
-useEffect(() => {
-  if (!incomingCall) return;
-
-  const ringingCallId = incomingCall.id;
-
-  const timeoutId = window.setTimeout(() => {
-  const missedCall: CallRecord = {
-    ...incomingCall,
-    status: "missed",
-    endedAt: new Date().toISOString(),
-    duration: 0,
-  };
-
-  setCallHistory((previousCalls) => [
-    missedCall,
-    ...previousCalls,
-  ]);
-
-  setIncomingCall(null);
-}, 20_000);
-
-  return () => {
-    window.clearTimeout(timeoutId);
-  };
-}, [incomingCall]);
 
 useEffect(() => {
   if (!isLoading && !isAuthenticated) {
@@ -3101,6 +3080,83 @@ useEffect(() => {
 
         break;
       }
+
+  case "call.incoming": {
+  const call = mapCallToUI(event.call, "incoming");
+
+  if (!call) {
+    console.error("Could not map incoming call:", event.call.id);
+    break;
+  }
+
+  setIncomingCall(call);
+  navigateToSection("Calls");
+  break;
+}
+
+  case "call.accepted": {
+    const call = mapCallToUI(event.call, "outgoing");
+
+    if (!call) {
+      console.error("Could not map accepted call:", event.call.id);
+      break;
+    }
+
+    setActiveCall(call);
+    navigateToSection("Calls");
+    break;
+  }
+
+  case "call.rejected":
+  case "call.cancelled": {
+    const call = mapCallToUI(
+      event.call,
+      event.call.initiator_id === currentUserId
+        ? "outgoing"
+        : "incoming",
+    );
+
+    if (call) {
+      setCallHistory((previous) => [call, ...previous]);
+    }
+
+    setIncomingCall((previous) =>
+      previous?.id === event.call.id ? null : previous,
+    );
+
+    setActiveCall((previous) =>
+      previous?.id === event.call.id ? null : previous,
+    );
+
+    break;
+  }
+
+  case "call.ended":
+  case "call.missed": {
+    const direction =
+      event.call.initiator_id === currentUserId
+        ? "outgoing"
+        : "incoming";
+
+    const call = mapCallToUI(event.call, direction);
+
+    if (call) {
+      setCallHistory((previous) => [
+        call,
+        ...previous.filter((item) => item.id !== call.id),
+      ]);
+    }
+
+    setIncomingCall((previous) =>
+      previous?.id === event.call.id ? null : previous,
+    );
+
+    setActiveCall((previous) =>
+      previous?.id === event.call.id ? null : previous,
+    );
+
+  break;
+}
     }
   });
 
@@ -3229,6 +3285,14 @@ const isCurrentUserAdmin =
 return (
   <AppShell>
     <main className="flex h-screen overflow-hidden">
+
+      <audio
+        ref={remoteAudioRef}
+        autoPlay
+        playsInline
+        className="hidden"
+      />
+
       <ConfirmationModal
         isOpen={confirmationAction !== null}
         title={
@@ -3401,21 +3465,23 @@ return (
             />
           ) : activeCall ? (
             <ActiveCallScreen
-              call={activeCall}
-              onEnd={handleEndCall}
-            />
+            call={activeCall}
+            onEnd={handleEndCall}
+            localStream={localStream}
+            remoteStream={remoteStream}
+            mediaError={mediaError}
+            isMuted={isMuted}
+            isCameraEnabled={isCameraEnabled}
+            onToggleMute={toggleMute}
+            onToggleCamera={toggleCamera}
+          />
           ) : selectedCallDetails ? (
             <CallDetailsScreen
               call={selectedCallDetails}
               onClose={() => setSelectedCallDetails(null)}
               onCall={(call) => {
                 setSelectedCallDetails(null);
-                startCall(
-                  call.conversationId,
-                  call.participantName,
-                  call.participantInitials,
-                  call.type,
-                );
+                void startCall(call.conversationId, call.type);
               }}
               onViewConversation={(conversationId) => {
                 setSelectedCallDetails(null);
@@ -3425,37 +3491,13 @@ return (
             />
           ) : (
             <>
-              <button
-                type="button"
-                onClick={simulateIncomingCall}
-                className="mb-4 rounded-default border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-elevated"
-              >
-                Simulate incoming call
-              </button>
-
-              <CallHistoryScreen
-                onViewDetails={setSelectedCallDetails}
-                onClearHistory={() => setIsClearCallHistoryOpen(true)}
-                onDeleteCall={handleDeleteCall}
-                calls={callHistory.filter(
-                  (call) =>
-                    call.status === "completed" ||
-                    call.status === "missed" ||
-                    call.status === "declined",
-                )}
-                onCall={(call) => {
-                  startCall(
-                    call.conversationId,
-                    call.participantName,
-                    call.participantInitials,
-                    call.type,
-                  );
-                }}
-                onSelectConversation={(conversationId) => {
-                  handleSelectConversation(conversationId);
-                  navigateToSection("Messages");
-                }}
-              />
+             <CallHistoryScreen
+              calls={callHistory}
+              onViewDetails={setSelectedCallDetails}
+              onCall={(call) => {
+                void startCall(call.conversationId, call.type);
+              }}
+            />
             </>
           )}
         </div>
@@ -3949,27 +3991,7 @@ return (
           />
         </div>
       )}
-
-      <ConfirmationModal
-        isOpen={callToDelete !== null}
-        title="Delete call history entry?"
-        description="This call will be removed from your history. This action cannot be undone."
-        confirmLabel="Delete call"
-        destructive
-        onConfirm={handleConfirmDeleteCall}
-        onCancel={handleCancelDeleteCall}
-      />
-
-      <ConfirmationModal
-        isOpen={isClearCallHistoryOpen}
-        title="Clear call history?"
-        description="This will permanently remove all call records from your history. This action cannot be undone."
-        confirmLabel="Clear history"
-        destructive
-        onConfirm={handleClearCallHistory}
-        onCancel={handleCancelClearCallHistory}
-      />
-
+      
       <ConfirmationModal
         isOpen={isLeaveGroupConfirmationOpen}
         title="Leave this group?"

@@ -42,7 +42,8 @@ export default function CallDetailsScreen({
 
   const CallIcon = call.type === "video" ? Video : Phone;
 
-  const callDate = new Date(call.startedAt);
+  // createdAt exists even when a call never connects.
+  const callDate = new Date(call.createdAt);
 
   const formattedDate = Number.isNaN(callDate.getTime())
     ? "Unknown date"
@@ -63,13 +64,15 @@ export default function CallDetailsScreen({
   const callStatus =
     call.status === "missed"
       ? "Missed call"
-      : call.status === "declined"
-        ? "Declined call"
-        : call.status === "completed"
+      : call.status === "rejected"
+        ? "Rejected call"
+        : call.status === "ended"
           ? "Completed call"
-          : call.status === "active"
+          : call.status === "ongoing"
             ? "Active call"
-            : "Ringing";
+            : call.status === "cancelled"
+              ? "Cancelled call"
+              : "Ringing";
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -97,11 +100,8 @@ export default function CallDetailsScreen({
           {call.participantName}
         </h2>
 
-        <p className="mt-1 text-sm text-text-secondary">
-          {callStatus}
-        </p>
+        <p className="mt-1 text-sm text-text-secondary">{callStatus}</p>
 
-        {/* Actions */}
         <div className="mt-6 flex w-full max-w-md items-center gap-3">
           <button
             type="button"
@@ -132,7 +132,7 @@ export default function CallDetailsScreen({
 
             <div>
               <p className="text-sm font-medium text-foreground">
-                {call.type === "video" ? "Video call" : "Voice call"}
+                {call.type === "video" ? "Video call" : "Audio call"}
               </p>
               <p className="mt-1 text-xs text-text-secondary">
                 {call.direction === "incoming" ? "Incoming" : "Outgoing"}

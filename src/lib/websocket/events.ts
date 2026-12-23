@@ -1,10 +1,23 @@
 import type { MessageReactionResponse } from "@/lib/messages-api";
+import type { CallApiRecord } from "@/data/call";
 
 export type ConnectionState =
   | "connecting"
   | "connected"
   | "disconnected"
   | "reconnecting";
+
+export type CallDescription = {
+  type: "offer" | "answer";
+  sdp: string;
+};
+
+export type CallIceCandidate = {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string | null;
+};
 
 export type WebSocketEvent =
   | {
@@ -69,6 +82,28 @@ export type WebSocketEvent =
       conversation_id: string;
       message_id: string;
       reactions: MessageReactionResponse[];
+    }
+  | {
+      event:
+        | "call.incoming"
+        | "call.accepted"
+        | "call.rejected"
+        | "call.cancelled"
+        | "call.ended"
+        | "call.missed";
+      call: CallApiRecord;
+    }
+  | {
+      event: "call.offer" | "call.answer";
+      call_id: string;
+      sender_id: string;
+      description: CallDescription;
+    }
+  | {
+      event: "call.ice_candidate";
+      call_id: string;
+      sender_id: string;
+      candidate: CallIceCandidate;
     };
 
 export type WebSocketCommand =
@@ -87,4 +122,14 @@ export type WebSocketCommand =
   | {
       event: "message.delivered" | "message.read";
       message_id: string;
+    }
+  | {
+      event: "call.offer" | "call.answer";
+      call_id: string;
+      description: CallDescription;
+    }
+  | {
+      event: "call.ice_candidate";
+      call_id: string;
+      candidate: CallIceCandidate;
     };
