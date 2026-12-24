@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
-from app.schemas.call import CallCreate, CallResponse
+from app.schemas.call import CallCreate, CallResponse, IceServer
 from app.services.call_service import (
     CallAlreadyActiveError,
     CallError,
@@ -17,6 +17,11 @@ from app.services.call_service import (
     CallService,
     CallStateError,
     CallUserUnavailableError,
+)
+from app.services.turn_service import (
+    TurnConfigurationError,
+    TurnProviderError,
+    TurnService,
 )
 from app.websockets.connection_manager import manager
 
@@ -269,3 +274,25 @@ async def end_call(
         action="end_call",
         event="call.ended",
     )
+
+@router.get("/ice-servers", response_model=list[IceServer])
+async def get_ice_servers(
+    current_user: User = Depends(get_current_user),
+) -> list[IceServer]:
+    """Return authenticated WebRTC ICE server configuration."""
+
+    try:
+        return await TurnService.get_ice_servers()
+
+    except TurnConfigurationError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="TURN service is not configured.",
+        ) from error
+
+    except TurnProviderError as error:
+        logger.error("TURN provider request failed.")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to retrieve call connection configuration.",
+        ) from error

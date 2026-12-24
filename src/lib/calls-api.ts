@@ -1,5 +1,5 @@
 import { apiRequest } from "./api-client";
-import type { CallApiRecord, CallType } from "@/data/call";
+import type { CallApiRecord, CallType, IceServer } from "@/data/call";
 
 export type CreateCallInput = {
   conversationId: string;
@@ -14,6 +14,10 @@ export async function createCall(data: CreateCallInput) {
       call_type: data.callType,
     }),
   });
+}
+
+export async function getIceServers() {
+  return apiRequest<IceServer[]>("/api/v1/calls/ice-servers");
 }
 
 export async function acceptCall(callId: string) {

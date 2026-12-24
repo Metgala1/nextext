@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CallRecord } from "@/data/call";
 import { websocketClient } from "@/lib/websocket/client";
+import { getIceServers } from "@/lib/calls-api";
 
 type UseWebRTCCallOptions = {
   call: CallRecord | null;
@@ -95,6 +96,12 @@ export function useWebRTCCall({ call }: UseWebRTCCallOptions) {
           );
         }
 
+        // Retrieve temporary STUN/TURN configuration from our backend.
+        const iceServers = await getIceServers();
+
+        if (isCancelled) return;
+
+        // Request microphone and camera access.
         const media = await navigator.mediaDevices.getUserMedia({
           audio: true,
           video: activeCall.type === "video",
@@ -109,13 +116,14 @@ export function useWebRTCCall({ call }: UseWebRTCCallOptions) {
         setLocalStream(media);
         setMediaError(null);
 
-        const peer = new RTCPeerConnection({
-          iceServers: [
-            {
-              urls: "stun:stun.l.google.com:19302",
-            },
-          ],
-        });
+       const peer = new RTCPeerConnection({
+         iceServers: [
+           {
+             urls: "stun:stun.l.google.com:19302",
+           },
+           ...iceServers,
+         ],
+       });
 
         peerConnection = peer;
         peerConnectionRef.current = peer;

@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     SUPABASE_SECRET_KEY: str | None = None
     SUPABASE_STORAGE_BUCKET: str = "nextext-media"
     MAX_ATTACHMENT_SIZE_BYTES: int = 50 * 1024 * 1024
+    METERED_DOMAIN: str | None = None
+    METERED_TURN_API_KEY: str | None = None
         
     model_config = SettingsConfigDict(
         env_file=".env",

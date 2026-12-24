@@ -1,12 +1,17 @@
 
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 from sqlalchemy import select
 
-from unittest.mock import AsyncMock
-
 from app.models.call import Call
 from app.models.call_participant import CallParticipant
+from app.schemas.call import IceServer
+from app.services.turn_service import (
+    TurnConfigurationError,
+    TurnProviderError,
+    TurnService,
+)
 from tests.helpers import (
     login_user,
     register_and_login,
@@ -292,7 +297,7 @@ async def test_create_call_rejects_busy_caller(api_client, monkeypatch):
     )
 
     assert response.status_code == 409
-    
+
 async def test_create_call_rejects_busy_recipient(
     api_client,
     monkeypatch,
@@ -364,7 +369,7 @@ async def test_create_call_rejects_busy_recipient(
     )
 
     assert response.status_code == 409
-    
+
 async def test_create_call_rejects_ongoing_call(
     api_client,
     db_session,
@@ -409,7 +414,7 @@ async def test_create_call_rejects_ongoing_call(
     )
 
     assert response.status_code == 409
-    
+
 async def test_create_call_allows_new_call_after_ended_call(
     api_client,
     db_session,
@@ -454,7 +459,7 @@ async def test_create_call_allows_new_call_after_ended_call(
     )
 
     assert response.status_code == 201, response.text
-    
+
 async def test_create_call_allows_new_call_after_rejected_call(
     api_client,
     db_session,
@@ -499,7 +504,7 @@ async def test_create_call_allows_new_call_after_rejected_call(
     )
 
     assert response.status_code == 201, response.text
-    
+
 async def test_recipient_can_accept_ringing_call(
     api_client,
     db_session,
@@ -509,7 +514,7 @@ async def test_recipient_can_accept_ringing_call(
 
     monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
 
-    caller, recipient, conversation = await create_direct_conversation(
+    _, _, conversation = await create_direct_conversation(
         api_client,
         "+237699300021",
         "accept_caller",
@@ -679,7 +684,7 @@ async def test_participant_can_end_ongoing_call(
 
     monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
 
-    caller, recipient, conversation = await create_direct_conversation(
+    _, _, conversation = await create_direct_conversation(
         api_client,
         "+237699300027",
         "end_caller",
@@ -771,7 +776,7 @@ async def test_nonparticipant_cannot_accept_call(
 
     call = await db_session.get(Call, UUID(call_id))
     assert call.status == "ringing"
-    
+
 async def prepare_call_notification_test(
     api_client,
     monkeypatch,
@@ -964,3 +969,138 @@ async def test_ending_call_notifies_other_participant(
     assert kwargs["user_id"] == UUID(recipient["id"])
     assert kwargs["message"]["event"] == "call.ended"
     assert kwargs["message"]["call"]["status"] == "ended"
+
+
+async def test_get_ice_servers_returns_configuration(
+    api_client,
+    monkeypatch,
+):
+    await register_and_login(
+        api_client,
+        "+237699300101",
+        "turn_success_user",
+    )
+
+    expected = [
+        IceServer(
+            urls="turn:relay.example.com:443",
+            username="temporary-user",
+            credential="temporary-password",
+        )
+    ]
+
+    monkeypatch.setattr(
+        TurnService,
+        "get_ice_servers",
+        AsyncMock(return_value=expected),
+    )
+
+    response = await api_client.get(
+        "/api/v1/calls/ice-servers"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "urls": "turn:relay.example.com:443",
+            "username": "temporary-user",
+            "credential": "temporary-password",
+        }
+    ]
+
+
+async def test_get_ice_servers_requires_authentication(api_client):
+    response = await api_client.get(
+        "/api/v1/calls/ice-servers"
+    )
+
+    assert response.status_code == 401
+
+
+async def test_get_ice_servers_returns_503_when_not_configured(
+    api_client,
+    monkeypatch,
+):
+    await register_and_login(
+        api_client,
+        "+237699300102",
+        "turn_unconfigured_user",
+    )
+
+    monkeypatch.setattr(
+        TurnService,
+        "get_ice_servers",
+        AsyncMock(
+            side_effect=TurnConfigurationError(
+                "TURN provider is not configured."
+            )
+        ),
+    )
+
+    response = await api_client.get(
+        "/api/v1/calls/ice-servers"
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "TURN service is not configured."
+    )
+
+
+async def test_get_ice_servers_returns_502_on_provider_failure(
+    api_client,
+    monkeypatch,
+):
+    await register_and_login(
+        api_client,
+        "+237699300103",
+        "turn_provider_failure_user",
+    )
+
+    monkeypatch.setattr(
+        TurnService,
+        "get_ice_servers",
+        AsyncMock(
+            side_effect=TurnProviderError(
+                "Unable to retrieve TURN credentials."
+            )
+        ),
+    )
+
+    response = await api_client.get(
+        "/api/v1/calls/ice-servers"
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Unable to retrieve call connection configuration."
+    )
+
+
+async def test_get_ice_servers_returns_502_for_invalid_provider_data(
+    api_client,
+    monkeypatch,
+):
+    await register_and_login(
+        api_client,
+        "+237699300104",
+        "turn_invalid_response_user",
+    )
+
+    # TurnService validates Metered's response and raises this
+    # exception when its ICE server data is malformed.
+    monkeypatch.setattr(
+        TurnService,
+        "get_ice_servers",
+        AsyncMock(
+            side_effect=TurnProviderError(
+                "Metered returned invalid ICE servers."
+            )
+        ),
+    )
+
+    response = await api_client.get(
+        "/api/v1/calls/ice-servers"
+    )
+
+    assert response.status_code == 502

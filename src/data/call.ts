@@ -2,6 +2,12 @@ export type CallType = "audio" | "video";
 
 export type CallDirection = "incoming" | "outgoing";
 
+export type IceServer = {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+};
+
 export type CallStatus =
   | "ringing"
   | "ongoing"

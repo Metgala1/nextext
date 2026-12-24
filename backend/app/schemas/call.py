@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class CallCreate(BaseModel):
@@ -28,3 +28,33 @@ class CallResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+class IceServer(BaseModel):
+    urls: str | list[str]
+    username: str | None = None
+    credential: str | None = None
+
+    @model_validator(mode="after")
+    def validate_ice_server(self):
+        urls = self.urls if isinstance(self.urls, list) else [self.urls]
+
+        if not urls or any(
+            not isinstance(url, str) or not url.strip()
+            for url in urls
+        ):
+            raise ValueError("ICE server URLs must not be empty.")
+
+        requires_credentials = any(
+            url.strip().lower().startswith(("turn:", "turns:"))
+            for url in urls
+        )
+
+        if requires_credentials and (
+            not self.username or not self.username.strip()
+            or not self.credential or not self.credential.strip()
+        ):
+            raise ValueError(
+                "TURN servers require a username and credential."
+            )
+
+        return self
