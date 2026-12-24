@@ -16,6 +16,9 @@ type CallFilter = "all" | "missed" | "incoming" | "outgoing";
 
 type CallHistoryScreenProps = {
   calls: CallRecord[];
+  isLoading: boolean;
+  hasMore: boolean;
+  onLoadMore: () => void;
   onCall: (call: CallRecord) => void;
   onViewDetails: (call: CallRecord) => void;
 };
@@ -93,6 +96,9 @@ const groupOrder = [
 
 export default function CallHistoryScreen({
   calls,
+  isLoading,
+  hasMore,
+  onLoadMore,
   onCall,
   onViewDetails,
 }: CallHistoryScreenProps) {
@@ -158,186 +164,215 @@ export default function CallHistoryScreen({
   ] as const;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <header className="flex items-center justify-between border-b border-border px-6 py-5">
-        <div>
-          <h1 className="text-lg font-semibold text-foreground">Calls</h1>
+  <div className="flex h-full min-h-0 flex-col bg-background">
+    <header className="flex items-center justify-between border-b border-border px-6 py-5">
+      <div>
+        <h1 className="text-lg font-semibold text-foreground">Calls</h1>
 
-          <p className="mt-1 text-sm text-text-secondary">
-            Your recent calls
-          </p>
-        </div>
-      </header>
+        <p className="mt-1 text-sm text-text-secondary">
+          Your recent calls
+        </p>
+      </div>
+    </header>
 
-      <div className="border-b border-border px-6 pt-4">
-        <div className="relative">
-          <Search
-            size={16}
-            aria-hidden="true"
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary"
-          />
+    <div className="border-b border-border px-6 pt-4">
+      <div className="relative">
+        <Search
+          size={16}
+          aria-hidden="true"
+          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary"
+        />
 
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Search call history..."
-            aria-label="Search call history"
-            className="w-full rounded-xl border border-border bg-surface py-2.5 pl-9 pr-3 text-sm text-foreground outline-none transition-colors placeholder:text-text-secondary focus:border-accent"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 py-3">
-          {filters.map((filter) => (
-            <button
-              key={filter.value}
-              type="button"
-              onClick={() => setActiveFilter(filter.value)}
-              aria-pressed={activeFilter === filter.value}
-              className={`inline-flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                activeFilter === filter.value
-                  ? "bg-surface-elevated text-foreground"
-                  : "text-text-secondary hover:bg-surface hover:text-foreground"
-              }`}
-            >
-              <span>{filter.label}</span>
-
-              <span className="ml-2 inline-flex min-w-5 items-center justify-center rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-text-secondary">
-                {filterCounts[filter.value]}
-              </span>
-            </button>
-          ))}
-        </div>
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Search call history..."
+          aria-label="Search call history"
+          className="w-full rounded-xl border border-border bg-surface py-2.5 pl-9 pr-3 text-sm text-foreground outline-none transition-colors placeholder:text-text-secondary focus:border-accent"
+        />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {filteredCalls.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-            <div className="mb-4 flex size-14 items-center justify-center rounded-full bg-surface">
-              <PhoneCall
-                size={24}
-                className="text-text-secondary"
-                aria-hidden="true"
-              />
-            </div>
+      <div className="flex flex-wrap items-center gap-2 py-3">
+        {filters.map((filter) => (
+          <button
+            key={filter.value}
+            type="button"
+            onClick={() => setActiveFilter(filter.value)}
+            aria-pressed={activeFilter === filter.value}
+            className={`inline-flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+              activeFilter === filter.value
+                ? "bg-surface-elevated text-foreground"
+                : "text-text-secondary hover:bg-surface hover:text-foreground"
+            }`}
+          >
+            <span>{filter.label}</span>
 
-            <h2 className="text-base font-medium text-foreground">
-              {calls.length === 0 ? "No calls yet" : "No matching calls"}
-            </h2>
-
-            <p className="mt-2 max-w-xs text-sm text-text-secondary">
-              {calls.length === 0
-                ? "Your voice and video call history will appear here."
-                : "No calls match your search or selected filter. Try another search or filter."}
-            </p>
-          </div>
-        ) : (
-          <div className="pb-4">
-            {sortedGroups.map((group) => (
-              <section key={group.title}>
-                <h2 className="sticky top-0 z-10 border-b border-border bg-background/95 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-text-secondary backdrop-blur">
-                  {group.title}
-                </h2>
-
-                <div className="divide-y divide-border">
-                  {group.calls.map((call) => {
-                    const isMissed = call.status === "missed";
-                    const isRejected = call.status === "rejected";
-
-                    const DirectionIcon =
-                      call.direction === "incoming"
-                        ? ArrowDownLeft
-                        : ArrowUpRight;
-
-                    const CallIcon = call.type === "video" ? Video : Phone;
-
-                    return (
-                      <div
-                        key={call.id}
-                        className="flex items-center gap-3 px-6 py-4 transition-colors hover:bg-surface"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onViewDetails(call)}
-                          aria-label={`View call details for ${call.participantName}`}
-                          className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                        >
-                          <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-sm font-semibold text-foreground">
-                            {call.participantInitials}
-                          </div>
-
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className={`truncate text-sm font-medium ${
-                                isMissed ? "text-red-500" : "text-foreground"
-                              }`}
-                            >
-                              {call.participantName}
-                            </p>
-
-                            <div className="mt-1 flex items-center gap-1.5 text-xs text-text-secondary">
-                              <DirectionIcon
-                                size={14}
-                                className={
-                                  isMissed
-                                    ? "text-red-500"
-                                    : "text-text-secondary"
-                                }
-                                aria-hidden="true"
-                              />
-
-                              <span>
-                                {call.direction === "incoming"
-                                  ? "Incoming"
-                                  : "Outgoing"}
-                              </span>
-
-                              <span aria-hidden="true">·</span>
-
-                              <span>
-                                {isMissed
-                                  ? "Missed"
-                                  : isRejected
-                                    ? "Rejected"
-                                    : formatDuration(call.duration)}
-                              </span>
-                            </div>
-                          </div>
-                        </button>
-
-                        <div className="flex shrink-0 flex-col items-end gap-2">
-                          <span className="text-xs text-text-secondary">
-                            {formatCallTime(call.createdAt)}
-                          </span>
-
-                          <div className="flex items-center gap-3">
-                            <div className="flex items-center gap-1.5 text-xs text-text-secondary">
-                              <CallIcon size={15} aria-hidden="true" />
-
-                              <span>
-                                {call.type === "video" ? "Video" : "Audio"}
-                              </span>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => onCall(call)}
-                              aria-label={`Call ${call.participantName}`}
-                              className="flex size-9 items-center justify-center rounded-lg text-accent transition-colors hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                            >
-                              <Phone size={17} aria-hidden="true" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
-          </div>
-        )}
+            <span className="ml-2 inline-flex min-w-5 items-center justify-center rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-text-secondary">
+              {filterCounts[filter.value]}
+            </span>
+          </button>
+        ))}
       </div>
     </div>
-  );
+
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      {isLoading && calls.length === 0 ? (
+        <div
+          className="flex h-full items-center justify-center text-sm text-text-secondary"
+          role="status"
+        >
+          Loading call history...
+        </div>
+      ) : filteredCalls.length === 0 ? (
+        <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+          <div className="mb-4 flex size-14 items-center justify-center rounded-full bg-surface">
+            <PhoneCall
+              size={24}
+              className="text-text-secondary"
+              aria-hidden="true"
+            />
+          </div>
+
+          <h2 className="text-base font-medium text-foreground">
+            {calls.length === 0 ? "No calls yet" : "No matching calls"}
+          </h2>
+
+          <p className="mt-2 max-w-xs text-sm text-text-secondary">
+            {calls.length === 0
+              ? "Your voice and video call history will appear here."
+              : "No calls match your search or selected filter. Try another search or filter."}
+          </p>
+        </div>
+      ) : (
+        <div className="pb-4">
+          {sortedGroups.map((group) => (
+            <section key={group.title}>
+              <h2 className="sticky top-0 z-10 border-b border-border bg-background/95 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-text-secondary backdrop-blur">
+                {group.title}
+              </h2>
+
+              <div className="divide-y divide-border">
+                {group.calls.map((call) => {
+                  const isMissed = call.status === "missed";
+                  const isRejected = call.status === "rejected";
+
+                  const DirectionIcon =
+                    call.direction === "incoming"
+                      ? ArrowDownLeft
+                      : ArrowUpRight;
+
+                  const CallIcon = call.type === "video" ? Video : Phone;
+
+                  return (
+                    <div
+                      key={call.id}
+                      className="flex items-center gap-3 px-6 py-4 transition-colors hover:bg-surface"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onViewDetails(call)}
+                        aria-label={`View call details for ${call.participantName}`}
+                        className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      >
+                        <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-sm font-semibold text-foreground">
+                          {call.participantInitials}
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`truncate text-sm font-medium ${
+                              isMissed ? "text-red-500" : "text-foreground"
+                            }`}
+                          >
+                            {call.participantName}
+                          </p>
+
+                          <div className="mt-1 flex items-center gap-1.5 text-xs text-text-secondary">
+                            <DirectionIcon
+                              size={14}
+                              className={
+                                isMissed
+                                  ? "text-red-500"
+                                  : "text-text-secondary"
+                              }
+                              aria-hidden="true"
+                            />
+
+                            <span>
+                              {call.direction === "incoming"
+                                ? "Incoming"
+                                : "Outgoing"}
+                            </span>
+
+                            <span aria-hidden="true">·</span>
+
+                            <span>
+                              {isMissed
+                                ? "Missed"
+                                : isRejected
+                                  ? "Rejected"
+                                  : formatDuration(call.duration)}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex shrink-0 flex-col items-end gap-2">
+                        <span className="text-xs text-text-secondary">
+                          {formatCallTime(call.createdAt)}
+                        </span>
+
+                        <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-1.5 text-xs text-text-secondary">
+                            <CallIcon size={15} aria-hidden="true" />
+
+                            <span>
+                              {call.type === "video" ? "Video" : "Audio"}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => onCall(call)}
+                            aria-label={`Call ${call.participantName}`}
+                            className="flex size-9 items-center justify-center rounded-lg text-accent transition-colors hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                          >
+                            <Phone size={17} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {calls.length > 0 && hasMore && (
+        <div className="flex justify-center border-t border-border px-6 py-5">
+          <button
+            type="button"
+            onClick={onLoadMore}
+            disabled={isLoading}
+            className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isLoading ? "Loading..." : "Load more"}
+          </button>
+        </div>
+      )}
+
+      {calls.length > 0 && isLoading && (
+        <p
+          className="pb-4 text-center text-xs text-text-secondary"
+          role="status"
+        >
+          Updating call history...
+        </p>
+      )}
+    </div>
+  </div>
+);
 }

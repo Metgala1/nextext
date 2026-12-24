@@ -1,16 +1,11 @@
 
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { Phone, Video, EllipsisVertical } from "lucide-react";
+
 import ConversationMenu from "@/components/conversation-menu";
 import GroupConversationMenu from "@/components/group-conversation-menu";
-import { Suspense } from "react";
-
-import {
-  Phone,
-  Video,
-  EllipsisVertical,
-} from "lucide-react";
 
 type ChatHeaderProps = {
   name: string;
@@ -36,9 +31,12 @@ type ChatHeaderProps = {
   onStartVoiceCall: () => void;
   onStartVideoCall: () => void;
   onDeleteConversation: () => void;
-  selectedConversationId: string | null
-  currentUserId: string
+  selectedConversationId: string | null;
+  currentUserId: string;
 };
+
+const actionClass =
+  "flex size-10 items-center justify-center rounded-xl border border-transparent text-text-secondary transition-colors duration-150 hover:border-border hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 export default function ChatHeader({
   name,
@@ -64,8 +62,6 @@ export default function ChatHeader({
   onStartVideoCall,
   onStartVoiceCall,
   onDeleteConversation,
-  selectedConversationId,
-  currentUserId
 }: ChatHeaderProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -74,18 +70,13 @@ export default function ChatHeader({
     if (!isMenuOpen) return;
 
     function handlePointerDown(event: PointerEvent) {
-      if (
-        menuRef.current &&
-        !menuRef.current.contains(event.target as Node)
-      ) {
+      if (!menuRef.current?.contains(event.target as Node)) {
         setIsMenuOpen(false);
       }
     }
 
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setIsMenuOpen(false);
-      }
+      if (event.key === "Escape") setIsMenuOpen(false);
     }
 
     document.addEventListener("pointerdown", handlePointerDown);
@@ -97,79 +88,91 @@ export default function ChatHeader({
     };
   }, [isMenuOpen]);
 
-  return (
-    <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-border px-6">
-      <div
-        className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent/15 text-sm font-semibold text-accent"
-        aria-hidden="true"
-      >
-        {photoUrl ? (
-          <img
-            src={photoUrl}
-            alt=""
-            className="size-full rounded-full object-cover"
+  function runAndClose(action: () => void) {
+    return () => {
+      setIsMenuOpen(false);
+      action();
+    };
+  }
+
+  function renderStatus() {
+    if (isGroup) {
+      return `${memberCount} ${memberCount === 1 ? "member" : "members"}`;
+    }
+
+    if (isTyping) {
+      return <span className="font-medium text-accent">Typing...</span>;
+    }
+
+    if (isOnline) {
+      return (
+        <span className="flex items-center gap-1.5 text-online">
+          <span
+            aria-hidden="true"
+            className="size-1.5 rounded-full bg-online"
           />
-        ) : (
-          initials
-        )}
-      </div>
+          Online
+        </span>
+      );
+    }
 
-      <div className="min-w-0 flex-1">
-        <button
-          type="button"
-          onClick={onNameClick}
-          className="block truncate text-left text-sm font-semibold transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    return lastSeen ? `Last seen ${lastSeen}` : "Offline";
+  }
+
+  return (
+    <header className="absolute inset-x-0 top-0 z-30 flex h-[76px] items-center gap-4 border-b border-border/50 bg-background/50 px-5 backdrop-blur-sm">
+      <button
+        type="button"
+        onClick={onNameClick}
+        className="group flex min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+      >
+        <span
+          aria-hidden="true"
+          className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent/15 text-sm font-semibold text-accent ring-1 ring-border"
         >
-          {name}
-        </button>
+          {photoUrl ? (
+            <img src={photoUrl} alt="" className="size-full object-cover" />
+          ) : (
+            initials
+          )}
+        </span>
 
-        {isGroup ? (
-          <p className="mt-1 truncate text-xs text-text-secondary">
-            {memberCount} {memberCount === 1 ? "member" : "members"}
-          </p>
-        ) : isTyping ? (
-          <p
-            className="mt-1 text-xs font-medium text-accent"
+        <span className="min-w-0">
+          <span className="block truncate text-[15px] font-semibold leading-tight tracking-tight text-foreground transition-colors group-hover:text-accent">
+            {name}
+          </span>
+
+          <span
             aria-live="polite"
+            className="mt-1 block truncate text-xs leading-tight text-text-secondary"
           >
-            Typing...
-          </p>
-        ) : isOnline ? (
-          <p className="mt-1 flex items-center gap-1.5 text-xs text-green-500">
-            <span
-              aria-hidden="true"
-              className="size-1.5 rounded-full bg-green-500"
-            />
-            Online
-          </p>
-        ) : (
-          <p className="mt-1 truncate text-xs text-text-secondary">
-            {lastSeen ? `Last seen ${lastSeen}` : "Offline"}
-          </p>
-        )}
-      </div>
+            {renderStatus()}
+          </span>
+        </span>
+      </button>
 
-      {/* Header actions */}
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <button
-          onClick={onStartVoiceCall}
           type="button"
+          onClick={onStartVoiceCall}
           aria-label="Start voice call"
           title="Voice call"
-          className="flex size-10 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className={actionClass}
         >
-          <Phone size={19} aria-hidden="true" />
+          <Phone size={19} strokeWidth={1.8} aria-hidden="true" />
         </button>
 
         <button
-          onClick={onStartVideoCall}
           type="button"
+          onClick={onStartVideoCall}
           aria-label="Start video call"
           title="Video call"
-          className="flex size-10 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className={actionClass}
         >
-          <Video size={20} aria-hidden="true" />
+          <Video size={20} strokeWidth={1.8} aria-hidden="true" />
         </button>
+
+        <div className="mx-2 h-6 w-px bg-border" />
 
         <div ref={menuRef} className="relative">
           <button
@@ -179,74 +182,41 @@ export default function ChatHeader({
             aria-expanded={isMenuOpen}
             title="More options"
             onClick={() => setIsMenuOpen((open) => !open)}
-            className="flex size-10 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className={actionClass}
           >
-            <EllipsisVertical size={20} aria-hidden="true" />
+            <EllipsisVertical
+              size={20}
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
           </button>
 
-          {isMenuOpen && (
-            isGroup ? (
+          {isMenuOpen &&
+            (isGroup ? (
               <Suspense>
-              <GroupConversationMenu
-                isCreator={isGroupCreator}
-                onViewDetails={() => {
-                  setIsMenuOpen(false);
-                  onNameClick();
-                }}
-                onSearch={() => {
-                  setIsMenuOpen(false);
-                  onSearch();
-                }}
-                onToggleMute={() => {
-                  setIsMenuOpen(false);
-                  onToggleGroupMute();
-                }}
-                onClearConversation={() => {
-                  setIsMenuOpen(false);
-                  onClearConversation();
-                }}
-                onLeaveGroup={() => {
-                  setIsMenuOpen(false);
-                  onLeaveGroup();
-                }}
-                isMuted={isGroupMuted}
-                onViewPinnedMessages={() => {
-                  setIsMenuOpen(false);
-                  onViewPinnedMessages();
-                }}
-              />
+                <GroupConversationMenu
+                  isCreator={isGroupCreator}
+                  isMuted={isGroupMuted}
+                  onViewDetails={runAndClose(onNameClick)}
+                  onSearch={runAndClose(onSearch)}
+                  onToggleMute={runAndClose(onToggleGroupMute)}
+                  onClearConversation={runAndClose(onClearConversation)}
+                  onLeaveGroup={runAndClose(onLeaveGroup)}
+                  onViewPinnedMessages={runAndClose(onViewPinnedMessages)}
+                />
               </Suspense>
             ) : (
               <ConversationMenu
-                onViewDetails={() => {
-                  setIsMenuOpen(false);
-                  onNameClick();
-                }}
-                onSearch={() => {
-                  setIsMenuOpen(false);
-                  onSearch();
-                }}
-                onToggleMute={() => {
-                  setIsMenuOpen(false);
-                  onToggleMute();
-                }}
-                onClearConversation={() => {
-                  setIsMenuOpen(false);
-                  onClearConversation();
-                }}
-                onDeleteConversation={() => {
-                  setIsMenuOpen(false);
-                  onDeleteConversation();
-                }}
                 isMuted={isMuted}
                 isBlocked={isBlocked}
-                onToggleBlock={() => {
-                  setIsMenuOpen(false);
-                  onToggleBlock();
-                }}
+                onViewDetails={runAndClose(onNameClick)}
+                onSearch={runAndClose(onSearch)}
+                onToggleMute={runAndClose(onToggleMute)}
+                onClearConversation={runAndClose(onClearConversation)}
+                onDeleteConversation={runAndClose(onDeleteConversation)}
+                onToggleBlock={runAndClose(onToggleBlock)}
               />
-            )
-          )}
+            ))}
         </div>
       </div>
     </header>

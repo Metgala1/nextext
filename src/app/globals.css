@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+
 :root {
   color-scheme: dark;
 
@@ -9,31 +10,28 @@
 
   --surface: #14171a;
   --surface-elevated: #1e2227;
+  --surface-selected: #23272d;
   --border: #2b3036;
 
   --text-secondary: #a3aab3;
+  --text-tertiary: #8a9099;
+
   --accent: #4ba6c6;
+
+  /* Chat */
+  --bubble-out: #4ba6c6;
+  --bubble-out-meta: #06141a;
+  --bubble-in: #2a2e34;
+  --read-tick: #06141a;
+  --online: #5fd38d;
+
+  /* Errors */
+  --error-color: #e16b6b;
+  --error-surface: #211719;
+  --error-border: #563337;
 
   --app-radius: 14px;
   --duration-fast: 180ms;
-}
-
-@theme inline {
-  /* Colors */
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-surface: var(--surface);
-  --color-surface-elevated: var(--surface-elevated);
-  --color-border: var(--border);
-  --color-text-secondary: var(--text-secondary);
-  --color-accent: var(--accent);
-
-  /* Typography */
-  --font-sans: var(--font-plus-jakarta-sans);
-  --font-mono: var(--font-geist-mono);
-
-  /* Shape */
-  --radius-default: var(--app-radius);
 }
 
 :root[data-theme="light"] {
@@ -44,29 +42,56 @@
 
   --surface: #f7f9f9;
   --surface-elevated: #e6ebed;
+  --surface-selected: #dce5e8;
   --border: #d4dcdf;
 
-  --text-secondary: #68757d;
+  --text-secondary: #5c686f;
+  --text-tertiary: #77838a;
+
   --accent: #287f9f;
+
+  /* Chat */
+  --bubble-out: #287f9f;
+  --bubble-out-meta: #ffffff;
+  --bubble-in: #ffffff;
+  --read-tick: #ffffff;
+  --online: #1d7a46;
+
+  /* Errors */
+  --error-color: #c74747;
+  --error-surface: #fff0f0;
+  --error-border: #edcccc;
+}
+
+
+@theme inline {
+  /* Colors */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-border: var(--border);
+  --color-text-secondary: var(--text-secondary);
+  --color-accent: var(--accent);
+  --color-bubble-out: var(--bubble-out);
+  --color-bubble-out-meta: var(--bubble-out-meta);
+  --color-bubble-in: var(--bubble-in);
+  --color-read-tick: var(--read-tick);
+  --color-online: var(--online);
+  --color-surface-selected: var(--surface-selected);
+  --color-text-tertiary: var(--text-tertiary);
+  /* Typography */
+  --font-sans: var(--font-plus-jakarta-sans);
+  --font-mono: var(--font-geist-mono);
+
+  /* Shape */
+  --radius-default: var(--app-radius);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-plus-jakarta-sans), sans-serif;
-}
-
-
-:root {
-  --error-color: #e16b6b;
-  --error-surface: #211719;
-  --error-border: #563337;
-}
-
-:root[data-theme="light"] {
-  --error-color: #c74747;
-  --error-surface: #fff0f0;
-  --error-border: #edcccc;
 }
 
 /* Floating notification container */

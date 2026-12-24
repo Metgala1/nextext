@@ -10,6 +10,7 @@ from app.repositories.call_repository import CallRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.user_block_repository import UserBlockRepository
 from app.repositories.user_repository import UserRepository
+from app.schemas.call import CallHistoryResponse, CallHistoryUser
 from app.services.conversation_authorization_service import (
     ConversationAccessError,
     ConversationAuthorizationService,
@@ -436,3 +437,51 @@ class CallService:
             )
 
         return expired_results
+    
+    @staticmethod
+    async def get_call_history(
+        db: AsyncSession,
+        *,
+        user_id: uuid.UUID,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[CallHistoryResponse], int]:
+        records, total = await CallRepository.get_user_call_history(
+            db,
+            user_id=user_id,
+            limit=limit,
+            offset=offset,
+        )
+
+        history = []
+
+        for call, participant, other_user in records:
+            other_participant = None
+
+            if other_user is not None:
+                other_participant = CallHistoryUser(
+                    id=other_user.id,
+                    username=other_user.username,
+                    display_name=other_user.display_name,
+                )
+
+            history.append(
+                CallHistoryResponse(
+                    id=call.id,
+                    conversation_id=call.conversation_id,
+                    call_type=call.call_type,
+                    status=call.status,
+                    direction=(
+                        "outgoing"
+                        if call.initiator_id == user_id
+                        else "incoming"
+                    ),
+                    participant_status=participant.status,
+                    started_at=call.started_at,
+                    ended_at=call.ended_at,
+                    created_at=call.created_at,
+                    other_participant=other_participant,
+                )
+            )
+
+        return history, total

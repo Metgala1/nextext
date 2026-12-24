@@ -12,9 +12,14 @@ export default function ThemeToggle() {
       type="button"
       onClick={toggleTheme}
       aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-      className="rounded-default border border-border bg-surface px-4 py-2 text-foreground transition-colors"
+      title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+      className="flex h-11 w-11 items-center justify-center rounded-xl text-text-secondary transition-colors duration-150 hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
     >
-      {theme === "dark" ? <Sun /> : <Moon />}
+      {theme === "dark" ? (
+        <Sun size={20} strokeWidth={1.8} />
+      ) : (
+        <Moon size={20} strokeWidth={1.8} />
+      )}
     </button>
   );
 }

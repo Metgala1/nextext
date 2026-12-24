@@ -52,7 +52,7 @@ function AttachmentItem({
   if (!attachment.downloadUrl || mediaFailed) {
     return (
       <div
-        className={`flex min-w-0 items-center gap-3 rounded-lg p-3 ${fileStyle}`}
+        className={`flex min-w-0 items-center gap-3 rounded-[10px] border border-border/50 p-3 ${fileStyle}`}
       >
         <div className="min-w-0 flex-1">
           <p className="text-xs opacity-70">
@@ -67,26 +67,26 @@ function AttachmentItem({
 
   if (attachment.mediaType === "image") {
     return (
-      <div className="aspect-square w-60 max-w-full overflow-hidden rounded-md">
-        <img
-          src={attachment.downloadUrl}
-          alt={attachment.fileName}
-          onError={() => setMediaFailed(true)}
-          className="h-full w-full rounded-md object-cover"
-        />
-      </div>
+     <div className="w-[360px] max-w-full overflow-hidden rounded-[10px]">
+      <img
+        src={attachment.downloadUrl}
+        alt={attachment.fileName}
+        onError={() => setMediaFailed(true)}
+        className="block h-auto w-full object-contain"
+      />
+    </div>
     );
   }
 
   if (attachment.mediaType === "video") {
     return (
-      <div className="max-w-full overflow-hidden rounded-lg">
+     <div className="max-w-full overflow-hidden rounded-[10px]">
         <video
           src={attachment.downloadUrl}
           controls
           preload="metadata"
           onError={() => setMediaFailed(true)}
-          className="max-h-80 max-w-full rounded-lg"
+          className="max-h-80 max-w-full"
         />
       </div>
     );
@@ -94,7 +94,7 @@ function AttachmentItem({
 
   if (attachment.mediaType === "audio") {
     return (
-      <div className={`min-w-56 rounded-lg p-3 ${fileStyle}`}>
+      <div className={`min-w-56 rounded-[10px] p-3 ${fileStyle}`}>
         <audio
           src={attachment.downloadUrl}
           controls
@@ -111,7 +111,7 @@ function AttachmentItem({
       href={attachment.downloadUrl}
       target="_blank"
       rel="noopener noreferrer"
-      className={`flex min-w-0 items-center gap-3 rounded-lg p-3 transition-colors hover:opacity-80 ${fileStyle}`}
+     className={`flex min-w-0 items-center gap-3 rounded-[10px] border border-border/50 p-3 transition-colors duration-[180ms] hover:opacity-80 ${fileStyle}`}
     >
       <DocumentIcon className="h-8 w-8 shrink-0 opacity-80" />
       <div className="min-w-0 flex-1">

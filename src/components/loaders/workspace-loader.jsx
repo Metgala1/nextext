@@ -1,28 +1,3 @@
-const traces = [
-  "M100 100 H200 V210 H326",
-  "M80 180 H180 V230 H326",
-  "M60 260 H150 V250 H326",
-  "M100 350 H200 V270 H326",
-  "M700 90 H560 V210 H474",
-  "M740 160 H580 V230 H474",
-  "M720 250 H590 V250 H474",
-  "M680 340 H570 V270 H474",
-];
-
-const dots = [
-  [100, 100],
-  [80, 180],
-  [60, 260],
-  [100, 350],
-  [700, 90],
-  [740, 160],
-  [720, 250],
-  [680, 340],
-];
-
-const pinYs = [205, 225, 245, 265];
-const pinXs = [322, 470];
-
 const css = `
   .wsl-container {
     position: fixed;
@@ -31,68 +6,165 @@ const css = `
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #141414;
+    background: var(--background);
   }
 
-  .wsl-loader {
-    width: 100%;
-    max-width: 800px;
-    padding: 0 16px;
+  .wsl-loader-wrapper {
+    position: relative;
+    width: 120px;
+    height: 120px;
   }
 
-  .wsl-loader svg {
-    display: block;
-    width: 100%;
-    height: auto;
+  .wsl-juggler {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
   }
 
-  .wsl-trace-bg {
-    stroke: #3d3d3d;
-    stroke-width: 1.8;
-    fill: none;
+  .wsl-head {
+    position: absolute;
+    top: -34px;
+    left: -12px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+    transform-origin: center bottom;
+    animation: wsl-head-drop 6s infinite;
   }
 
-  .wsl-trace-flow {
-    stroke: #399fff;
-    color: #399fff;
-    stroke-width: 1.8;
-    fill: none;
-    stroke-dasharray: 40 400;
-    stroke-dashoffset: 438;
-    filter: drop-shadow(0 0 6px currentColor);
-    animation: wsl-flow 3s cubic-bezier(0.5, 0, 0.9, 1) infinite;
+  .wsl-body {
+    position: absolute;
+    top: -5px;
+    left: -8px;
+    width: 16px;
+    height: 40px;
+    border-radius: 8px;
+    background: var(--text-secondary);
   }
 
-  @keyframes wsl-flow {
-    to { stroke-dashoffset: 0; }
+  .wsl-arm {
+    position: absolute;
+    top: -2px;
+    width: 8px;
+    height: 32px;
+    border-radius: 4px;
+    background: var(--text-secondary);
+    transform-origin: 4px 4px;
   }
 
-  .wsl-chip-body {
-    stroke: #5a5a5a;
-    stroke-width: 3;
-    filter: drop-shadow(0 0 6px rgba(57, 159, 255, 0.25));
+  .wsl-right-arm {
+    left: 2px;
+    animation: wsl-right-arm-juggle 6s infinite;
   }
 
-  .wsl-chip-text {
-    font-family: Arial, sans-serif;
-    font-size: 22px;
-    font-weight: bold;
-    letter-spacing: 1px;
+  .wsl-left-arm {
+    left: -10px;
+    animation: wsl-left-arm-juggle 6s infinite;
   }
 
-  .wsl-chip-pin {
-    stroke: #444;
-    stroke-width: 0.5;
+  .wsl-ball {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 14px;
+    height: 14px;
+    margin-top: -12px;
+    margin-left: -7px;
+    border-radius: 50%;
   }
 
-  .wsl-dot {
-    fill: #6b6b6b;
+ .wsl-ball-1 {
+  background: #ff4757; /* Red */
+  animation: wsl-ball1 6s infinite;
+}
+
+.wsl-ball-2 {
+  background: #1e90ff; /* Blue */
+  animation: wsl-ball2 6s infinite;
+}
+
+.wsl-ball-3 {
+  background: #2ed573; /* Green */
+  animation: wsl-ball3 6s infinite;
+}
+
+  @keyframes wsl-head-drop {
+    0%, 50% { transform: rotate(0deg) translate(0, 0); }
+    55%, 65% { transform: rotate(8deg) translate(1px, 0); }
+    60%, 70% { transform: rotate(-8deg) translate(-1px, 0); }
+    75% { transform: rotate(0deg) translate(0, 0); }
+    80%, 100% { transform: rotate(-20deg) translate(-2px, 5px); }
+  }
+
+  @keyframes wsl-right-arm-juggle {
+    0%, 8.33%, 16.66%, 25%, 33.33%, 41.66%, 50% { transform: rotate(-50deg); }
+    4.16%, 12.5%, 20.83%, 29.16%, 37.5%, 45.83% { transform: rotate(-10deg); }
+    55% { transform: rotate(-70deg); }
+    60% { transform: rotate(0deg); }
+    68% { transform: rotate(-80deg); }
+    75%, 100% { transform: rotate(10deg); }
+  }
+
+  @keyframes wsl-left-arm-juggle {
+    0%, 8.33%, 16.66%, 25%, 33.33%, 41.66%, 50% { transform: rotate(40deg); }
+    4.16%, 12.5%, 20.83%, 29.16%, 37.5%, 45.83% { transform: rotate(10deg); }
+    55% { transform: rotate(60deg); }
+    62% { transform: rotate(-10deg); }
+    70% { transform: rotate(70deg); }
+    75%, 100% { transform: rotate(-10deg); }
+  }
+
+  @keyframes wsl-ball1 {
+    0%, 25%, 50% { transform: translate(25px, 20px); animation-timing-function: ease-out; opacity: 1; }
+    8.33%, 33.33% { transform: translate(0px, -45px); animation-timing-function: ease-in; }
+    16.66%, 41.66% { transform: translate(-25px, 20px); animation-timing-function: linear; }
+    58.33% { transform: translate(15px, -65px); animation-timing-function: ease-in; }
+    66.66% { transform: translate(-30px, 30px); animation-timing-function: linear; }
+    75% { transform: translate(30px, 15px); animation-timing-function: ease-in; }
+    80% { transform: translate(35px, 60px); animation-timing-function: ease-out; }
+    85% { transform: translate(40px, 50px); animation-timing-function: ease-in; }
+    90% { transform: translate(45px, 60px); opacity: 1; }
+    95%, 100% { transform: translate(45px, 60px); opacity: 0; }
+  }
+
+  @keyframes wsl-ball2 {
+    0%, 25%, 50% { transform: translate(-25px, 20px); animation-timing-function: linear; opacity: 1; }
+    8.33%, 33.33% { transform: translate(25px, 20px); animation-timing-function: ease-out; }
+    16.66%, 41.66% { transform: translate(0px, -45px); animation-timing-function: ease-in; }
+    58.33% { transform: translate(35px, 10px); animation-timing-function: ease-out; }
+    66.66% { transform: translate(-10px, -55px); animation-timing-function: ease-in; }
+    75% { transform: translate(-35px, 25px); animation-timing-function: linear; }
+    83% { transform: translate(-40px, 60px); animation-timing-function: ease-out; }
+    88% { transform: translate(-45px, 52px); animation-timing-function: ease-in; }
+    93% { transform: translate(-50px, 60px); opacity: 1; }
+    98%, 100% { transform: translate(-50px, 60px); opacity: 0; }
+  }
+
+  @keyframes wsl-ball3 {
+    0%, 25%, 50% { transform: translate(0px, -45px); animation-timing-function: ease-in; opacity: 1; }
+    8.33%, 33.33% { transform: translate(-25px, 20px); animation-timing-function: linear; }
+    16.66%, 41.66% { transform: translate(25px, 20px); animation-timing-function: ease-out; }
+    58.33% { transform: translate(-15px, 35px); animation-timing-function: linear; }
+    66.66% { transform: translate(35px, 0px); animation-timing-function: ease-out; }
+    75% { transform: translate(5px, -15px); animation-timing-function: ease-in; }
+    81% { transform: translate(10px, 60px); animation-timing-function: ease-out; }
+    86% { transform: translate(15px, 55px); animation-timing-function: ease-in; }
+    91% { transform: translate(20px, 60px); opacity: 1; }
+    96%, 100% { transform: translate(20px, 60px); opacity: 0; }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .wsl-trace-flow {
+    .wsl-head,
+    .wsl-right-arm,
+    .wsl-left-arm,
+    .wsl-ball {
       animation: none;
-      opacity: 0.4;
+    }
+
+    .wsl-ball {
+      opacity: 0.8;
     }
   }
 `;
@@ -107,88 +179,17 @@ export default function WorkSpaceLoader({ label = "Loading" }) {
     >
       <style>{css}</style>
 
-      <div className="wsl-loader">
-        <svg
-          viewBox="0 0 800 500"
-          xmlns="http://www.w3.org/2000/svg"
-          aria-hidden="true"
-        >
-          <defs>
-            <linearGradient id="wsl-chip-gradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#454545" />
-              <stop offset="100%" stopColor="#222222" />
-            </linearGradient>
+      <div className="wsl-loader-wrapper" aria-hidden="true">
+        <div className="wsl-juggler">
+          <div className="wsl-head" />
+          <div className="wsl-body" />
+          <div className="wsl-arm wsl-right-arm" />
+          <div className="wsl-arm wsl-left-arm" />
+        </div>
 
-            <linearGradient id="wsl-text-gradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#eeeeee" />
-              <stop offset="100%" stopColor="#888888" />
-            </linearGradient>
-
-            <linearGradient id="wsl-pin-gradient" x1="1" y1="0" x2="0" y2="0">
-              <stop offset="0%" stopColor="#bbbbbb" />
-              <stop offset="50%" stopColor="#888888" />
-              <stop offset="100%" stopColor="#555555" />
-            </linearGradient>
-          </defs>
-
-          <g>
-            {traces.map((d) => (
-              <g key={d}>
-                <path d={d} className="wsl-trace-bg" />
-                <path d={d} className="wsl-trace-flow" />
-              </g>
-            ))}
-          </g>
-
-          <rect
-            x={330}
-            y={190}
-            width={140}
-            height={100}
-            rx={20}
-            ry={20}
-            fill="url(#wsl-chip-gradient)"
-            className="wsl-chip-body"
-          />
-
-          {pinXs.map((x) => (
-            <g key={x}>
-              {pinYs.map((y) => (
-                <rect
-                  key={y}
-                  x={x}
-                  y={y}
-                  width={8}
-                  height={10}
-                  rx={2}
-                  fill="url(#wsl-pin-gradient)"
-                  className="wsl-chip-pin"
-                />
-              ))}
-            </g>
-          ))}
-
-          <text
-            x={400}
-            y={240}
-            fill="url(#wsl-text-gradient)"
-            textAnchor="middle"
-            dominantBaseline="middle"
-            className="wsl-chip-text"
-          >
-            {label}
-          </text>
-
-          {dots.map(([cx, cy]) => (
-            <circle
-              key={`${cx}-${cy}`}
-              cx={cx}
-              cy={cy}
-              r={5}
-              className="wsl-dot"
-            />
-          ))}
-        </svg>
+        <div className="wsl-ball wsl-ball-1" />
+        <div className="wsl-ball wsl-ball-2" />
+        <div className="wsl-ball wsl-ball-3" />
       </div>
     </div>
   );

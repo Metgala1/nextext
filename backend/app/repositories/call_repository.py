@@ -2,11 +2,13 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.call import Call
 from app.models.call_participant import CallParticipant
+from app.models.user import User
 
 
 class CallRepository:
@@ -147,3 +149,50 @@ class CallRepository:
         )
 
         return list(result.scalars().all())
+    
+    @staticmethod
+    async def get_user_call_history(
+        db: AsyncSession,
+        *,
+        user_id: uuid.UUID,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[tuple[Call, CallParticipant, User | None]], int]:
+        """Retrieve a user's calls with the other participant's profile."""
+
+        other_participant = aliased(CallParticipant)
+        other_user = aliased(User)
+
+        count_result = await db.execute(
+            select(func.count(Call.id))
+            .join(
+                CallParticipant,
+                CallParticipant.call_id == Call.id,
+            )
+            .where(CallParticipant.user_id == user_id)
+        )
+
+        total = count_result.scalar_one()
+
+        result = await db.execute(
+            select(Call, CallParticipant, other_user)
+            .join(
+                CallParticipant,
+                CallParticipant.call_id == Call.id,
+            )
+            .outerjoin(
+                other_participant,
+                (other_participant.call_id == Call.id)
+                & (other_participant.user_id != user_id),
+            )
+            .outerjoin(
+                other_user,
+                other_user.id == other_participant.user_id,
+            )
+            .where(CallParticipant.user_id == user_id)
+            .order_by(Call.created_at.desc(), Call.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+
+        return list(result.all()), total

@@ -2,16 +2,20 @@
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
-from app.schemas.call import CallCreate, CallResponse, IceServer
+from app.schemas.call import (
+    CallCreate,
+    CallHistoryPage,
+    CallResponse,
+    IceServer,
+)
 from app.services.call_service import (
     CallAlreadyActiveError,
-    CallError,
     CallNotAllowedError,
     CallNotFoundError,
     CallService,
@@ -296,3 +300,24 @@ async def get_ice_servers(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Unable to retrieve call connection configuration.",
         ) from error
+
+@router.get("", response_model=CallHistoryPage)
+async def get_call_history(
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    items, total = await CallService.get_call_history(
+        db,
+        user_id=current_user.id,
+        limit=limit,
+        offset=offset,
+    )
+
+    return CallHistoryPage(
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
+    )

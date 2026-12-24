@@ -20,7 +20,7 @@ export default function StatusReplyPreview({
     preview.type === "image" && preview.mediaUrl && !imageFailed;
 
   return (
-    <div className="mb-2 flex items-stretch gap-3 overflow-hidden rounded-lg border border-white/10 bg-black/10 p-2">
+    <div className="text-[12px] font-semibold text-current opacity-85">
       <div
         className="relative flex h-16 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md"
         style={{

@@ -1,5 +1,10 @@
 import { apiRequest } from "./api-client";
-import type { CallApiRecord, CallType, IceServer } from "@/data/call";
+import type {
+  CallApiRecord,
+  CallHistoryPage,
+  CallType,
+  IceServer,
+} from "@/data/call";
 
 export type CreateCallInput = {
   conversationId: string;
@@ -42,4 +47,21 @@ export async function endCall(callId: string) {
   return apiRequest<CallApiRecord>(`/api/v1/calls/${callId}/end`, {
     method: "POST",
   });
+}
+
+export type GetCallHistoryInput = {
+  limit?: number;
+  offset?: number;
+};
+
+export async function getCallHistory({
+  limit = 20,
+  offset = 0,
+}: GetCallHistoryInput = {}) {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+
+  return apiRequest<CallHistoryPage>(`/api/v1/calls?${params.toString()}`);
 }

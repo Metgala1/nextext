@@ -74,7 +74,9 @@ function MessageStatusIndicator({
       size={16}
       strokeWidth={2.5}
       className={`shrink-0 ${
-        status === "read" ? "text-sky-300" : "text-white"
+        status === "read"
+          ? "text-read-tick"
+          : "text-bubble-out-meta"
       }`}
       aria-label={status === "read" ? "Read" : "Delivered"}
     />
@@ -790,7 +792,7 @@ export default function MessageList({
       // Stop the browser from adjusting scroll on its own,
       // since we restore the position manually.
       style={{ overflowAnchor: "none" }}
-      className="relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6"
+    className="relative flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto bg-transparent px-6 pb-25 pt-6"
     >
       {isLoadingOlderMessages && (
         <div className="pointer-events-none absolute left-0 right-0 top-2 z-10 flex justify-center">
@@ -911,14 +913,22 @@ export default function MessageList({
                 isMine ? "items-end" : "items-start"
               }`}
             >
-              <div
-                className={`rounded-default px-4 py-3 ${
-                  isMine
-                    ? "bg-accent text-white"
-                    : "bg-surface-elevated text-foreground"
-                } ${
+             <div
+              className={`${
+                message.attachments?.length &&
+                !message.text.trim() &&
+                message.attachments.every(
+                  (attachment) => attachment.mediaType === "image",
+                )
+                  ? "overflow-hidden rounded-[14px] p-0"
+                  : "rounded-[14px] px-4 py-3"
+              } ${
+                isMine
+                  ? "bg-bubble-out text-bubble-out-meta"
+                  : "bg-bubble-in text-foreground"
+              } ${
                   highlightedMessageId === message.id
-                    ? "animate-bounce ring-2 ring-accent ring-offset-2 ring-offset-background"
+                    ? "ring-2 ring-accent/70 ring-offset-2 ring-offset-background"
                     : ""
                 }`}
               >
@@ -995,7 +1005,7 @@ export default function MessageList({
                   />
                 )}
 
-                <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                <p className="whitespace-pre-wrap break-words text-[14px] leading-[21px]">
                   {highlightText(
                     message.text,
                     searchQuery,
@@ -1005,10 +1015,10 @@ export default function MessageList({
 
                 <div className="mt-1 flex items-center justify-end gap-1.5">
                   <span
-                    className={`text-[10px] font-medium leading-none ${
+                    className={`text-[12px] font-medium leading-4 ${
                       isMine
-                        ? "text-white/80"
-                        : "text-text-secondary"
+                        ? "text-bubble-out-meta/75"
+                        : "text-text-tertiary"
                     }`}
                   >
                     {message.timestamp}

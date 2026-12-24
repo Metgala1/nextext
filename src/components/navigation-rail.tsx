@@ -1,3 +1,4 @@
+
 "use client";
 
 import {
@@ -12,7 +13,9 @@ import {
   LogOut,
   type LucideIcon,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
+import ThemeToggle from "@/components/theme-toggle";
 import { useAuth } from "@/contexts/auth-context";
 
 type NavigationRailProps = {
@@ -27,7 +30,7 @@ type NavigationItem = {
   icon: LucideIcon;
 };
 
-const navigationItems: NavigationItem[] = [
+const mainItems: NavigationItem[] = [
   { label: "Messages", icon: MessageSquare },
   { label: "Contacts", icon: Users },
   { label: "Calls", icon: Phone },
@@ -35,8 +38,12 @@ const navigationItems: NavigationItem[] = [
   { label: "Broadcast", icon: RadioTower },
   { label: "Status", icon: CircleDashed },
   { label: "Starred Messages", icon: Star },
-  { label: "Settings", icon: Settings },
 ];
+
+const settingsItem: NavigationItem = {
+  label: "Settings",
+  icon: Settings,
+};
 
 export default function NavigationRail({
   activeItem,
@@ -45,83 +52,141 @@ export default function NavigationRail({
   onCreateGroup,
 }: NavigationRailProps) {
   const { user, logout } = useAuth();
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  return (
-    <aside className="flex h-full min-h-screen w-60 shrink-0 flex-col border-r border-border bg-surface p-4">
-     <div
-        aria-label="NexText"
-        className="mb-8 flex h-10 items-center px-2"
+  useEffect(() => {
+    if (!isMenuOpen) return;
+
+    function handlePointerDown(event: PointerEvent) {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setIsMenuOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setIsMenuOpen(false);
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isMenuOpen]);
+
+  function handleSelect(label: string) {
+    onNavigate(label);
+
+    if (label === "Starred Messages") onOpenStarredMessages();
+    if (label === "Group") onCreateGroup();
+  }
+
+  function renderItem({ label, icon: Icon }: NavigationItem) {
+    const isActive = activeItem === label;
+
+    return (
+      <button
+        key={label}
+        type="button"
+        onClick={() => handleSelect(label)}
+        aria-label={label}
+        aria-current={isActive ? "page" : undefined}
+        className={`group relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+          isActive
+            ? "bg-accent/12 text-accent"
+            : "text-text-secondary hover:bg-surface-elevated hover:text-foreground"
+        }`}
       >
-        <div
+        {isActive && (
+          <span
+            aria-hidden="true"
+            className="absolute -left-[13px] h-5 w-[3px] rounded-r-full bg-accent"
+          />
+        )}
+
+        <Icon
+          size={20}
+          strokeWidth={isActive ? 2 : 1.8}
           aria-hidden="true"
-          className="flex h-9 items-center justify-center rounded-default bg-accent px-2 text-sm font-bold tracking-tight text-black"
-        >
-          NexT
-        </div>
+        />
 
         <span
-          aria-hidden="true"
-          className="ml-1 text-lg font-semibold tracking-tight"
+          role="tooltip"
+          className="pointer-events-none absolute left-full z-50 ml-3 whitespace-nowrap rounded-lg border border-border bg-surface-elevated px-3 py-2 text-xs font-medium text-foreground opacity-0 shadow-xl transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
         >
-          TexT
+          {label}
         </span>
+      </button>
+    );
+  }
+
+  return (
+    <aside className="relative z-20 flex h-full min-h-screen w-[76px] shrink-0 flex-col items-center border-r border-border bg-surface py-5">
+      {/* NexText logo */}
+      <div
+        role="img"
+        aria-label="NexText"
+        className="mb-9 flex h-11 w-11 items-center justify-center rounded-xl bg-accent text-xl font-extrabold tracking-tight text-[#06232d]"
+      >
+        N
       </div>
 
-      <p className="mb-3 px-3 text-xs font-semibold uppercase tracking-wider text-text-secondary">
-        Next actions
-      </p>
+      {/* Main navigation */}
+      <nav
+        aria-label="Main navigation"
+        className="flex flex-1 flex-col items-center gap-2"
+      >
+        {mainItems.map(renderItem)}
 
-      <nav aria-label="Main navigation" className="flex flex-col gap-1">
-        {navigationItems.map(({ label, icon: Icon }) => {
-          const isActive = activeItem === label;
-
-          return (
-            <button
-              key={label}
-              type="button"
-              onClick={() => {
-                onNavigate(label);
-
-                if (label === "Starred Messages") {
-                  onOpenStarredMessages();
-                }
-
-                if (label === "Group") {
-                  onCreateGroup();
-                }
-              }}
-              aria-current={isActive ? "page" : undefined}
-              className={`flex h-11 items-center gap-3 rounded-default px-3 text-sm transition-colors ${
-                isActive
-                  ? "bg-accent/15 font-medium text-accent"
-                  : "text-text-secondary hover:bg-surface-elevated hover:text-foreground"
-              }`}
-            >
-              <Icon size={19} strokeWidth={1.8} aria-hidden="true" />
-              <span>{label}</span>
-            </button>
-          );
-        })}
+        <div className="mt-auto pt-4">
+          {renderItem(settingsItem)}
+        </div>
       </nav>
 
-      <div className="mt-auto border-t border-border pt-4">
-        <div className="rounded-default bg-surface-elevated p-3">
-          <p className="text-sm font-medium">
-            Connected as {user?.name ?? "Not signed in"}
-          </p>
+      {/* Theme toggle */}
+      <div className="mt-4 border-t border-border pt-4">
+        <ThemeToggle />
+      </div>
 
-         <button
+      {/* Account menu */}
+      <div ref={menuRef} className="relative mt-3">
+        <button
           type="button"
-          onClick={async () => {
-            await logout();
-          }}
-          disabled={!user}
-          className="mt-3 flex h-9 w-full items-center justify-center gap-2 rounded-default bg-red-500 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+          onClick={() => setIsMenuOpen((open) => !open)}
+          aria-label="Account menu"
+          aria-expanded={isMenuOpen}
+          className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface-elevated text-sm font-semibold uppercase text-foreground transition-colors hover:border-accent/50 hover:bg-surface-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
         >
-          <LogOut size={16} strokeWidth={1.8} aria-hidden="true" />
-          <span>Log out</span>
+          {user?.name?.charAt(0) ?? "?"}
         </button>
-        </div>
+
+        {isMenuOpen && (
+          <div className="absolute bottom-0 left-full z-50 ml-3 w-56 rounded-xl border border-border bg-surface-elevated p-2 shadow-2xl">
+            <div className="border-b border-border px-3 py-2">
+              <p className="truncate text-sm font-semibold text-foreground">
+                {user?.name ?? "Not signed in"}
+              </p>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                NexText account
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={async () => {
+                await logout();
+              }}
+              disabled={!user}
+              className="mt-2 flex h-10 w-full items-center gap-3 rounded-lg px-3 text-sm font-medium text-(--error-color) transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <LogOut size={16} strokeWidth={1.8} aria-hidden="true" />
+              <span>Log out</span>
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   );

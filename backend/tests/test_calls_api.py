@@ -1104,3 +1104,255 @@ async def test_get_ice_servers_returns_502_for_invalid_provider_data(
     )
 
     assert response.status_code == 502
+
+
+async def test_user_can_retrieve_call_history(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    caller, recipient, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300101",
+        "history_caller",
+        "+237699300102",
+        "history_recipient",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert create_response.status_code == 201
+
+    response = await api_client.get("/api/v1/calls")
+
+    assert response.status_code == 200, response.text
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert data["limit"] == 20
+    assert data["offset"] == 0
+    assert len(data["items"]) == 1
+
+    item = data["items"][0]
+
+    assert item["id"] == create_response.json()["id"]
+    assert item["conversation_id"] == conversation["id"]
+    assert item["call_type"] == "audio"
+    assert item["status"] == "ringing"
+    assert item["direction"] == "outgoing"
+    assert item["participant_status"] == "joined"
+    assert item["other_participant"]["id"] == recipient["id"]
+    assert item["other_participant"]["username"] == recipient["username"]
+    assert "phone_number" not in item["other_participant"]
+
+
+async def test_call_history_requires_authentication(api_client):
+    response = await api_client.get("/api/v1/calls")
+
+    assert response.status_code == 401
+
+
+async def test_call_history_only_contains_user_participating_calls(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, first_conversation = await create_direct_conversation(
+        api_client,
+        "+237699300103",
+        "history_owner",
+        "+237699300104",
+        "history_contact",
+    )
+
+    first_call = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": first_conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert first_call.status_code == 201
+
+    # Create a separate call between two other users.
+    await register_and_login(
+        api_client,
+        "+237699300105",
+        "history_other_caller",
+    )
+
+    other = await register_user(
+        api_client,
+        "+237699300106",
+        "history_other_recipient",
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699300106"},
+    )
+    assert contact_response.status_code == 201
+
+    other_conversation = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": other["id"]},
+    )
+    assert other_conversation.status_code == 200
+
+    second_call = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": other_conversation.json()["id"],
+            "call_type": "video",
+        },
+    )
+    assert second_call.status_code == 201
+
+    # Return to the first user.
+    await login_user(api_client, "+237699300103")
+
+    response = await api_client.get("/api/v1/calls")
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+    assert data["items"][0]["id"] == first_call.json()["id"]
+
+
+async def test_call_history_pagination(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300107",
+        "history_page_caller",
+        "+237699300108",
+        "history_page_recipient",
+    )
+
+    call_ids = []
+
+    for call_type in ("audio", "video", "audio"):
+        response = await api_client.post(
+            "/api/v1/calls",
+            json={
+                "conversation_id": conversation["id"],
+                "call_type": call_type,
+            },
+        )
+        assert response.status_code == 201, response.text
+
+        call_ids.append(response.json()["id"])
+
+        call = await db_session.get(
+            Call,
+            UUID(response.json()["id"]),
+        )
+        call.status = "ended"
+        await db_session.flush()
+
+    first_page = await api_client.get(
+        "/api/v1/calls",
+        params={"limit": 2, "offset": 0},
+    )
+
+    second_page = await api_client.get(
+        "/api/v1/calls",
+        params={"limit": 2, "offset": 2},
+    )
+
+    assert first_page.status_code == 200
+    assert second_page.status_code == 200
+
+    first_data = first_page.json()
+    second_data = second_page.json()
+
+    assert first_data["total"] == 3
+    assert first_data["limit"] == 2
+    assert first_data["offset"] == 0
+    assert len(first_data["items"]) == 2
+
+    assert second_data["total"] == 3
+    assert second_data["limit"] == 2
+    assert second_data["offset"] == 2
+    assert len(second_data["items"]) == 1
+
+    first_ids = {
+        item["id"] for item in first_data["items"]
+    }
+    second_ids = {
+        item["id"] for item in second_data["items"]
+    }
+
+    assert first_ids.isdisjoint(second_ids)
+    assert first_ids | second_ids == set(call_ids)
+
+
+async def test_call_history_identifies_incoming_and_outgoing_calls(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    caller, recipient, conversation = await create_direct_conversation(
+        api_client,
+        "+237699300109",
+        "history_direction_caller",
+        "+237699300110",
+        "history_direction_recipient",
+    )
+
+    outgoing = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert outgoing.status_code == 201
+
+    await login_user(api_client, "+237699300110")
+
+    incoming = await api_client.get("/api/v1/calls")
+
+    assert incoming.status_code == 200
+
+    incoming_item = incoming.json()["items"][0]
+
+    assert incoming_item["direction"] == "incoming"
+    assert incoming_item["participant_status"] == "ringing"
+    assert incoming_item["other_participant"]["id"] == caller["id"]
+
+    await login_user(api_client, "+237699300109")
+
+    outgoing_history = await api_client.get("/api/v1/calls")
+
+    assert outgoing_history.status_code == 200
+
+    outgoing_item = outgoing_history.json()["items"][0]
+
+    assert outgoing_item["direction"] == "outgoing"
+    assert outgoing_item["participant_status"] == "joined"
+    assert outgoing_item["other_participant"]["id"] == recipient["id"]

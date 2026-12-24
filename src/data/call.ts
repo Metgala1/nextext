@@ -28,6 +28,40 @@ export type CallApiRecord = {
   created_at: string;
 };
 
+
+export type CallParticipantStatus =
+  | "invited"
+  | "ringing"
+  | "joined"
+  | "left"
+  | "declined"
+  | "missed";
+
+export type CallHistoryApiRecord = {
+  id: string;
+  conversation_id: string;
+  call_type: CallType;
+  status: CallStatus;
+  direction: CallDirection;
+  participant_status: CallParticipantStatus;
+  started_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+  other_participant: {
+    id: string;
+    username: string;
+    display_name: string | null;
+  } | null;
+};
+
+export type CallHistoryPage = {
+  items: CallHistoryApiRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+
 // UI model: backend data enriched with the other participant's details.
 export type CallRecord = {
   id: string;

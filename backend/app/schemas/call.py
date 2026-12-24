@@ -1,3 +1,4 @@
+
 import uuid
 from datetime import datetime
 from typing import Literal
@@ -29,6 +30,7 @@ class CallResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+
 class IceServer(BaseModel):
     urls: str | list[str]
     username: str | None = None
@@ -58,3 +60,42 @@ class IceServer(BaseModel):
             )
 
         return self
+
+
+class CallHistoryUser(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class CallHistoryResponse(BaseModel):
+    id: uuid.UUID
+    conversation_id: uuid.UUID
+    call_type: Literal["audio", "video"]
+    status: Literal[
+        "ringing",
+        "ongoing",
+        "ended",
+        "missed",
+        "rejected",
+        "cancelled",
+    ]
+    direction: Literal["incoming", "outgoing"]
+    participant_status: Literal[
+        "invited",
+        "ringing",
+        "joined",
+        "left",
+        "declined",
+        "missed",
+    ]
+    started_at: datetime | None
+    ended_at: datetime | None
+    created_at: datetime
+    other_participant: CallHistoryUser | None
+
+class CallHistoryPage(BaseModel):
+    items: list[CallHistoryResponse]
+    total: int
+    limit: int
+    offset: int

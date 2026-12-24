@@ -1,7 +1,6 @@
 "use client";
 
 import AppShell from "@/components/app-shell";
-import ThemeToggle from "@/components/theme-toggle";
 import NavigationRail from "@/components/navigation-rail";
 import ConversationList from "@/components/conversation-list";
 import { MessageSquareText, Pin, X } from "lucide-react";
@@ -46,13 +45,19 @@ import { useWebRTCCall } from "@/hooks/use-webrtc-call";
 
 import {
   createCall,
+  getCallHistory,
   acceptCall,
   rejectCall,
   cancelCall,
   endCall,
 } from "@/lib/calls-api";
 
-import type { CallApiRecord, CallType, CallRecord } from "@/data/call";
+import type {
+  CallApiRecord,
+  CallHistoryApiRecord,
+  CallType,
+  CallRecord,
+} from "@/data/call";
 
 import { uploadAndConfirmAttachment } from "@/lib/attachment-workflow";
 
@@ -111,7 +116,7 @@ import StatusListScreen from "@/components/status-list-screen";
 import { sampleStatusUpdates } from "@/data/status-samples";
 import { groupStatusUpdates } from "@/lib/status-utils";
 import CreateTextStatus from "@/components/create-text-status";
-import type { 
+import type {
   StatusUpdate,
   StatusBackground ,
   StatusReaction,
@@ -130,6 +135,7 @@ import StatusViewer from "@/components/status-viewer";
 import ChatHeader from "@/components/chat-header";
 import MessageList from "@/components/message-list";
 import MessageComposer from "@/components/message-composer";
+import MessageLoadingIndicator from "@/components/loaders/message-loading-indicator";
 import ContactDetails from "../contactDetails";
 import ConfirmationModal from "@/components/confirmation-modal";
 import MessageSearch from "@/components/message-search";
@@ -216,7 +222,7 @@ const currentUser = user ?? {
 };
 
 const currentUserId = currentUser.id;
-const [conversations, setConversations] = useState<Conversation[]>([]); 
+const [conversations, setConversations] = useState<Conversation[]>([]);
 const conversationsRef = useRef(conversations);
 conversationsRef.current = conversations;
 const [starredMessageResponses, setStarredMessageResponses] =
@@ -403,7 +409,7 @@ const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
 
   const [confirmationAction, setConfirmationAction] =
     useState<ConfirmationAction | null>(null);
-  
+
   function requestDeleteConversation() {
   if (!selectedConversation || selectedConversation.type !== "direct") {
     return;
@@ -571,7 +577,7 @@ const [statusUpdates, setStatusUpdates] =
 const [isCreatingTextStatus, setIsCreatingTextStatus] =
   useState(false);
   const [currentTime, setCurrentTime] = useState<number | null>(null);
- 
+
 const [selectedStatusGroup, setSelectedStatusGroup] =
   useState<UserStatusGroup | null>(null);
 
@@ -603,9 +609,85 @@ const [isStatusPrivacyOpen, setIsStatusPrivacyOpen] = useState(false);
 
 const [activeCall, setActiveCall] = useState<CallRecord | null>(null);
 const [callHistory, setCallHistory] = useState<CallRecord[]>([]);
+const [callHistoryTotal, setCallHistoryTotal] = useState(0);
+const [callHistoryOffset, setCallHistoryOffset] = useState(0);
+const [isCallHistoryLoading, setIsCallHistoryLoading] = useState(false);
+
 const [incomingCall, setIncomingCall] = useState<CallRecord | null>(null);
 const [selectedCallDetails, setSelectedCallDetails] =
   useState<CallRecord | null>(null);
+
+const refreshCallHistory = useCallback(async () => {
+  setIsCallHistoryLoading(true);
+
+  try {
+    const response = await getCallHistory({
+      limit: 20,
+      offset: 0,
+    });
+
+    const mappedCalls = response.items
+      .map(mapCallHistoryToUI)
+      .filter((call): call is CallRecord => call !== null);
+
+    setCallHistory(mappedCalls);
+    setCallHistoryTotal(response.total);
+    setCallHistoryOffset(response.items.length);
+  } catch (error) {
+    console.error("Failed to load call history:", error);
+  } finally {
+    setIsCallHistoryLoading(false);
+  }
+}, []);
+
+const loadMoreCallHistory = useCallback(async () => {
+  if (
+    isCallHistoryLoading ||
+    callHistoryOffset >= callHistoryTotal
+  ) {
+    return;
+  }
+
+  setIsCallHistoryLoading(true);
+
+  try {
+    const response = await getCallHistory({
+      limit: 20,
+      offset: callHistoryOffset,
+    });
+
+    const mappedCalls = response.items
+      .map(mapCallHistoryToUI)
+      .filter((call): call is CallRecord => call !== null);
+
+    setCallHistory((previous) => {
+      const existingIds = new Set(previous.map((call) => call.id));
+
+      return [
+        ...previous,
+        ...mappedCalls.filter((call) => !existingIds.has(call.id)),
+      ];
+    });
+
+    setCallHistoryTotal(response.total);
+    setCallHistoryOffset((previous) => previous + response.items.length);
+  } catch (error) {
+    console.error("Failed to load more call history:", error);
+  } finally {
+    setIsCallHistoryLoading(false);
+  }
+}, [
+  isCallHistoryLoading,
+  callHistoryOffset,
+  callHistoryTotal,
+]);
+
+
+useEffect(() => {
+  if (activeNavigationItem === "Calls") {
+    void refreshCallHistory();
+  }
+}, [activeNavigationItem, refreshCallHistory]);
 
 
   const {
@@ -650,6 +732,44 @@ function getInitials(name: string) {
     .map((part) => part.charAt(0))
     .join("")
     .toUpperCase();
+}
+
+function mapCallHistoryToUI(
+  call: CallHistoryApiRecord,
+): CallRecord | null {
+  const participant = call.other_participant;
+
+  if (!participant) return null;
+
+  const participantName =
+    participant.display_name?.trim() || participant.username;
+
+  const duration =
+    call.started_at && call.ended_at
+      ? Math.max(
+          0,
+          Math.floor(
+            (new Date(call.ended_at).getTime() -
+              new Date(call.started_at).getTime()) /
+              1000,
+          ),
+        )
+      : undefined;
+
+  return {
+    id: call.id,
+    conversationId: call.conversation_id,
+    participantId: participant.id,
+    participantName,
+    participantInitials: getInitials(participantName),
+    type: call.call_type,
+    direction: call.direction,
+    status: call.status,
+    createdAt: call.created_at,
+    startedAt: call.started_at,
+    endedAt: call.ended_at,
+    duration,
+  };
 }
 
 
@@ -766,6 +886,7 @@ async function handleDeclineIncomingCall() {
   try {
     await rejectCall(incomingCall.id);
     setIncomingCall(null);
+    await refreshCallHistory();
   } catch (error) {
     console.error("Failed to reject call:", error);
   }
@@ -782,6 +903,7 @@ async function handleEndCall(_duration: number) {
     }
 
     setActiveCall(null);
+    await refreshCallHistory();
   } catch (error) {
     console.error("Failed to end call:", error);
   }
@@ -967,7 +1089,7 @@ async function handleUpdateBroadcastRecipients(
   }
 }
 
-  
+
   async function handleRenameBroadcast(name: string) {
   if (!selectedBroadcast) return;
 
@@ -1547,7 +1669,7 @@ async function handleDeleteMessage(): Promise<void> {
     // 2. Remove it from the frontend after successful deletion.
     setConversationMessages((previousMessages) => {
       const existingMessages =
-        previousMessages[conversationId] 
+        previousMessages[conversationId]
 
       return {
         ...previousMessages,
@@ -1925,7 +2047,7 @@ function toggleBlockContact() {
   setConfirmationAction(isCurrentlyBlocked ? "unblock" : "block");
 }
 
- 
+
 async function handleConfirmAction() {
   if (!selectedConversation || !confirmationAction) return;
 
@@ -2103,7 +2225,7 @@ async function handleConfirmAction() {
   }
 }
 
-  
+
 
 
 async function handleSendMessage(
@@ -2282,7 +2404,7 @@ const isContactTyping = typingUserIds.length > 0;
     );
 
 
-    
+
 
     if (!recipientConversation) {
       console.warn(
@@ -2341,7 +2463,7 @@ const isContactTyping = typingUserIds.length > 0;
   [conversations]
 );
 
-  
+
 function getLatestOutgoingMessage() {
   if (!selectedConversation) return null;
 
@@ -3117,7 +3239,7 @@ useEffect(() => {
     );
 
     if (call) {
-      setCallHistory((previous) => [call, ...previous]);
+      void refreshCallHistory();
     }
 
     setIncomingCall((previous) =>
@@ -3141,10 +3263,7 @@ useEffect(() => {
     const call = mapCallToUI(event.call, direction);
 
     if (call) {
-      setCallHistory((previous) => [
-        call,
-        ...previous.filter((item) => item.id !== call.id),
-      ]);
+      void refreshCallHistory();
     }
 
     setIncomingCall((previous) =>
@@ -3264,7 +3383,7 @@ if (isLoading || !isAuthenticated || !minDelayDone) {
       </main>
     </AppShell>
   );
-} 
+}
 
 const selectedDirectParticipant =
   selectedConversation && selectedConversation.type !== "group"
@@ -3493,6 +3612,9 @@ return (
             <>
              <CallHistoryScreen
               calls={callHistory}
+              isLoading={isCallHistoryLoading}
+              hasMore={callHistory.length < callHistoryTotal}
+              onLoadMore={() => void loadMoreCallHistory()}
               onViewDetails={setSelectedCallDetails}
               onCall={(call) => {
                 void startCall(call.conversationId, call.type);
@@ -3564,17 +3686,10 @@ return (
           />
 
           <section className="flex h-screen min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-6">
-            <header className="flex items-center justify-between">
-              <h1 className="text-xl font-semibold">
-                {selectedConversation?.name ??
-                  (selectedDraftContact ? selectedDraftName : "NexText")}
-              </h1>
 
-              <ThemeToggle />
-            </header>
 
             {selectedConversation ? (
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background bg-[url('/chat-wallpaper.svg')] bg-repeat">
                 <ChatHeader
                   isTyping={isContactTyping}
                   onStartVideoCall={handleStartVideoCall}
@@ -3717,7 +3832,7 @@ return (
                     }}
                   />
                 )}
-
+                <div className="relative flex min-h-0 flex-1">
                <MessageList
                   key={selectedConversation.id}
                   participants={selectedConversationParticipants}
@@ -3745,7 +3860,13 @@ return (
                   isLoadingOlderMessages={isLoadingOlderMessages}
                   onMessageRead={handleMarkMessageRead}
                 />
-
+                {isMessagesLoading && (
+                  <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                    <MessageLoadingIndicator />
+                  </div>
+                )}
+                </div>
+                <div className="absolute inset-x-0 bottom-0 z-50 bg-background/50 px-0 pointer-events-auto backdrop-blur-sm">
                 <MessageComposer
                 editingMessage={messageBeingEdited}
                 onSaveEdit={handleSaveEdit}
@@ -3755,7 +3876,6 @@ return (
                 onTypingChange={handleTypingChange}
                 disabled={
                   !selectedConversation ||
-                  isMessagesLoading ||
                   (selectedDirectParticipant
                     ? blockedUserIds.includes(selectedDirectParticipant.id)
                     : false)
@@ -3763,6 +3883,7 @@ return (
                 replyingTo={replyingToMessage}
                 onCancelReply={() => setReplyingToMessage(null)}
               />
+              </div>
               </div>
             ) : selectedDraftContact ? (
               <div className="flex flex-1 flex-col overflow-hidden">
@@ -3991,7 +4112,7 @@ return (
           />
         </div>
       )}
-      
+
       <ConfirmationModal
         isOpen={isLeaveGroupConfirmationOpen}
         title="Leave this group?"

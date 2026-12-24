@@ -14,8 +14,10 @@ import {
   Pause,
   Square,
   Smile,
+  Plus,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import UploadFolderButton from "@/components/upload-folder-button";
 
 import type { Message } from "@/data/messages";
 
@@ -108,9 +110,9 @@ function FilePreviewCard({
   const Icon = getTypeIcon(file.type);
 
   return (
-    <div className="group relative flex w-60 shrink-0 items-center gap-3 rounded-default border border-border bg-surface-elevated p-2 pr-8">
-      <div className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface">
-        
+    <div className="group relative flex w-60 shrink-0 items-center gap-3 rounded-[12px] border border-border bg-surface p-2 pr-8">
+      <div className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-surface-elevated">
+
       {isImage && previewUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -521,7 +523,7 @@ function stopRecording() {
     return () => stopTyping();
   }, [disabled, stopTyping]);
 
-  
+
   useEffect(() => {
   if (!isRecording || isRecordingPaused) return;
 
@@ -549,251 +551,234 @@ useEffect(() => {
   const disabledControlClass =
     "disabled:cursor-not-allowed disabled:opacity-50";
 
-  return (
-    <form
-      className="flex shrink-0 flex-col gap-2 border-t border-border p-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void handleSend();
-      }}
-    >
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept={ACCEPTED_FILE_TYPES}
-        multiple
-        className="hidden"
-        onChange={handleFileSelection}
-      />
 
-      <input
-        ref={imageInputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
-        multiple
-        className="hidden"
-        onChange={handleFileSelection}
-      />
+return (
+  <form
+   className="relative z-10 flex shrink-0 flex-col gap-3 border-0 bg-transparent px-6 pb-6 pt-3"
+    onSubmit={(event) => {
+      event.preventDefault();
+      void handleSend();
+    }}
+  >
+    <input
+      ref={fileInputRef}
+      type="file"
+      accept={ACCEPTED_FILE_TYPES}
+      multiple
+      className="hidden"
+      onChange={handleFileSelection}
+    />
 
-      {/* Editing banner */}
-      {editingMessage && (
-        <div className="mb-2 flex items-center justify-between rounded-lg border border-border bg-surface-elevated px-3 py-2">
-          <div className="flex flex-col">
-            <span className="text-sm font-medium text-foreground">
-              Editing message
-            </span>
+    <input
+      ref={imageInputRef}
+      type="file"
+      accept="image/jpeg,image/png,image/webp,image/gif"
+      multiple
+      className="hidden"
+      onChange={handleFileSelection}
+    />
 
-            <span className="text-xs text-text-secondary">
-              Make your changes and save them.
-            </span>
-          </div>
+    {/* Editing banner */}
+    {editingMessage && (
+      <div className="mb-2 flex items-center justify-between rounded-[12px] border border-border bg-surface px-4 py-3">
+        <div className="flex flex-col">
+          <span className="text-sm font-medium text-foreground">
+            Editing message
+          </span>
+          <span className="text-xs text-text-secondary">
+            Make your changes and save them.
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCancelEdit}
+          className="rounded-lg px-3 py-1.5 text-sm font-medium text-text-secondary transition-colors duration-[180ms] hover:bg-surface-selected hover:text-foreground"
+        >
+          Cancel
+        </button>
+      </div>
+    )}
+
+    {/* Reply preview */}
+    {replyingTo && (
+      <div className="flex items-center gap-3 rounded-[12px] border border-border bg-surface p-3">
+        <div className="h-10 w-[3px] shrink-0 rounded-full bg-accent" />
+
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold text-accent">
+            Replying to{" "}
+            {replyingTo.sender === "me" ? "yourself" : contactName}
+          </p>
+
+          <p className="truncate text-sm text-text-secondary">
+            {replyingTo.text}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onCancelReply}
+          aria-label="Cancel reply"
+          className="rounded-full p-2 text-text-secondary transition-colors duration-[180ms] hover:bg-surface-selected hover:text-foreground"
+        >
+          <X size={16} />
+        </button>
+      </div>
+    )}
+
+    {/* Selected file previews */}
+    {selectedFiles.length > 0 && (
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between px-1 text-xs text-text-secondary">
+          <span>
+            {selectedFiles.length}{" "}
+            {selectedFiles.length === 1 ? "file" : "files"} ·{" "}
+            {formatFileSize(totalSize)}
+          </span>
 
           <button
             type="button"
-            onClick={handleCancelEdit}
-            className="text-sm text-text-secondary transition-colors hover:text-foreground"
+            onClick={clearSelectedFiles}
+            className="transition-colors hover:text-foreground"
           >
-            Cancel
+            Clear all
           </button>
         </div>
-      )}
 
-      {/* Reply preview */}
-      {replyingTo && (
-        <div className="flex items-center gap-3 rounded-default border border-border bg-surface-elevated p-3">
-          <div className="h-10 w-1 shrink-0 rounded-full bg-accent" />
-
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-accent">
-              Replying to{" "}
-              {replyingTo.sender === "me" ? "yourself" : contactName}
-            </p>
-
-            <p className="truncate text-sm text-text-secondary">
-              {replyingTo.text}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={onCancelReply}
-            aria-label="Cancel reply"
-            className="rounded-md p-1.5 text-text-secondary transition-colors hover:bg-surface hover:text-foreground"
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
-
-      {/* Selected file previews */}
-      {selectedFiles.length > 0 && (
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between px-1 text-xs text-text-secondary">
-            <span>
-              {selectedFiles.length}{" "}
-              {selectedFiles.length === 1 ? "file" : "files"} ·{" "}
-              {formatFileSize(totalSize)}
-            </span>
-
-            <button
-              type="button"
-              onClick={clearSelectedFiles}
-              className="transition-colors hover:text-foreground"
-            >
-              Clear all
-            </button>
-          </div>
-
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {selectedFiles.map((file, index) => (
-              <FilePreviewCard
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {selectedFiles.map((file, index) => (
+            <FilePreviewCard
               key={`${file.name}-${file.size}-${file.lastModified}`}
               file={file}
               progress={uploadProgress[index]}
               isSending={isSending}
               onRemove={() => removeSelectedFile(index)}
             />
-            ))}
-          </div>
+          ))}
         </div>
-      )}
-
-      {fileError && <p className="text-sm text-red-500">{fileError}</p>}
-      {sendError && (
-        <p role="alert" className="text-sm text-red-500">
-          {sendError}
-        </p>
-      )}
-      {recordingError && (
-        <p role="alert" className="text-sm text-red-500">
-          {recordingError}
-        </p>
-      )}
-
-      <div className="flex items-end gap-2">
-        <div className="flex min-w-0 flex-1 items-end gap-2">
-          {/* Attachment and utility controls */}
-          <div className="flex items-center gap-1 pb-1">
-            <button
-              type="button"
-              aria-label="Attach a file"
-              disabled={disabled || Boolean(editingMessage)}
-              onClick={() => fileInputRef.current?.click()}
-              className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
-            >
-              <Paperclip size={19} strokeWidth={1.8} />
-            </button>
-
-            <button
-              type="button"
-              aria-label="Add an image"
-              disabled={disabled || Boolean(editingMessage)}
-              onClick={() => imageInputRef.current?.click()}
-              className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
-            >
-              <ImageIcon size={19} strokeWidth={1.8} />
-            </button>
-
-            <button
-            type="button"
-            aria-label="Add an emoji"
-            disabled={disabled}
-            className={`flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
-          >
-            <Smile size={19} strokeWidth={1.8} />
-          </button>
-          </div>
-
-          {/* Message input */}
-          <label className="flex min-h-12 min-w-0 flex-1 items-center rounded-default border border-border bg-surface px-4 focus-within:border-accent">
-            <span className="sr-only">Write a message</span>
-
-            <input
-              ref={inputRef}
-              type="text"
-              placeholder={
-                disabled ? "Messaging is disabled" : "Write a message..."
-              }
-              className="w-full min-w-0 bg-transparent py-3 text-sm text-foreground outline-none placeholder:text-text-secondary disabled:cursor-not-allowed"
-              value={draft}
-              onChange={(event) => handleDraftChange(event.target.value)}
-              disabled={disabled}
-            />
-          </label>
-
-          
-        {/* Voice message controls */}
-        {!isRecording ? (
-          <button
-            type="button"
-            aria-label="Record a voice message"
-            disabled={disabled || isSending || Boolean(editingMessage)}
-            onClick={() => void startRecording()}
-            className={`mb-1 flex size-9 shrink-0 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground ${disabledControlClass}`}
-          >
-            <Mic size={19} strokeWidth={1.8} />
-          </button>
-        ) : (
-          <div className="mb-1 flex shrink-0 items-center gap-2 rounded-default border border-red-500/30 bg-surface-elevated px-3 py-2">
-            <span className="size-2 animate-pulse rounded-full bg-red-500" />
-
-            <span className="min-w-[42px] font-mono text-sm text-foreground">
-              {formatDuration(recordingSeconds)}
-            </span>
-
-            {isRecordingPaused ? (
-              <button
-                type="button"
-                aria-label="Resume recording"
-                onClick={resumeRecording}
-                className="text-text-secondary hover:text-foreground"
-              >
-                <Play size={17} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                aria-label="Pause recording"
-                onClick={pauseRecording}
-                className="text-text-secondary hover:text-foreground"
-              >
-                <Pause size={17} />
-              </button>
-            )}
-
-            <button
-              type="button"
-              aria-label="Stop recording"
-              onClick={stopRecording}
-              className="text-red-500 hover:text-red-400"
-            >
-              <Square size={16} fill="currentColor" />
-            </button>
-          </div>
-        )}
-
-        </div>
-
-        {/* Send or save */}
-        <button
-          type="submit"
-          disabled={
-            disabled ||
-            isSending ||
-            (!draft.trim() && selectedFiles.length === 0)
-          }
-          className="flex size-12 shrink-0 items-center justify-center rounded-default bg-accent text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-          aria-label={editingMessage ? "Save changes" : "Send message"}
-        >
-          {editingMessage ? (
-            <Save size={18} />
-          ) : isSending ? (
-            <span className="size-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-          ) : (
-            <Send size={18} />
-          )}
-        </button>
       </div>
-    </form>
-  );
+    )}
+
+    {fileError && (
+      <p className="text-sm text-red-500">{fileError}</p>
+    )}
+
+    {sendError && (
+      <p role="alert" className="text-sm text-red-500">
+        {sendError}
+      </p>
+    )}
+
+    {recordingError && (
+      <p role="alert" className="text-sm text-red-500">
+        {recordingError}
+      </p>
+    )}
+
+
+<div className="flex items-center gap-3">
+  {/* Attachment button */}
+<UploadFolderButton
+  onClick={() => fileInputRef.current?.click()}
+  disabled={disabled || Boolean(editingMessage)}
+/>
+
+  {/* Message input */}
+  <label className="flex h-12 min-w-0 flex-1 items-center gap-3 rounded-full border border-border/70 bg-transparent px-5 transition-colors duration-[180ms] focus-within:border-accent">
+    <span className="sr-only">Write a message</span>
+
+    <input
+      ref={inputRef}
+      type="text"
+      placeholder={
+        disabled ? "Messaging is disabled" : "Message"
+      }
+      className="min-w-0 flex-1 bg-transparent text-[15px] leading-5 text-foreground outline-none placeholder:text-text-tertiary disabled:cursor-not-allowed"
+      value={draft}
+      onChange={(event) => handleDraftChange(event.target.value)}
+      disabled={disabled}
+    />
+
+    <button
+      type="button"
+      aria-label="Add an emoji"
+      disabled={disabled}
+      className={`flex size-9 shrink-0 items-center justify-center rounded-full text-text-secondary transition-colors duration-[180ms] hover:bg-surface-selected hover:text-foreground ${disabledControlClass}`}
+    >
+      <Smile size={20} strokeWidth={1.7} />
+    </button>
+  </label>
+
+  {/* Recording controls */}
+  {isRecording ? (
+    <div className="flex h-12 shrink-0 items-center gap-2 rounded-full border border-red-500/30 bg-transparent px-3">
+
+      <span className="min-w-[42px] font-mono text-sm text-white">
+        {formatDuration(recordingSeconds)}
+      </span>
+
+      {isRecordingPaused ? (
+        <button
+          type="button"
+          aria-label="Resume recording"
+          onClick={resumeRecording}
+          className="text-white/80 hover:text-white"
+        >
+          <Play size={18} />
+        </button>
+      ) : (
+        <button
+          type="button"
+          aria-label="Pause recording"
+          onClick={pauseRecording}
+          className="text-white/80 hover:text-white"
+        >
+          <Pause size={18} />
+        </button>
+      )}
+
+      <button
+        type="button"
+        aria-label="Stop recording"
+        onClick={stopRecording}
+        className="text-red-400 hover:text-red-300"
+      >
+        <Square size={17} fill="currentColor" />
+      </button>
+    </div>
+  ) : draft.trim() || selectedFiles.length > 0 || editingMessage ? (
+    <button
+      type="submit"
+      disabled={
+        disabled ||
+        isSending ||
+        (!draft.trim() && selectedFiles.length === 0)
+      }
+      aria-label={editingMessage ? "Save changes" : "Send message"}
+     className={`flex size-12 shrink-0 items-center justify-center rounded-full bg-accent text-[#06141A] transition-colors duration-[180ms] hover:brightness-110 ${disabledControlClass}`}
+    >
+      {editingMessage ? (
+        <Save size={21} />
+      ) : isSending ? (
+       <span className="size-4 animate-spin rounded-full border-2 border-[#06141A] border-t-transparent" />
+      ) : (
+        <Send size={21} />
+      )}
+    </button>
+  ) : (
+    <button
+      type="button"
+      aria-label="Record a voice message"
+      disabled={disabled || isSending}
+      onClick={() => void startRecording()}
+      className={`flex size-12 shrink-0 items-center justify-center rounded-full bg-accent text-[#06141A] transition-colors duration-[180ms] hover:brightness-110 ${disabledControlClass}`}
+    >
+      <Mic size={21} strokeWidth={2} />
+    </button>
+  )}
+</div>
+
+  </form>
+);
 }
