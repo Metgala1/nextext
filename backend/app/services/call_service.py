@@ -10,7 +10,11 @@ from app.repositories.call_repository import CallRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.user_block_repository import UserBlockRepository
 from app.repositories.user_repository import UserRepository
-from app.schemas.call import CallHistoryResponse, CallHistoryUser
+from app.schemas.call import (
+    CallHistoryParticipant,
+    CallHistoryResponse,
+    CallHistoryUser,
+)
 from app.services.conversation_authorization_service import (
     ConversationAccessError,
     ConversationAuthorizationService,
@@ -438,14 +442,17 @@ class CallService:
 
         return expired_results
     
+    
     @staticmethod
     async def get_call_history(
         db: AsyncSession,
         *,
         user_id: uuid.UUID,
-        limit: int = 20,
-        offset: int = 0,
+        limit: int,
+        offset: int,
     ) -> tuple[list[CallHistoryResponse], int]:
+        """Retrieve a user's call history."""
+
         records, total = await CallRepository.get_user_call_history(
             db,
             user_id=user_id,
@@ -455,32 +462,55 @@ class CallService:
 
         history = []
 
-        for call, participant, other_user in records:
+        for call, participant, conversation, other_records in records:
+            other_participants = [
+                CallHistoryParticipant(
+                    id=user.id,
+                    username=user.username,
+                    display_name=user.display_name,
+                    participant_status=other_participant.status,
+                )
+                for other_participant, user in other_records
+            ]
+
+            is_group_call = conversation.type == "group"
+
             other_participant = None
 
-            if other_user is not None:
+            if not is_group_call and other_participants:
+                first_participant = other_participants[0]
+
                 other_participant = CallHistoryUser(
-                    id=other_user.id,
-                    username=other_user.username,
-                    display_name=other_user.display_name,
+                    id=first_participant.id,
+                    username=first_participant.username,
+                    display_name=first_participant.display_name,
                 )
 
             history.append(
                 CallHistoryResponse(
                     id=call.id,
                     conversation_id=call.conversation_id,
+                    conversation_type=conversation.type,
+                    conversation_title=conversation.title,
                     call_type=call.call_type,
                     status=call.status,
                     direction=(
-                        "outgoing"
-                        if call.initiator_id == user_id
-                        else "incoming"
+                        None
+                        if is_group_call
+                        else (
+                            "outgoing"
+                            if call.initiator_id == user_id
+                            else "incoming"
+                        )
                     ),
                     participant_status=participant.status,
                     started_at=call.started_at,
                     ended_at=call.ended_at,
                     created_at=call.created_at,
                     other_participant=other_participant,
+                    other_participants=(
+                        other_participants if is_group_call else []
+                    ),
                 )
             )
 

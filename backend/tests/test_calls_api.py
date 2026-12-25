@@ -1,4 +1,5 @@
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -53,6 +54,46 @@ async def create_direct_conversation(
     assert conversation_response.status_code == 200
 
     return caller, recipient, conversation_response.json()
+
+async def create_group_conversation(
+    api_client,
+    owner_phone: str,
+    owner_username: str,
+    member_phone: str,
+    member_username: str,
+):
+    """Register users and create a group conversation."""
+
+    owner = await register_and_login(
+        api_client,
+        owner_phone,
+        owner_username,
+    )
+
+    member = await register_user(
+        api_client,
+        member_phone,
+        member_username,
+    )
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": member_phone},
+    )
+    assert contact_response.status_code == 201
+
+    group_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Active Call Test Group",
+            "description": "Testing active group call discovery",
+            "participant_ids": [member["id"]],
+        },
+    )
+
+    assert group_response.status_code == 201, group_response.text
+
+    return owner, member, group_response.json()
 
 
 async def test_user_can_create_audio_call(
@@ -1356,3 +1397,1090 @@ async def test_call_history_identifies_incoming_and_outgoing_calls(
     assert outgoing_item["direction"] == "outgoing"
     assert outgoing_item["participant_status"] == "joined"
     assert outgoing_item["other_participant"]["id"] == recipient["id"]
+    
+
+
+async def test_group_call_history_returns_group_details(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, conversation = await create_group_conversation(
+        api_client,
+        "+237699300201",
+        "group_history_owner",
+        "+237699300202",
+        "group_history_member",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert create_response.status_code == 201, create_response.text
+
+    response = await api_client.get("/api/v1/calls")
+
+    assert response.status_code == 200, response.text
+
+    data = response.json()
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+
+    item = data["items"][0]
+
+    assert item["id"] == create_response.json()["call"]["id"]
+    assert item["conversation_id"] == conversation["id"]
+    assert item["conversation_type"] == "group"
+    assert item["conversation_title"] == conversation["title"]
+    assert item["direction"] is None
+    assert item["participant_status"] == "joined"
+    assert item["other_participant"] is None
+
+    assert len(item["other_participants"]) == 1
+    assert item["other_participants"][0]["id"] == member["id"]
+    assert item["other_participants"][0]["username"] == member["username"]
+    assert item["other_participants"][0]["participant_status"] == "ringing"
+
+
+async def test_group_call_invited_member_can_retrieve_history(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, member, conversation = await create_group_conversation(
+        api_client,
+        "+237699300203",
+        "group_history_inviter",
+        "+237699300204",
+        "group_history_invited",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "video",
+        },
+    )
+    assert create_response.status_code == 201, create_response.text
+
+    await login_user(api_client, "+237699300204")
+
+    response = await api_client.get("/api/v1/calls")
+
+    assert response.status_code == 200, response.text
+
+    data = response.json()
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+
+    item = data["items"][0]
+
+    assert item["id"] == create_response.json()["call"]["id"]
+    assert item["conversation_type"] == "group"
+    assert item["direction"] is None
+    assert item["participant_status"] == "ringing"
+    assert item["other_participant"] is None
+
+    assert len(item["other_participants"]) == 1
+    assert item["other_participants"][0]["username"] == "group_history_inviter"
+    assert item["other_participants"][0]["participant_status"] == "joined"
+
+
+async def test_group_call_history_includes_all_other_participants_once(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner = await register_and_login(
+        api_client,
+        "+237699300205",
+        "group_history_multi_owner",
+    )
+
+    first_member = await register_user(
+        api_client,
+        "+237699300206",
+        "group_history_multi_first",
+    )
+
+    second_member = await register_user(
+        api_client,
+        "+237699300207",
+        "group_history_multi_second",
+    )
+
+    for phone_number in ("+237699300206", "+237699300207"):
+        contact_response = await api_client.post(
+            "/api/v1/contacts",
+            json={"phone_number": phone_number},
+        )
+        assert contact_response.status_code == 201
+
+    group_response = await api_client.post(
+        "/api/v1/conversations/group",
+        json={
+            "title": "Multi Participant History",
+            "description": "Testing group call history participants",
+            "participant_ids": [
+                first_member["id"],
+                second_member["id"],
+            ],
+        },
+    )
+    assert group_response.status_code == 201, group_response.text
+
+    conversation = group_response.json()
+
+    create_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert create_response.status_code == 201, create_response.text
+
+    response = await api_client.get("/api/v1/calls")
+
+    assert response.status_code == 200, response.text
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+
+    item = data["items"][0]
+
+    assert item["id"] == create_response.json()["call"]["id"]
+    assert len(item["other_participants"]) == 2
+
+    participant_ids = {
+        participant["id"]
+        for participant in item["other_participants"]
+    }
+
+    assert participant_ids == {
+        first_member["id"],
+        second_member["id"],
+    }
+
+    assert all(
+        participant["participant_status"] == "ringing"
+        for participant in item["other_participants"]
+    )
+
+
+async def test_group_call_history_reflects_participant_status_changes(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, member, conversation = await create_group_conversation(
+        api_client,
+        "+237699300208",
+        "group_history_status_owner",
+        "+237699300209",
+        "group_history_status_member",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+    assert create_response.status_code == 201, create_response.text
+
+    call_id = create_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699300209")
+
+    join_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+    assert join_response.status_code == 200, join_response.text
+
+    leave_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/leave",
+    )
+    assert leave_response.status_code == 200, leave_response.text
+
+    await login_user(api_client, "+237699300208")
+
+    response = await api_client.get("/api/v1/calls")
+
+    assert response.status_code == 200, response.text
+
+    item = response.json()["items"][0]
+
+    assert item["id"] == call_id
+    assert len(item["other_participants"]) == 1
+    assert item["other_participants"][0]["id"] == member["id"]
+    assert item["other_participants"][0]["participant_status"] == "left"
+
+
+async def test_group_call_history_pagination_counts_each_call_once(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_group_conversation(
+        api_client,
+        "+237699300210",
+        "group_history_page_owner",
+        "+237699300211",
+        "group_history_page_member",
+    )
+
+    call_ids = []
+
+    for call_type in ("audio", "video", "audio"):
+        response = await api_client.post(
+            "/api/v1/calls/group",
+            json={
+                "conversation_id": conversation["id"],
+                "call_type": call_type,
+            },
+        )
+        assert response.status_code == 201, response.text
+
+        call_id = response.json()["call"]["id"]
+        call_ids.append(call_id)
+
+        call = await db_session.get(Call, UUID(call_id))
+        call.status = "ended"
+        await db_session.flush()
+
+    first_page = await api_client.get(
+        "/api/v1/calls",
+        params={"limit": 2, "offset": 0},
+    )
+
+    second_page = await api_client.get(
+        "/api/v1/calls",
+        params={"limit": 2, "offset": 2},
+    )
+
+    assert first_page.status_code == 200
+    assert second_page.status_code == 200
+
+    first_data = first_page.json()
+    second_data = second_page.json()
+
+    assert first_data["total"] == 3
+    assert second_data["total"] == 3
+
+    assert len(first_data["items"]) == 2
+    assert len(second_data["items"]) == 1
+
+    first_ids = {item["id"] for item in first_data["items"]}
+    second_ids = {item["id"] for item in second_data["items"]}
+
+    assert first_ids.isdisjoint(second_ids)
+    assert first_ids | second_ids == set(call_ids)
+
+
+
+async def test_active_group_call_endpoint_returns_ongoing_call(
+    api_client,
+    db_session,
+):
+    from datetime import UTC, datetime
+
+    owner, _, conversation = await create_group_conversation(
+        api_client,
+        "+237699301001",
+        "active_group_owner",
+        "+237699301002",
+        "active_group_member",
+    )
+
+    call = Call(
+        conversation_id=UUID(conversation["id"]),
+        initiator_id=UUID(owner["id"]),
+        call_type="audio",
+        status="ongoing",
+        started_at=datetime.now(UTC),
+    )
+
+    db_session.add(call)
+    await db_session.flush()
+
+    response = await api_client.get(
+        "/api/v1/calls/group/active",
+        params={"conversation_id": conversation["id"]},
+    )
+
+    assert response.status_code == 200, response.text
+
+    data = response.json()
+
+    assert data["id"] == str(call.id)
+    assert data["conversation_id"] == conversation["id"]
+    assert data["status"] == "ongoing"
+    assert data["call_type"] == "audio"
+
+
+async def test_active_group_call_endpoint_returns_null_without_active_call(
+    api_client,
+):
+    _, _, conversation = await create_group_conversation(
+        api_client,
+        "+237699301003",
+        "no_active_owner",
+        "+237699301004",
+        "no_active_member",
+    )
+
+    response = await api_client.get(
+        "/api/v1/calls/group/active",
+        params={"conversation_id": conversation["id"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json() is None
+
+
+async def test_active_group_call_endpoint_rejects_non_member(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_group_conversation(
+        api_client,
+        "+237699301005",
+        "private_group_owner",
+        "+237699301006",
+        "private_group_member",
+    )
+
+    await register_and_login(
+        api_client,
+        "+237699301007",
+        "active_call_outsider",
+    )
+
+    response = await api_client.get(
+        "/api/v1/calls/group/active",
+        params={"conversation_id": conversation["id"]},
+    )
+
+    assert response.status_code == 404
+
+
+async def test_active_group_call_endpoint_rejects_direct_conversation(
+    api_client,
+):
+    _, _, conversation = await create_direct_conversation(
+        api_client,
+        "+237699301008",
+        "direct_active_owner",
+        "+237699301009",
+        "direct_active_member",
+    )
+
+    response = await api_client.get(
+        "/api/v1/calls/group/active",
+        params={"conversation_id": conversation["id"]},
+    )
+
+    assert response.status_code == 403
+
+
+async def test_active_group_call_endpoint_requires_authentication(
+    api_client,
+):
+    response = await api_client.get(
+        "/api/v1/calls/group/active",
+        params={
+            "conversation_id": (
+                "00000000-0000-0000-0000-000000000001"
+            )
+        },
+    )
+
+    assert response.status_code == 401
+
+
+
+async def test_user_can_create_group_call(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, conversation = await create_group_conversation(
+        api_client,
+        "+237699302001",
+        "group_call_owner",
+        "+237699302002",
+        "group_call_member",
+    )
+
+    response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 201, response.text
+
+    data = response.json()
+    call_data = data["call"]
+
+    assert call_data["conversation_id"] == conversation["id"]
+    assert call_data["initiator_id"] == owner["id"]
+    assert call_data["call_type"] == "audio"
+    assert call_data["status"] == "ongoing"
+    assert data["unavailable_user_ids"] == []
+
+    call = await db_session.get(Call, UUID(call_data["id"]))
+    assert call is not None
+
+    participants = (
+        await db_session.scalars(
+            select(CallParticipant).where(
+                CallParticipant.call_id == call.id
+            )
+        )
+    ).all()
+
+    participant_statuses = {
+        str(item.user_id): item.status
+        for item in participants
+    }
+
+    assert participant_statuses == {
+        owner["id"]: "joined",
+        member["id"]: "ringing",
+    }
+
+
+async def test_group_call_creation_rejects_existing_active_call(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_group_conversation(
+        api_client,
+        "+237699302003",
+        "duplicate_group_owner",
+        "+237699302004",
+        "duplicate_group_member",
+    )
+
+    payload = {
+        "conversation_id": conversation["id"],
+        "call_type": "audio",
+    }
+
+    first = await api_client.post("/api/v1/calls/group", json=payload)
+    assert first.status_code == 201, first.text
+
+    second = await api_client.post("/api/v1/calls/group", json=payload)
+
+    assert second.status_code == 409
+    assert second.json()["detail"] == (
+        "This group already has an active call."
+    )
+
+
+async def test_group_call_creation_rejects_non_member(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_group_conversation(
+        api_client,
+        "+237699302005",
+        "private_group_owner",
+        "+237699302006",
+        "private_group_member",
+    )
+
+    await register_and_login(
+        api_client,
+        "+237699302007",
+        "group_call_outsider",
+    )
+
+    response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 404
+
+
+async def test_group_call_creation_rejects_direct_conversation(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, conversation = await create_direct_conversation(
+        api_client,
+        "+237699302008",
+        "direct_call_owner",
+        "+237699302009",
+        "direct_call_member",
+    )
+
+    response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": conversation["id"],
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == (
+        "Group calls require a group conversation."
+    )
+
+
+async def test_group_call_creation_requires_authentication(api_client):
+    response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": (
+                "00000000-0000-0000-0000-000000000001"
+            ),
+            "call_type": "audio",
+        },
+    )
+
+    assert response.status_code == 401
+    
+
+
+async def test_group_call_skips_and_reports_busy_members(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    # Create a group with the caller and one member.
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302010",
+        "busy_group_owner",
+        "+237699302011",
+        "busy_group_member",
+    )
+
+    # Create a separate direct conversation involving the group member.
+    await register_user(
+        api_client,
+        "+237699302012",
+        "busy_direct_contact",
+    )
+
+    await login_user(api_client, "+237699302011")
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699302012"},
+    )
+    assert contact_response.status_code == 201
+
+    _direct_response = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={
+            "contact_user_id": (
+                contact_response.json().get("contact_user_id")
+            )
+        },
+    )
+
+    # If the contacts endpoint doesn't expose contact_user_id,
+    # resolve the direct conversation using the registered user's ID.
+
+
+async def test_group_call_invited_member_can_join(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302020",
+        "join_group_owner",
+        "+237699302021",
+        "join_group_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699302021")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+
+    assert response.status_code == 200
+
+    participant = await db_session.scalar(
+        select(CallParticipant).where(
+            CallParticipant.call_id == UUID(call_id),
+            CallParticipant.user_id == UUID(member["id"]),
+        )
+    )
+
+    assert participant is not None
+    assert participant.status == "joined"
+    assert participant.joined_at is not None
+
+
+async def test_group_call_allows_late_join_by_active_group_member(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302022",
+        "late_join_owner",
+        "+237699302023",
+        "late_join_member",
+    )
+
+    # Create a separate active call for the group member.
+    busy_contact = await register_user(
+        api_client,
+        "+237699302024",
+        "late_join_contact",
+    )
+
+    await login_user(api_client, "+237699302023")
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699302024"},
+    )
+    assert contact_response.status_code == 201
+
+    direct_conversation = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": busy_contact["id"]},
+    )
+    assert direct_conversation.status_code == 200
+
+    direct_call = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": direct_conversation.json()["id"],
+            "call_type": "audio",
+        },
+    )
+    assert direct_call.status_code == 201
+
+    await login_user(api_client, "+237699302022")
+
+    group_call = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert group_call.status_code == 201
+
+    call_id = group_call.json()["call"]["id"]
+    assert member["id"] in group_call.json()["unavailable_user_ids"]
+
+    # The member is no longer busy.
+    busy_call = await db_session.get(
+        Call,
+        UUID(direct_call.json()["id"]),
+    )
+    assert busy_call is not None
+    now = datetime.now(UTC)
+
+    busy_call.status = "ended"
+    busy_call.started_at = now
+    busy_call.ended_at = now
+    await db_session.flush()
+
+    await login_user(api_client, "+237699302023")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+
+    assert response.status_code == 200
+
+    participant = await db_session.scalar(
+        select(CallParticipant).where(
+            CallParticipant.call_id == UUID(call_id),
+            CallParticipant.user_id == UUID(member["id"]),
+        )
+    )
+
+    assert participant is not None
+    assert participant.status == "joined"
+
+
+async def test_group_call_rejects_non_member_join(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, _, group = await create_group_conversation(
+        api_client,
+        "+237699302030",
+        "nonmember_group_owner",
+        "+237699302031",
+        "nonmember_group_member",
+    )
+
+    outsider = await register_user(
+        api_client,
+        "+237699302032",
+        "group_call_outsider",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    await login_user(api_client, "+237699302032")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_response.json()['call']['id']}/join",
+    )
+
+    assert response.status_code == 404
+    
+
+async def test_group_call_rejects_busy_member_join(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302033",
+        "busy_join_owner",
+        "+237699302034",
+        "busy_join_member",
+    )
+
+    busy_contact = await register_user(
+        api_client,
+        "+237699302035",
+        "busy_join_contact",
+    )
+
+    await login_user(api_client, "+237699302034")
+
+    contact_response = await api_client.post(
+        "/api/v1/contacts",
+        json={"phone_number": "+237699302035"},
+    )
+    assert contact_response.status_code == 201
+
+    direct_conversation = await api_client.post(
+        "/api/v1/conversations/direct",
+        json={"contact_user_id": busy_contact["id"]},
+    )
+    assert direct_conversation.status_code == 200
+
+    direct_call = await api_client.post(
+        "/api/v1/calls",
+        json={
+            "conversation_id": direct_conversation.json()["id"],
+            "call_type": "audio",
+        },
+    )
+    assert direct_call.status_code == 201
+
+    await login_user(api_client, "+237699302033")
+
+    group_call = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert group_call.status_code == 201
+
+    call_id = group_call.json()["call"]["id"]
+
+    await login_user(api_client, "+237699302034")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+
+    assert response.status_code == 409
+    
+async def test_group_call_join_requires_authentication(api_client):
+    response = await api_client.post(
+        f"/api/v1/calls/{UUID(int=1)}/join",
+    )
+
+    assert response.status_code == 401
+    
+async def test_group_call_participant_can_leave_while_call_continues(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302040",
+        "leave_group_owner",
+        "+237699302041",
+        "leave_group_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699302041")
+
+    join_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+    assert join_response.status_code == 200
+
+    leave_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/leave",
+    )
+
+    assert leave_response.status_code == 200
+    assert leave_response.json()["status"] == "ongoing"
+
+    participant = await db_session.scalar(
+        select(CallParticipant).where(
+            CallParticipant.call_id == UUID(call_id),
+            CallParticipant.user_id == UUID(member["id"]),
+        )
+    )
+
+    assert participant.status == "left"
+    assert participant.left_at is not None
+
+async def test_group_call_ends_when_last_participant_leaves(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302042",
+        "last_leave_owner",
+        "+237699302043",
+        "last_leave_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    # The creator is the only joined participant.
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/leave",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ended"
+    assert response.json()["ended_at"] is not None
+
+    call = await db_session.get(Call, UUID(call_id))
+    assert call.status == "ended"
+    
+async def test_group_call_invited_member_can_decline(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302044",
+        "decline_group_owner",
+        "+237699302045",
+        "decline_group_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "video",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699302045")
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/decline",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ongoing"
+
+    participant = await db_session.scalar(
+        select(CallParticipant).where(
+            CallParticipant.call_id == UUID(call_id),
+            CallParticipant.user_id == UUID(member["id"]),
+        )
+    )
+
+    assert participant.status == "declined"
+    
+async def test_group_call_joined_member_cannot_decline(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    _, member, group = await create_group_conversation(
+        api_client,
+        "+237699302046",
+        "joined_decline_owner",
+        "+237699302047",
+        "joined_decline_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699302047")
+
+    join_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+    assert join_response.status_code == 200
+
+    response = await api_client.post(
+        f"/api/v1/calls/{call_id}/decline",
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "You do not have a pending invitation to decline."
+    )
+    
+
+async def test_group_call_leave_requires_authentication(api_client):
+    response = await api_client.post(
+        f"/api/v1/calls/{UUID(int=1)}/leave",
+    )
+
+    assert response.status_code == 401

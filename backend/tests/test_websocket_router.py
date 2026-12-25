@@ -1947,3 +1947,269 @@ async def test_call_signaling_rejects_invalid_username_fragment(
     })
     authorize_signaling.assert_not_awaited()
     send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_offer_from_recipient(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    caller_id = uuid4()
+    recipient_id = uuid4()
+    call_id = uuid4()
+
+    authorize = AsyncMock(
+        return_value=(
+            SimpleNamespace(initiator_id=caller_id),
+            caller_id,
+        )
+    )
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=recipient_id,
+        payload={
+            "event": "call.offer",
+            "call_id": str(call_id),
+            "description": {
+                "type": "offer",
+                "sdp": "example-sdp",
+            },
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_call_signaling_role",
+    })
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_answer_from_initiator(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    caller_id = uuid4()
+    recipient_id = uuid4()
+    call_id = uuid4()
+
+    authorize = AsyncMock(
+        return_value=(
+            SimpleNamespace(initiator_id=caller_id),
+            recipient_id,
+        )
+    )
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=caller_id,
+        payload={
+            "event": "call.answer",
+            "call_id": str(call_id),
+            "description": {
+                "type": "answer",
+                "sdp": "example-sdp",
+            },
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "invalid_call_signaling_role",
+    })
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_call_that_is_not_ongoing(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.services.call_service import CallStateError
+
+    authorize = AsyncMock(
+        side_effect=CallStateError("Call is not ongoing.")
+    )
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=uuid4(),
+        payload={
+            "event": "call.offer",
+            "call_id": str(uuid4()),
+            "description": {
+                "type": "offer",
+                "sdp": "example-sdp",
+            },
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "call_not_ongoing",
+    })
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_rejects_disconnected_recipient(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    caller_id = uuid4()
+    recipient_id = uuid4()
+    call_id = uuid4()
+
+    authorize = AsyncMock(
+        return_value=(
+            SimpleNamespace(initiator_id=caller_id),
+            recipient_id,
+        )
+    )
+    send_notification = AsyncMock()
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        lambda user_id: False,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=caller_id,
+        payload={
+            "event": "call.offer",
+            "call_id": str(call_id),
+            "description": {
+                "type": "offer",
+                "sdp": "example-sdp",
+            },
+        },
+    )
+
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "call_participant_disconnected",
+    })
+    send_notification.assert_not_awaited()
+
+
+async def test_call_signaling_reports_delivery_failure(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    caller_id = uuid4()
+    recipient_id = uuid4()
+    call_id = uuid4()
+
+    authorize = AsyncMock(
+        return_value=(
+            SimpleNamespace(initiator_id=caller_id),
+            recipient_id,
+        )
+    )
+    send_notification = AsyncMock(return_value=False)
+    websocket = SimpleNamespace(send_json=AsyncMock())
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "AsyncSessionLocal",
+        FakeSessionContext,
+    )
+    monkeypatch.setattr(
+        websocket_routes.CallService,
+        "authorize_signaling",
+        authorize,
+    )
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        lambda user_id: True,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        send_notification,
+    )
+
+    await websocket_routes.handle_room_event(
+        websocket=websocket,
+        user_id=caller_id,
+        payload={
+            "event": "call.offer",
+            "call_id": str(call_id),
+            "description": {
+                "type": "offer",
+                "sdp": "example-sdp",
+            },
+        },
+    )
+
+    send_notification.assert_awaited_once()
+    websocket.send_json.assert_awaited_once_with({
+        "event": "error",
+        "code": "call_signaling_delivery_failed",
+    })
+

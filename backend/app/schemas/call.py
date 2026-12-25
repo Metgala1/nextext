@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class CallCreate(BaseModel):
@@ -29,6 +29,11 @@ class CallResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class GroupCallCreateResponse(BaseModel):
+    call: CallResponse
+    unavailable_user_ids: list[uuid.UUID]
 
 
 class IceServer(BaseModel):
@@ -68,9 +73,23 @@ class CallHistoryUser(BaseModel):
     display_name: str | None
 
 
+class CallHistoryParticipant(CallHistoryUser):
+    participant_status: Literal[
+        "invited",
+        "ringing",
+        "joined",
+        "left",
+        "declined",
+        "missed",
+    ]
+
+
 class CallHistoryResponse(BaseModel):
     id: uuid.UUID
     conversation_id: uuid.UUID
+    conversation_type: Literal["direct", "group"] = "direct"
+    conversation_title: str | None = None
+
     call_type: Literal["audio", "video"]
     status: Literal[
         "ringing",
@@ -80,7 +99,9 @@ class CallHistoryResponse(BaseModel):
         "rejected",
         "cancelled",
     ]
-    direction: Literal["incoming", "outgoing"]
+
+    direction: Literal["incoming", "outgoing"] | None
+
     participant_status: Literal[
         "invited",
         "ringing",
@@ -89,10 +110,19 @@ class CallHistoryResponse(BaseModel):
         "declined",
         "missed",
     ]
+
     started_at: datetime | None
     ended_at: datetime | None
     created_at: datetime
-    other_participant: CallHistoryUser | None
+
+    # Used by direct-call history.
+    other_participant: CallHistoryUser | None = None
+
+    # Used by group-call history.
+    other_participants: list[CallHistoryParticipant] = Field(
+        default_factory=list
+    )
+
 
 class CallHistoryPage(BaseModel):
     items: list[CallHistoryResponse]
