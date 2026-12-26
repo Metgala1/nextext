@@ -316,3 +316,4 @@ async def test_status_response_uses_configured_storage_bucket(
         bucket=settings.SUPABASE_STORAGE_BUCKET,
         storage_key=attachment.storage_key,
     )
+

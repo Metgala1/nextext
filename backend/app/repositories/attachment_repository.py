@@ -1,10 +1,11 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.attachment import Attachment
+from app.models.status_update import StatusUpdate
 
 
 class AttachmentRepository:
@@ -121,6 +122,11 @@ class AttachmentRepository:
                 Attachment.status.in_(["pending", "failed"]),
                 Attachment.created_at <= older_than,
                 ~Attachment.message_links.any(),
+                ~exists(
+                select(StatusUpdate.id).where(
+                    StatusUpdate.attachment_id == Attachment.id,
+                )
+            ),
             )
             .order_by(
                 Attachment.created_at,

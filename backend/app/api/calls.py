@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.db.database import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
@@ -14,6 +15,7 @@ from app.schemas.call import (
     CallResponse,
     GroupCallCreateResponse,
     IceServer,
+    LiveKitTokenResponse,
 )
 from app.services.call_service import (
     CallAlreadyActiveError,
@@ -24,6 +26,10 @@ from app.services.call_service import (
     CallUserUnavailableError,
 )
 from app.services.group_call_service import GroupCallService
+from app.services.livekit_service import (
+    LiveKitConfigurationError,
+    LiveKitService,
+)
 from app.services.turn_service import (
     TurnConfigurationError,
     TurnProviderError,
@@ -565,6 +571,25 @@ async def leave_group_call(
         await db.rollback()
         raise
 
+    # Clean up the participant's LiveKit connection after DB commit.
+    try:
+        if call_ended:
+            await LiveKitService.delete_room(
+                call_id=call.id,
+            )
+        else:
+            await LiveKitService.remove_participant(
+                call_id=call.id,
+                user_id=current_user.id,
+            )
+
+    except Exception:
+        logger.exception(
+            "Failed to clean up LiveKit after user %s left call %s.",
+            current_user.id,
+            call.id,
+        )
+
     await notify_group_call_members(
         conversation_id=call.conversation_id,
         call=call,
@@ -575,7 +600,6 @@ async def leave_group_call(
         ),
         exclude_user_id=current_user.id,
     )
-
     return call
 
 @router.post(
@@ -629,3 +653,61 @@ async def decline_group_call(
     )
 
     return call
+
+
+@router.get(
+    "/{call_id}/livekit-token",
+    response_model=LiveKitTokenResponse,
+)
+async def get_group_call_livekit_token(
+    call_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        call = await GroupCallService.authorize_livekit_access(
+            db,
+            call_id=call_id,
+            user_id=current_user.id,
+        )
+
+        token = LiveKitService.create_participant_token(
+            call_id=call.id,
+            user_id=current_user.id,
+        )
+
+        if not settings.LIVEKIT_URL:
+            raise LiveKitConfigurationError(
+                "LiveKit is not properly configured."
+            )
+
+        return LiveKitTokenResponse(
+            url=settings.LIVEKIT_URL,
+            token=token,
+            room_name=LiveKitService.get_room_name(call.id),
+        )
+
+    except CallNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except CallNotAllowedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+    except CallStateError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
+    except LiveKitConfigurationError as error:
+        logger.error("LiveKit is not properly configured.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Group calling is temporarily unavailable.",
+        ) from error

@@ -34,6 +34,13 @@ class CallResponse(BaseModel):
 class GroupCallCreateResponse(BaseModel):
     call: CallResponse
     unavailable_user_ids: list[uuid.UUID]
+    
+
+class LiveKitTokenResponse(BaseModel):
+    url: str
+    token: str
+    room_name: str
+
 
 
 class IceServer(BaseModel):

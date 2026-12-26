@@ -1,8 +1,14 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import select
+
 from app.models.attachment import Attachment
+from app.models.status_update import StatusUpdate
+from app.schemas.status_update import StatusUpdateCreate
 from app.services.storage_service import StorageService
 from tests.helpers import login_user, register_and_login, register_user
 
@@ -501,6 +507,7 @@ async def test_create_image_status_returns_signed_download_url(
         "/api/v1/statuses",
         json={
             "media_type": "image",
+            "content": "A beautiful afternoon!",
             "attachment_id": str(attachment.id),
             "audience_mode": "contacts",
         },
@@ -511,7 +518,16 @@ async def test_create_image_status_returns_signed_download_url(
     data = response.json()
 
     assert data["media_type"] == "image"
+    assert data["content"] == "A beautiful afternoon!"
     assert data["download_url"] == expected_url
+
+    stored_status = await db_session.scalar(
+        select(StatusUpdate).where(
+            StatusUpdate.id == uuid.UUID(data["id"])
+        )
+    )
+    assert stored_status is not None
+    assert stored_status.content == "A beautiful afternoon!"
 
     create_url.assert_awaited_once()
 
@@ -546,6 +562,7 @@ async def test_create_video_status_returns_signed_download_url(
         "/api/v1/statuses",
         json={
             "media_type": "video",
+            "content": "A little moment worth sharing.",
             "attachment_id": str(attachment.id),
             "audience_mode": "contacts",
         },
@@ -556,7 +573,16 @@ async def test_create_video_status_returns_signed_download_url(
     data = response.json()
 
     assert data["media_type"] == "video"
+    assert data["content"] == "A little moment worth sharing."
     assert data["download_url"] == expected_url
+
+    stored_status = await db_session.scalar(
+        select(StatusUpdate).where(
+            StatusUpdate.id == uuid.UUID(data["id"])
+        )
+    )
+    assert stored_status is not None
+    assert stored_status.content == "A little moment worth sharing."
 
     create_url.assert_awaited_once()
 
@@ -681,3 +707,349 @@ async def test_feed_returns_signed_media_url(
     assert feed_response.status_code == 200
     assert len(feed_response.json()) == 1
     assert feed_response.json()[0]["download_url"] == expected_url
+
+async def create_mutual_contact_status(
+    api_client,
+    *,
+    author_phone: str,
+    author_username: str,
+    viewer_phone: str,
+    viewer_username: str,
+):
+    await register_and_login(
+        api_client,
+        author_phone,
+        author_username,
+    )
+
+    viewer = await register_user(
+        api_client,
+        viewer_phone,
+        viewer_username,
+    )
+
+    # Author saves viewer.
+    await add_contact(api_client, viewer_phone)
+
+    # Viewer saves author, completing the mutual relationship.
+    await login_user(api_client, viewer_phone)
+    await add_contact(api_client, author_phone)
+
+    # Author publishes the status.
+    await login_user(api_client, author_phone)
+
+    response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "Testing NexText status views.",
+            "audience_mode": "contacts",
+        },
+    )
+
+    assert response.status_code == 201
+
+    status_id = response.json()["id"]
+
+    # Leave the authenticated client logged in as the viewer.
+    await login_user(api_client, viewer_phone)
+
+    return status_id, viewer
+
+async def test_user_can_record_status_view(api_client):
+    status_id, viewer = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400601",
+        author_username="view_author",
+        viewer_phone="+237699400602",
+        viewer_username="view_viewer",
+    )
+
+    response = await api_client.post(
+        f"/api/v1/statuses/{status_id}/view"
+    )
+
+    assert response.status_code == 204
+
+    # The owner should see the recorded viewer.
+    await login_user(api_client, "+237699400601")
+
+    viewers_response = await api_client.get(
+        f"/api/v1/statuses/{status_id}/views"
+    )
+
+    assert viewers_response.status_code == 200
+    assert len(viewers_response.json()) == 1
+    assert viewers_response.json()[0]["viewer_id"] == viewer["id"]
+
+
+async def test_repeated_status_views_do_not_create_duplicates(
+    api_client,
+):
+    status_id, viewer = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400603",
+        author_username="duplicate_author",
+        viewer_phone="+237699400604",
+        viewer_username="duplicate_viewer",
+    )
+
+    first_response = await api_client.post(
+        f"/api/v1/statuses/{status_id}/view"
+    )
+
+    second_response = await api_client.post(
+        f"/api/v1/statuses/{status_id}/view"
+    )
+
+    assert first_response.status_code == 204
+    assert second_response.status_code == 204
+
+    await login_user(api_client, "+237699400603")
+
+    viewers_response = await api_client.get(
+        f"/api/v1/statuses/{status_id}/views"
+    )
+
+    assert viewers_response.status_code == 200
+    assert len(viewers_response.json()) == 1
+    assert viewers_response.json()[0]["viewer_id"] == viewer["id"]
+
+
+async def test_user_cannot_record_view_of_own_status(api_client):
+    await register_and_login(
+        api_client,
+        "+237699400605",
+        "self_view_author",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "My own status.",
+            "audience_mode": "contacts",
+        },
+    )
+
+    assert create_response.status_code == 201
+
+    status_id = create_response.json()["id"]
+
+    response = await api_client.post(
+        f"/api/v1/statuses/{status_id}/view"
+    )
+
+    assert response.status_code == 404
+
+    viewers_response = await api_client.get(
+        f"/api/v1/statuses/{status_id}/views"
+    )
+
+    assert viewers_response.status_code == 200
+    assert viewers_response.json() == []
+
+
+async def test_non_owner_cannot_retrieve_status_viewers(api_client):
+    status_id, _ = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400606",
+        author_username="private_view_author",
+        viewer_phone="+237699400607",
+        viewer_username="private_view_viewer",
+    )
+
+    response = await api_client.get(
+        f"/api/v1/statuses/{status_id}/views"
+    )
+
+    assert response.status_code == 404
+
+
+async def test_owner_can_retrieve_status_viewer_details(api_client):
+    status_id, viewer = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400608",
+        author_username="viewer_details_author",
+        viewer_phone="+237699400609",
+        viewer_username="viewer_details_user",
+    )
+
+    view_response = await api_client.post(
+        f"/api/v1/statuses/{status_id}/view"
+    )
+
+    assert view_response.status_code == 204
+
+    # Only the owner can retrieve the viewers list.
+    await login_user(api_client, "+237699400608")
+
+    response = await api_client.get(
+        f"/api/v1/statuses/{status_id}/views"
+    )
+
+    assert response.status_code == 200
+
+    viewers = response.json()
+
+    assert len(viewers) == 1
+    assert viewers[0]["status_id"] == status_id
+    assert viewers[0]["viewer_id"] == viewer["id"]
+    assert viewers[0]["username"] == "viewer_details_user"
+    assert "viewed_at" in viewers[0]
+
+
+async def test_expired_status_cannot_receive_view(
+    api_client,
+    db_session,
+):
+    status_id, _ = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400610",
+        author_username="expired_view_author",
+        viewer_phone="+237699400611",
+        viewer_username="expired_view_user",
+    )
+
+    status_update = await db_session.scalar(
+        select(StatusUpdate).where(StatusUpdate.id == uuid.UUID(status_id))
+    )
+
+    assert status_update is not None
+
+    now = datetime.now(UTC)
+
+    status_update.created_at = now - timedelta(hours=25)
+    status_update.expires_at = now - timedelta(hours=1)
+
+    await db_session.flush()
+
+    response = await api_client.post(
+        f"/api/v1/statuses/{status_id}/view"
+    )
+
+    assert response.status_code == 404
+    
+async def test_deleted_status_cannot_receive_view(
+    api_client,
+    db_session,
+):
+    status_id, _ = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400612",
+        author_username="deleted_view_author",
+        viewer_phone="+237699400613",
+        viewer_username="deleted_view_user",
+    )
+
+    status_update = await db_session.scalar(
+        select(StatusUpdate).where(StatusUpdate.id == uuid.UUID(status_id))
+    )
+
+    assert status_update is not None
+
+    status_update.deleted_at = datetime.now(UTC)
+    await db_session.flush()
+
+    response = await api_client.post(
+        f"/api/v1/statuses/{status_id}/view"
+    )
+
+    assert response.status_code == 404
+    
+async def test_removing_mutual_contact_revokes_status_view_access(
+    api_client,
+):
+    status_id, _ = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400614",
+        author_username="revoked_view_author",
+        viewer_phone="+237699400615",
+        viewer_username="revoked_view_user",
+    )
+
+    # Viewer initially has permission to record a view.
+    first_response = await api_client.post(
+        f"/api/v1/statuses/{status_id}/view"
+    )
+
+    assert first_response.status_code == 204
+
+    # Viewer removes the author's contact.
+    contacts_response = await api_client.get("/api/v1/contacts")
+
+    assert contacts_response.status_code == 200
+
+    author_contact = next(
+        contact
+        for contact in contacts_response.json()
+        if contact["phone_number"] == "+237699400614"
+    )
+
+    delete_response = await api_client.delete(
+        f"/api/v1/contacts/{author_contact['id']}"
+    )
+
+    assert delete_response.status_code == 204
+
+    # The old audience entry must no longer grant access.
+    second_response = await api_client.post(
+        f"/api/v1/statuses/{status_id}/view"
+    )
+
+    assert second_response.status_code == 404
+    
+    
+def test_image_status_accepts_optional_caption():
+    request = StatusUpdateCreate(
+        media_type="image",
+        attachment_id=uuid.uuid4(),
+    )
+
+    assert request.content is None
+
+
+def test_media_status_normalizes_blank_caption():
+    request = StatusUpdateCreate(
+        media_type="video",
+        attachment_id=uuid.uuid4(),
+        content="   ",
+    )
+
+    assert request.content is None
+
+
+def test_media_status_rejects_caption_over_700_characters():
+    with pytest.raises(ValidationError):
+        StatusUpdateCreate(
+            media_type="image",
+            attachment_id=uuid.uuid4(),
+            content="a" * 701,
+        )
+
+def test_image_status_accepts_optional_caption():
+    request = StatusUpdateCreate(
+        media_type="image",
+        attachment_id=uuid.uuid4(),
+    )
+
+    assert request.content is None
+
+
+def test_media_status_normalizes_blank_caption():
+    request = StatusUpdateCreate(
+        media_type="video",
+        attachment_id=uuid.uuid4(),
+        content="   ",
+    )
+
+    assert request.content is None
+
+
+def test_media_status_rejects_caption_over_700_characters():
+    with pytest.raises(ValidationError):
+        StatusUpdateCreate(
+            media_type="image",
+            attachment_id=uuid.uuid4(),
+            content="a" * 701,
+        )

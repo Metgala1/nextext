@@ -506,4 +506,70 @@ class GroupCallService:
         )
 
 
+    
+    @staticmethod
+    async def authorize_livekit_access(
+        db: AsyncSession,
+        *,
+        call_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> Call:
+        # 1. Find the call.
+        call = await CallRepository.get_by_id(db, call_id)
+
+        if call is None:
+            raise CallNotFoundError("Call not found.")
+
+        # 2. Verify active conversation membership.
+        try:
+            await ConversationAuthorizationService.require_active_membership(
+                db,
+                conversation_id=call.conversation_id,
+                user_id=user_id,
+            )
+        except ConversationAccessError as exc:
+            raise CallNotFoundError("Call not found.") from exc
+
+        # 3. Verify the conversation is a group.
+        conversation = await ConversationRepository.get_by_id(
+            db,
+            call.conversation_id,
+        )
+
+        if conversation is None:
+            raise CallNotFoundError("Call not found.")
+
+        if conversation.type != "group":
+            raise CallNotAllowedError(
+                "LiveKit access requires a group call."
+            )
+
+        # 4. Verify that the call is still ongoing.
+        if call.status != "ongoing":
+            raise CallStateError(
+                "This call is no longer active."
+            )
+
+        # 5. Verify that this user has joined the call.
+        participants = await CallRepository.get_participants(
+            db,
+            call_id,
+        )
+
+        participant = next(
+            (
+                item
+                for item in participants
+                if item.user_id == user_id
+            ),
+            None,
+        )
+
+        if participant is None or participant.status != "joined":
+            raise CallStateError(
+                "You must join the call before connecting to LiveKit."
+            )
+
+        return call
+
 

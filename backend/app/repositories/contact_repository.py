@@ -1,8 +1,9 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.contact import Contact
 from app.models.user import User
@@ -104,3 +105,69 @@ class ContactRepository:
         )
 
         return list(result.scalars().all())
+    
+    @staticmethod
+    async def get_mutual_contact_ids(
+        db: AsyncSession,
+        owner_id: uuid.UUID,
+    ) -> list[uuid.UUID]:
+        outgoing = aliased(Contact)
+        incoming = aliased(Contact)
+
+        reverse_contact_exists = exists(
+            select(incoming.id).where(
+                incoming.owner_id == outgoing.contact_user_id,
+                incoming.contact_user_id == outgoing.owner_id,
+            )
+        )
+
+        result = await db.execute(
+            select(outgoing.contact_user_id)
+            .join(
+                User,
+                User.id == outgoing.contact_user_id,
+            )
+            .where(
+                outgoing.owner_id == owner_id,
+                User.is_active.is_(True),
+                reverse_contact_exists,
+            )
+        )
+
+        return list(result.scalars().all())
+    
+    @staticmethod
+    async def get_mutual_contact_owner_ids(
+        db: AsyncSession,
+        *,
+        contact_user_id: uuid.UUID,
+        owner_ids: list[uuid.UUID],
+    ) -> set[uuid.UUID]:
+        if not owner_ids:
+            return set()
+
+        outgoing = aliased(Contact)
+        incoming = aliased(Contact)
+
+        reverse_contact_exists = exists(
+            select(incoming.id).where(
+                incoming.owner_id == contact_user_id,
+                incoming.contact_user_id == outgoing.owner_id,
+            )
+        )
+
+        result = await db.execute(
+            select(outgoing.owner_id)
+            .join(
+                User,
+                User.id == outgoing.owner_id,
+            )
+            .where(
+                outgoing.owner_id.in_(owner_ids),
+                outgoing.contact_user_id == contact_user_id,
+                User.is_active.is_(True),
+                reverse_contact_exists,
+            )
+        )
+
+        return set(result.scalars().all())

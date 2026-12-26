@@ -2301,9 +2301,26 @@ async def test_group_call_participant_can_leave_while_call_continues(
     db_session,
     monkeypatch,
 ):
+    from unittest.mock import AsyncMock
+
     from app.api.calls import manager
+    from app.services.livekit_service import LiveKitService
 
     monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+    
+    remove_mock = AsyncMock()
+    delete_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        LiveKitService,
+        "remove_participant",
+        remove_mock,
+    )
+    monkeypatch.setattr(
+        LiveKitService,
+        "delete_room",
+        delete_mock,
+    )
 
     owner, member, group = await create_group_conversation(
         api_client,
@@ -2347,15 +2364,38 @@ async def test_group_call_participant_can_leave_while_call_continues(
 
     assert participant.status == "left"
     assert participant.left_at is not None
+    
+    remove_mock.assert_awaited_once_with(
+    call_id=UUID(call_id),
+    user_id=UUID(member["id"]),
+)
+    delete_mock.assert_not_awaited()
 
 async def test_group_call_ends_when_last_participant_leaves(
     api_client,
     db_session,
     monkeypatch,
 ):
+    from unittest.mock import AsyncMock
+
     from app.api.calls import manager
+    from app.services.livekit_service import LiveKitService
 
     monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+    
+    remove_mock = AsyncMock()
+    delete_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        LiveKitService,
+        "remove_participant",
+        remove_mock,
+    )
+    monkeypatch.setattr(
+        LiveKitService,
+        "delete_room",
+        delete_mock,
+    )
 
     owner, member, group = await create_group_conversation(
         api_client,
@@ -2387,6 +2427,194 @@ async def test_group_call_ends_when_last_participant_leaves(
 
     call = await db_session.get(Call, UUID(call_id))
     assert call.status == "ended"
+    
+    delete_mock.assert_awaited_once_with(
+    call_id=UUID(call_id),
+    )
+    remove_mock.assert_not_awaited()
+    
+
+
+async def test_livekit_removal_failure_does_not_undo_participant_leave(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    from app.api.calls import manager
+    from app.services.livekit_service import LiveKitService
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    remove_mock = AsyncMock(
+        side_effect=RuntimeError("LiveKit unavailable")
+    )
+    monkeypatch.setattr(
+        LiveKitService,
+        "remove_participant",
+        remove_mock,
+    )
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302046",
+        "remove_failure_owner",
+        "+237699302047",
+        "remove_failure_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699302047")
+
+    join_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+    assert join_response.status_code == 200
+
+    leave_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/leave",
+    )
+
+    assert leave_response.status_code == 200
+
+    participant = await db_session.scalar(
+        select(CallParticipant).where(
+            CallParticipant.call_id == UUID(call_id),
+            CallParticipant.user_id == UUID(member["id"]),
+        )
+    )
+
+    assert participant.status == "left"
+    assert participant.left_at is not None
+
+    remove_mock.assert_awaited_once_with(
+        call_id=UUID(call_id),
+        user_id=UUID(member["id"]),
+    )
+ 
+async def test_livekit_room_deletion_failure_does_not_undo_call_end(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    from app.api.calls import manager
+    from app.services.livekit_service import LiveKitService
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    delete_mock = AsyncMock(
+        side_effect=RuntimeError("LiveKit unavailable")
+    )
+    monkeypatch.setattr(
+        LiveKitService,
+        "delete_room",
+        delete_mock,
+    )
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302048",
+        "delete_failure_owner",
+        "+237699302049",
+        "delete_failure_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    # The creator is the only joined participant.
+    leave_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/leave",
+    )
+
+    assert leave_response.status_code == 200
+    assert leave_response.json()["status"] == "ended"
+
+    call = await db_session.get(Call, UUID(call_id))
+    assert call.status == "ended"
+    assert call.ended_at is not None
+
+    delete_mock.assert_awaited_once_with(
+        call_id=UUID(call_id),
+    )   
+    
+
+async def test_unjoined_group_member_cannot_trigger_livekit_cleanup(
+    api_client,
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    from app.api.calls import manager
+    from app.services.livekit_service import LiveKitService
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    remove_mock = AsyncMock()
+    delete_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        LiveKitService,
+        "remove_participant",
+        remove_mock,
+    )
+    monkeypatch.setattr(
+        LiveKitService,
+        "delete_room",
+        delete_mock,
+    )
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699302050",
+        "unjoined_leave_owner",
+        "+237699302051",
+        "unjoined_leave_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    # The member was invited but never joined.
+    await login_user(api_client, "+237699302051")
+
+    leave_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/leave",
+    )
+
+    assert leave_response.status_code == 409
+    remove_mock.assert_not_awaited()
+    delete_mock.assert_not_awaited()
+    
     
 async def test_group_call_invited_member_can_decline(
     api_client,
@@ -2484,3 +2712,235 @@ async def test_group_call_leave_requires_authentication(api_client):
     )
 
     assert response.status_code == 401
+
+
+
+async def test_joined_group_call_participant_can_get_livekit_token(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+    from app.services.livekit_service import LiveKitService
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "LIVEKIT_URL", "wss://example.livekit.cloud")
+    monkeypatch.setattr(settings, "LIVEKIT_API_KEY", "test-api-key")
+    monkeypatch.setattr(settings, "LIVEKIT_API_SECRET", "test-api-secret")
+    monkeypatch.setattr(
+        LiveKitService,
+        "create_participant_token",
+        lambda **kwargs: "test-livekit-token",
+    )
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699303020",
+        "livekit_owner",
+        "+237699303021",
+        "livekit_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699303021")
+
+    join_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+    assert join_response.status_code == 200
+
+    token_response = await api_client.get(
+        f"/api/v1/calls/{call_id}/livekit-token",
+    )
+
+    assert token_response.status_code == 200
+    data = token_response.json()
+    
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "LIVEKIT_URL", "wss://example.livekit.cloud")
+    monkeypatch.setattr(settings, "LIVEKIT_API_KEY", "test-api-key")
+    monkeypatch.setattr(settings, "LIVEKIT_API_SECRET", "test-api-secret")
+
+    assert data["url"] == settings.LIVEKIT_URL
+    assert data["token"] == "test-livekit-token"
+    assert data["room_name"] == f"nextext-call-{call_id}"
+
+
+async def test_non_member_cannot_get_livekit_token(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699303030",
+        "livekit_nonmember_owner",
+        "+237699303031",
+        "livekit_nonmember_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    outsider = await register_and_login(
+        api_client,
+        "+237699303032",
+        "livekit_outsider",
+    )
+
+    response = await api_client.get(
+        f"/api/v1/calls/{call_id}/livekit-token",
+    )
+
+    assert response.status_code == 404
+
+
+async def test_unjoined_group_member_cannot_get_livekit_token(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699303040",
+        "livekit_unjoined_owner",
+        "+237699303041",
+        "livekit_unjoined_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699303041")
+
+    response = await api_client.get(
+        f"/api/v1/calls/{call_id}/livekit-token",
+    )
+
+    assert response.status_code == 409
+
+
+async def test_participant_who_left_cannot_get_livekit_token(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699303050",
+        "livekit_left_owner",
+        "+237699303051",
+        "livekit_left_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699303051")
+
+    join_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+    assert join_response.status_code == 200
+
+    leave_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/leave",
+    )
+    assert leave_response.status_code == 200
+
+    response = await api_client.get(
+        f"/api/v1/calls/{call_id}/livekit-token",
+    )
+
+    assert response.status_code == 409
+
+
+async def test_livekit_token_endpoint_rejects_missing_configuration(
+    api_client,
+    monkeypatch,
+):
+    from app.api.calls import manager
+    from app.core.config import settings
+
+    monkeypatch.setattr(manager, "is_connected", lambda user_id: False)
+
+    owner, member, group = await create_group_conversation(
+        api_client,
+        "+237699303060",
+        "livekit_config_owner",
+        "+237699303061",
+        "livekit_config_member",
+    )
+
+    call_response = await api_client.post(
+        "/api/v1/calls/group",
+        json={
+            "conversation_id": group["id"],
+            "call_type": "audio",
+        },
+    )
+    assert call_response.status_code == 201
+
+    call_id = call_response.json()["call"]["id"]
+
+    await login_user(api_client, "+237699303061")
+
+    join_response = await api_client.post(
+        f"/api/v1/calls/{call_id}/join",
+    )
+    assert join_response.status_code == 200
+
+    monkeypatch.setattr(settings, "LIVEKIT_URL", None)
+    monkeypatch.setattr(settings, "LIVEKIT_API_KEY", None)
+    monkeypatch.setattr(settings, "LIVEKIT_API_SECRET", None)
+
+    response = await api_client.get(
+        f"/api/v1/calls/{call_id}/livekit-token",
+    )
+
+    assert response.status_code == 503

@@ -18,6 +18,7 @@ from app.api.messages import (
 from app.api.messages import (
     starred_router as starred_messages_router,
 )
+from app.api.statuses import router as statuses_router
 from app.api.users import router as users_router
 from app.core.config import settings
 from app.db.database import engine
@@ -118,5 +119,10 @@ app.include_router(
 
 app.include_router(
     calls_router,
+    prefix="/api/v1",
+)
+
+app.include_router(
+    statuses_router,
     prefix="/api/v1",
 )
