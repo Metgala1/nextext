@@ -94,6 +94,19 @@ export type WebSocketEvent =
       call: CallApiRecord;
     }
   | {
+      event:
+        | "group_call.started"
+        | "group_call.participant_joined"
+        | "group_call.participant_left"
+        | "group_call.ended"
+        | "group_call.participant_declined";
+      call: CallApiRecord;
+    }
+  | {
+      event: "group_call.invitation_missed";
+      call_id: string;
+    }
+  | {
       event: "call.offer" | "call.answer";
       call_id: string;
       sender_id: string;

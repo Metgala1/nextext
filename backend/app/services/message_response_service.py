@@ -1,8 +1,10 @@
 
 import uuid
+from contextlib import suppress
 
+from app.core.config import settings
 from app.models.message import Message
-from app.schemas.message import MessageResponse
+from app.schemas.message import MessageResponse, MessageStatusReplyPreview
 from app.services.storage_service import (
     StorageService,
     StorageServiceError,
@@ -54,5 +56,34 @@ class MessageResponseService:
 
             url_cache[attachment_id] = download_url
             attachment_response.attachment.download_url = download_url
+
+        return response
+    
+    @staticmethod
+    async def add_status_reply_preview(
+        response: MessageResponse,
+        status_reply_data: tuple,
+    ) -> MessageResponse:
+        _, status_update, author = status_reply_data
+
+        download_url = None
+
+        if status_update.media_type in {"image", "video"}:
+            with suppress(StorageServiceError):
+                download_url = (
+                    await StorageService.create_signed_download_url(
+                        bucket=settings.SUPABASE_STORAGE_BUCKET,
+                        storage_key=status_update.storage_key,
+                    )
+                )
+
+        response.status_reply = MessageStatusReplyPreview(
+            status_id=status_update.id,
+            author_id=author.id,
+            author_name=author.display_name or author.username,
+            media_type=status_update.media_type,
+            content=status_update.content,
+            download_url=download_url,
+        )
 
         return response

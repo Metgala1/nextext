@@ -127,7 +127,8 @@ import {
   getStatusFeed,
   createStatus,
   recordStatusView,
-  deleteStatus
+  deleteStatus,
+  replyToStatus
 } from "@/lib/statuses-api";
 
 import { mapStatusToUI } from "@/lib/status-mappers";
@@ -2670,73 +2671,123 @@ const isContactTyping = typingUserIds.length > 0;
 
 
 
-  const handleStatusReply = useCallback(
-  (status: StatusUpdate, message: string) => {
+const handleStatusReply = useCallback(
+  async (status: StatusUpdate, message: string) => {
+    const content = message.trim();
 
-    const recipientConversation = conversations.find(
-      (conversation) =>
-        conversation.type === "direct" &&
-        conversation.name === status.authorName
-    );
+    if (!content) return;
 
-
-
-
-    if (!recipientConversation) {
-      console.warn(
-        `No direct conversation found for ${status.authorName}`
+    try {
+      // 1. Get or create the direct conversation with the status owner.
+      const conversationResponse = await createOrGetDirectConversation(
+        status.authorId,
       );
-      return;
-    }
 
-    const newMessage: Message = {
-      id: crypto.randomUUID(),
-      text: message,
-      sender: "me",
-      senderId: currentUserId,
-      timestamp: new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      status: "sent",
-      replyToStatus: status.id,
-      replyToStatusPreview: {
-        authorName: status.authorName,
-        type: status.type,
-        content: status.content,
-        background: status.background,
-        mediaUrl: status.mediaUrl,
-      },
-    };
+      // 2. Find the status owner among the conversation participants.
+      const participants: ConversationParticipant[] =
+        conversationResponse.participants.map((participant) => {
+          const name =
+            participant.display_name?.trim() || participant.username;
 
-    setConversationMessages((previousMessages) => {
-      const existingMessages =
-        previousMessages[recipientConversation.id]
-      return {
-        ...previousMessages,
-        [recipientConversation.id]: [...existingMessages, newMessage],
+          return {
+            id: participant.id,
+            name,
+            initials: getInitials(name),
+          };
+        });
+
+      const contact = participants.find(
+        (participant) => participant.id === status.authorId,
+      );
+
+      if (!contact) {
+        throw new Error(
+          "The status owner was not found in the direct conversation.",
+        );
+      }
+
+      // 3. Persist the status reply through the backend.
+      const savedMessage = await replyToStatus(status.id, {
+        content,
+      });
+
+      // 4. Convert the real backend message into the frontend format.
+      const newMessage = mapApiMessageToUI(
+        savedMessage,
+        currentUserId,
+      );
+
+      const conversationId = conversationResponse.id;
+
+      // 5. Prepare a conversation for the UI if it isn't loaded yet.
+      const newConversation: Conversation = {
+        id: conversationId,
+        type: "direct",
+        name: contact.name,
+        initials: contact.initials,
+        participants,
+        lastMessage: `You: ${content}`,
+        timestamp: newMessage.timestamp,
+        unread: 0,
+        isOnline: false,
+        lastSeen: null,
       };
-    });
 
-    setConversations((previousConversations) => {
-      const updated = previousConversations.map((conversation) =>
-        conversation.id === recipientConversation.id
+      // 6. Insert the message without duplicating a WebSocket delivery.
+      setConversationMessages((previousMessages) => {
+        const existingMessages = previousMessages[conversationId] ?? [];
+
+        if (
+          existingMessages.some(
+            (existingMessage) => existingMessage.id === newMessage.id,
+          )
+        ) {
+          return previousMessages;
+        }
+
+        return {
+          ...previousMessages,
+          [conversationId]: [...existingMessages, newMessage],
+        };
+      });
+
+      // 7. Add or update the conversation and move it to the top.
+      setConversations((previousConversations) => {
+        const existingConversation = previousConversations.find(
+          (conversation) => conversation.id === conversationId,
+        );
+
+        const updatedConversation = existingConversation
           ? {
-              ...conversation,
-              lastMessage: `You: ${message}`,
+              ...existingConversation,
+              lastMessage: `You: ${content}`,
               timestamp: newMessage.timestamp,
             }
-          : conversation
-      );
+          : newConversation;
 
-      return updated.sort((a, b) => {
-        if (a.id === recipientConversation.id) return -1;
-        if (b.id === recipientConversation.id) return 1;
-        return 0;
+        return [
+          updatedConversation,
+          ...previousConversations.filter(
+            (conversation) => conversation.id !== conversationId,
+          ),
+        ];
       });
-    });
+
+      // 8. Open the conversation.
+      setSelectedConversationId(conversationId);
+      setSelectedDraftContact(null);
+      router.push(`/messages/${conversationId}`);
+    } catch (error) {
+      console.error("Failed to reply to status:", error);
+
+      window.alert(
+        error instanceof Error
+          ? error.message
+          : "Failed to send status reply. Please try again.",
+      );
+    }
   },
-  [conversations]
+  [currentUserId, router],
 );
 
 

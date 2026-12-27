@@ -24,6 +24,15 @@ export type MessageReactionResponse = {
   updated_at: string;
 };
 
+export type MessageStatusReplyPreview = {
+  status_id: string;
+  author_id: string;
+  author_name: string;
+  media_type: "text" | "image" | "video";
+  content: string | null;
+  download_url: string | null;
+};
+
 // Complete message structure returned by the backend.
 export type MessageResponse = {
   id: string;
@@ -41,6 +50,7 @@ export type MessageResponse = {
   read_at: string | null;
   reactions: MessageReactionSummary[];
   attachments: MessageAttachmentResponse[];
+  status_reply: MessageStatusReplyPreview | null;
 };
 
 // A forwarded message response has a smaller response structure.

@@ -14,10 +14,10 @@ import type { StatusBackground } from "@/data/status";
 type CreateTextStatusProps = {
   onBack: () => void;
   onPublish: (
-  content: string,
-  background: StatusBackground,
-  media: File | null
-) => void;
+    content: string,
+    background: StatusBackground,
+    media: File | null
+  ) => Promise<void>;
 };
 
 export default function CreateTextStatus({
@@ -28,6 +28,7 @@ export default function CreateTextStatus({
   const [selectedThemeIndex, setSelectedThemeIndex] = useState(0);
   const [selectedMedia, setSelectedMedia] = useState<File | null>(null);
   const [mediaPreviewUrl, setMediaPreviewUrl] = useState<string | null>(null);
+  const [isPublishing, setIsPublishing] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -48,13 +49,21 @@ export default function CreateTextStatus({
     };
   }, [selectedMedia]);
 
-function handlePublish() {
-  const trimmedContent = content.trim();
+  async function handlePublish() {
+    const trimmedContent = content.trim();
 
-  if (!trimmedContent && !selectedMedia) return;
+    if ((!trimmedContent && !selectedMedia) || isPublishing) {
+      return;
+    }
 
-  onPublish(trimmedContent, selectedTheme, selectedMedia);
-}
+    setIsPublishing(true);
+
+    try {
+      await onPublish(trimmedContent, selectedTheme, selectedMedia);
+    } finally {
+      setIsPublishing(false);
+    }
+  }
 
   function handleMediaSelect(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -73,6 +82,8 @@ function handlePublish() {
   }
 
   function handleRemoveMedia() {
+    if (isPublishing) return;
+
     setSelectedMedia(null);
 
     if (fileInputRef.current) {
@@ -87,8 +98,9 @@ function handlePublish() {
           <button
             type="button"
             onClick={onBack}
+            disabled={isPublishing}
             aria-label="Go back"
-            className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+            className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ArrowLeft size={19} />
           </button>
@@ -106,11 +118,11 @@ function handlePublish() {
         <button
           type="button"
           onClick={handlePublish}
-          disabled={!content.trim() && !selectedMedia}
+          disabled={isPublishing || (!content.trim() && !selectedMedia)}
           className="flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Send size={15} />
-          Publish
+          {isPublishing ? "Publishing..." : "Publish"}
         </button>
       </header>
 
@@ -120,6 +132,7 @@ function handlePublish() {
           type="file"
           accept="image/*,video/*"
           onChange={handleMediaSelect}
+          disabled={isPublishing}
           className="hidden"
         />
 
@@ -140,7 +153,8 @@ function handlePublish() {
               placeholder="Type a status update..."
               aria-label="Status text"
               autoFocus
-              className="w-full resize-none bg-transparent text-center text-2xl font-semibold leading-relaxed outline-none placeholder:opacity-50"
+              disabled={isPublishing}
+              className="w-full resize-none bg-transparent text-center text-2xl font-semibold leading-relaxed outline-none placeholder:opacity-50 disabled:cursor-not-allowed"
               rows={5}
             />
 
@@ -169,8 +183,9 @@ function handlePublish() {
             <button
               type="button"
               onClick={handleRemoveMedia}
+              disabled={isPublishing}
               aria-label="Remove selected media"
-              className="absolute right-3 top-3 flex size-9 items-center justify-center rounded-full bg-black/70 text-white transition hover:bg-black"
+              className="absolute right-3 top-3 flex size-9 items-center justify-center rounded-full bg-black/70 text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-40"
             >
               <X size={18} />
             </button>
@@ -188,7 +203,8 @@ function handlePublish() {
               placeholder="Add a caption..."
               aria-label="Media status caption"
               rows={3}
-              className="w-full resize-none rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none placeholder:text-text-secondary focus:border-accent"
+              disabled={isPublishing}
+              className="w-full resize-none rounded-xl border border-border bg-surface p-3 text-sm text-foreground outline-none placeholder:text-text-secondary focus:border-accent disabled:cursor-not-allowed disabled:opacity-60"
             />
 
             <p className="mt-1 text-right text-xs text-text-secondary">
@@ -201,7 +217,8 @@ function handlePublish() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex w-full items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-surface px-4 py-4 text-sm text-foreground transition hover:border-accent hover:bg-surface-elevated"
+            disabled={isPublishing}
+            className="flex w-full items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-surface px-4 py-4 text-sm text-foreground transition hover:border-accent hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ImagePlus size={20} className="text-accent" />
             {selectedMedia ? "Change photo or video" : "Add a photo or video"}
@@ -220,9 +237,10 @@ function handlePublish() {
                   key={theme.background}
                   type="button"
                   onClick={() => setSelectedThemeIndex(index)}
+                  disabled={isPublishing}
                   aria-label={`Select background ${index + 1}`}
                   aria-pressed={selectedThemeIndex === index}
-                  className={`size-9 rounded-full border-2 transition-transform ${
+                  className={`size-9 rounded-full border-2 transition-transform disabled:cursor-not-allowed disabled:opacity-50 ${
                     selectedThemeIndex === index
                       ? "scale-110 border-foreground"
                       : "border-transparent hover:scale-105"

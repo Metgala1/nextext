@@ -30,6 +30,9 @@ from app.repositories.pinned_message_repository import (
 from app.repositories.starred_message_repository import (
     StarredMessageRepository,
 )
+from app.repositories.status_reply_repository import (
+    StatusReplyRepository,
+)
 from app.repositories.user_block_repository import (
     UserBlockRepository,
 )
@@ -359,7 +362,7 @@ class MessageService:
     
     
    
-  
+
     @staticmethod
     async def get_message_history(
         db: AsyncSession,
@@ -457,19 +460,41 @@ class MessageService:
                 MessageReactionSummary.model_validate(reaction)
             )
 
-        # 10. Build response objects.
-        response_messages = [
-            MessageResponse.model_validate(message).model_copy(
+        # 10. Retrieve status replies for this page.
+        status_replies = (
+            await StatusReplyRepository.get_for_messages(
+                db,
+                message_ids=message_ids,
+            )
+        )
+
+        # 11. Build response objects.
+        response_messages = []
+
+        for message, delivered_at, read_at in messages:
+            response = MessageResponse.model_validate(message)
+
+            response = response.model_copy(
                 update={
                     "delivered_at": delivered_at,
                     "read_at": read_at,
                     "reactions": reactions_by_message[message.id],
                 }
             )
-            for message, delivered_at, read_at in messages
-        ]
 
-        # 11. Generate temporary download URLs for ready attachments.
+            status_reply_data = status_replies.get(message.id)
+
+            if status_reply_data is not None:
+                response = (
+                    await MessageResponseService.add_status_reply_preview(
+                        response,
+                        status_reply_data,
+                    )
+                )
+
+            response_messages.append(response)
+
+        # 12. Generate temporary download URLs for ready attachments.
         # Reuse URLs when the same attachment appears more than once.
         url_cache: dict[uuid.UUID, str] = {}
 
@@ -484,7 +509,7 @@ class MessageService:
                 url_cache=url_cache,
             )
 
-        # 12. Generate the next pagination cursor.
+        # 13. Generate the next pagination cursor.
         next_cursor = None
 
         if has_more and messages:
@@ -503,10 +528,6 @@ class MessageService:
             has_more=has_more,
         )
 
-
-
-
-    
    
     @staticmethod
     async def forward_message(

@@ -1,4 +1,5 @@
 import { apiRequest } from "./api-client";
+import type { MessageResponse } from "./messages-api";
 
 export type StatusAudienceMode =
   | "contacts"
@@ -34,6 +35,19 @@ export type StatusViewerResponse = {
   username: string;
   display_name: string | null;
   viewed_at: string;
+};
+
+export type StatusReplyRequest = {
+  content: string;
+};
+
+export type StatusReplyPreviewResponse = {
+  status_id: string;
+  author_id: string;
+  author_name: string;
+  media_type: "text" | "image" | "video";
+  content: string | null;
+  download_url: string | null;
 };
 
 export function getMyStatuses() {
@@ -73,5 +87,12 @@ export function getStatusViewers(statusId: string) {
 export function deleteStatus(statusId: string) {
   return apiRequest<void>(`/api/v1/statuses/${statusId}`, {
     method: "DELETE",
+  });
+}
+
+export function replyToStatus(statusId: string, request: StatusReplyRequest) {
+  return apiRequest<MessageResponse>(`/api/v1/statuses/${statusId}/replies`, {
+    method: "POST",
+    body: JSON.stringify(request),
   });
 }

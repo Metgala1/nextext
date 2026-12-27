@@ -15,6 +15,7 @@ export function mapApiMessageToUI(
   const isMine = senderId === currentUserId;
 
   const reply = apiMessage.reply_to_message;
+  const statusReply = apiMessage.status_reply;
 
   const messageStatus: MessageStatus = apiMessage.read_at
     ? "read"
@@ -65,6 +66,20 @@ export function mapApiMessageToUI(
           replyToText: reply.deleted_at ? "" : (reply.content ?? ""),
           ...(reply.sender_id ? { replyToSenderId: reply.sender_id } : {}),
           replyToSender: reply.sender_id === currentUserId ? "me" : "them",
+        }
+      : {}),
+
+    ...(statusReply
+      ? {
+          replyToStatus: statusReply.status_id,
+          replyToStatusPreview: {
+            authorName: statusReply.author_name,
+            type: statusReply.media_type,
+            content: statusReply.content ?? "",
+            ...(statusReply.download_url
+              ? { mediaUrl: statusReply.download_url }
+              : {}),
+          },
         }
       : {}),
 

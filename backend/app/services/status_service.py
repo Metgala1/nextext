@@ -5,11 +5,20 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.models.message import Message
+from app.models.status_reply import StatusReply
+from app.models.status_update import StatusUpdate
+from app.models.user import User
 from app.repositories.attachment_repository import AttachmentRepository
 from app.repositories.contact_repository import ContactRepository
+from app.repositories.status_reply_repository import (
+    StatusReplyRepository,
+)
 from app.repositories.status_repository import StatusRepository
 from app.schemas.status_update import StatusUpdateResponse
 from app.schemas.status_view import StatusViewResponse
+from app.services.conversation_service import ConversationService
+from app.services.message_service import MessageService
 from app.services.storage_service import StorageService
 
 
@@ -326,3 +335,79 @@ class StatusService:
             db,
             status_update=status_update,
         )
+        
+    @staticmethod
+    async def reply_to_status(
+        db: AsyncSession,
+        *,
+        status_id: uuid.UUID,
+        sender: User,
+        content: str,
+    ) -> tuple[Message, StatusReply, StatusUpdate, User]:
+
+        # 1. Validate the message content.
+        cleaned_content = content.strip()
+
+        if not cleaned_content:
+            raise ValueError("Reply content cannot be empty.")
+
+        if len(cleaned_content) > 10000:
+            raise ValueError("Reply content cannot exceed 10000 characters.")
+
+        # 2. Retrieve the status if it is visible and still active.
+        now = datetime.now(UTC)
+
+        status_update = await StatusRepository.get_visible_status_by_id(
+            db,
+            status_id=status_id,
+            viewer_id=sender.id,
+            now=now,
+        )
+
+        if status_update is None:
+            raise ValueError("Status not found.")
+
+        # 3. Verify that the sender and status owner are mutual contacts.
+        mutual_contact_ids = set(
+            await ContactRepository.get_mutual_contact_ids(
+                db,
+                sender.id,
+            )
+        )
+
+        if status_update.user_id not in mutual_contact_ids:
+            raise ValueError("Status not found.")
+
+        # 4. Find or create the direct conversation with the status owner.
+        conversation, participants, _ = (
+            await ConversationService.get_or_create_direct(
+                db,
+                sender,
+                status_update.user_id,
+            )
+        )
+
+        # 5. Retrieve the status author's User object.
+        status_author = next(
+            participant
+            for participant in participants
+            if participant.id == status_update.user_id
+        )
+
+        # 6. Send the reply as a normal NexText message.
+        message = await MessageService.send_message(
+            db,
+            conversation_id=conversation.id,
+            sender=sender,
+            content=cleaned_content,
+        )
+
+        # 7. Associate the message with the original status.
+        status_reply = await StatusReplyRepository.create(
+            db,
+            status_id=status_update.id,
+            sender_id=sender.id,
+            message_id=message.id,
+        )
+
+        return message, status_reply, status_update, status_author

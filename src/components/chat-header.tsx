@@ -3,6 +3,7 @@
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Phone, Video, EllipsisVertical } from "lucide-react";
+import type { CallApiRecord } from "@/data/call";
 
 import ConversationMenu from "@/components/conversation-menu";
 import GroupConversationMenu from "@/components/group-conversation-menu";
@@ -33,6 +34,11 @@ type ChatHeaderProps = {
   onDeleteConversation: () => void;
   selectedConversationId: string | null;
   currentUserId: string;
+  ongoingGroupCall: CallApiRecord | null;
+  activeGroupCallId: string | null;
+  isGroupCallJoining: boolean;
+  onJoinGroupCall: () => void;
+  onReturnToGroupCall: () => void;
 };
 
 const actionClass =
@@ -62,6 +68,11 @@ export default function ChatHeader({
   onStartVideoCall,
   onStartVoiceCall,
   onDeleteConversation,
+  ongoingGroupCall,
+  activeGroupCallId,
+  isGroupCallJoining,
+  onJoinGroupCall,
+  onReturnToGroupCall,
 }: ChatHeaderProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -150,6 +161,36 @@ export default function ChatHeader({
           </span>
         </span>
       </button>
+
+      {isGroup && ongoingGroupCall && (
+        <div className="ml-auto flex min-w-0 shrink items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
+          <span className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
+            {ongoingGroupCall.call_type === "video" ? (
+              <Video size={17} />
+            ) : (
+              <Phone size={17} />
+            )}
+            <span className="hidden lg:inline">Call in progress</span>
+          </span>
+
+          <button
+            type="button"
+            disabled={isGroupCallJoining}
+            onClick={
+              activeGroupCallId === ongoingGroupCall.id
+                ? onReturnToGroupCall
+                : onJoinGroupCall
+            }
+            className="shrink-0 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isGroupCallJoining
+              ? "Joining..."
+              : activeGroupCallId === ongoingGroupCall.id
+                ? "Return"
+                : "Join"}
+          </button>
+        </div>
+      )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1">
         <button

@@ -7,15 +7,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
+from app.schemas.message import MessageResponse
+from app.schemas.status_reply import StatusReplyCreate
 from app.schemas.status_update import (
     StatusUpdateCreate,
     StatusUpdateResponse,
 )
 from app.schemas.status_view import StatusViewResponse
+from app.services.conversation_authorization_service import (
+    ConversationAccessError,
+)
+from app.services.conversation_service import (
+    BlockedUserError,
+    ContactRequiredError,
+)
+from app.services.message_response_service import MessageResponseService
+from app.services.message_service import InvalidMessageError
 from app.services.status_service import (
     InvalidStatusAttachmentError,
     InvalidStatusAudienceError,
     StatusService,
+)
+from app.websockets.router import (
+    broadcast_conversation_event,
+    broadcast_inbox_event,
 )
 
 router = APIRouter(
@@ -196,3 +211,120 @@ async def delete_status(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Could not delete status.",
         ) from None
+    
+@router.post(
+    "/{status_id}/replies",
+    response_model=MessageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def reply_to_status(
+    status_id: uuid.UUID,
+    request: StatusReplyCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        # 1. Create a normal message and associate it with the status.
+        message, status_reply, status_update, status_author = (
+            await StatusService.reply_to_status(
+                db,
+                status_id=status_id,
+                sender=current_user,
+                content=request.content,
+            )
+        )
+
+        # 2. Commit the message and status-reply association together.
+        await db.commit()
+
+        # 3. Build the normal message response.
+        response = MessageResponse.model_validate(message)
+
+        # 4. Attach the original status preview.
+        response = await MessageResponseService.add_status_reply_preview(
+            response,
+            (status_reply, status_update, status_author),
+        )
+
+        conversation_id = message.conversation_id
+
+        # 5. Notify participants that a new message was created.
+        try:
+            await broadcast_conversation_event(
+                conversation_id=conversation_id,
+                payload={
+                    "event": "message.created",
+                    "conversation_id": str(conversation_id),
+                    "message": response.model_dump(mode="json"),
+                },
+                exclude_user_id=current_user.id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to broadcast status reply message %s",
+                message.id,
+            )
+
+        # 6. Notify inbox subscribers.
+        try:
+            await broadcast_inbox_event(
+                conversation_id=conversation_id,
+                payload={
+                    "event": "inbox.message.created",
+                    "conversation_id": str(conversation_id),
+                    "message": response.model_dump(mode="json"),
+                },
+                exclude_user_id=current_user.id,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to broadcast inbox update for status reply %s",
+                message.id,
+            )
+
+        return response
+
+    except ValueError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except ConversationAccessError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+
+    except ContactRequiredError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+    except BlockedUserError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(error),
+        ) from error
+
+    except InvalidMessageError as error:
+        await db.rollback()
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        logger.exception("Failed to reply to status.")
+        raise

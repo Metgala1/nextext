@@ -77,3 +77,14 @@ export type CallRecord = {
   endedAt: string | null;
   duration?: number;
 };
+
+export type GroupCallCreateResponse = {
+  call: CallApiRecord;
+  unavailable_user_ids: string[];
+};
+
+export type LiveKitTokenResponse = {
+  url: string;
+  token: string;
+  room_name: string;
+};

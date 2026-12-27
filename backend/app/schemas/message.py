@@ -71,8 +71,17 @@ class MessageResponse(BaseModel):
     read_at: datetime | None = None
     reactions: list[MessageReactionSummary] = Field(default_factory=list)
     attachments: list[MessageAttachmentResponse] = Field(default_factory=list)
+    status_reply: MessageStatusReplyPreview | None = None
 
     model_config = ConfigDict(from_attributes=True)
+    
+class MessageStatusReplyPreview(BaseModel):
+    status_id: uuid.UUID
+    author_id: uuid.UUID
+    author_name: str
+    media_type: Literal["text", "image", "video"]
+    content: str | None
+    download_url: str | None = None
 
 
 
