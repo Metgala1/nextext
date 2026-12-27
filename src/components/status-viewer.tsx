@@ -17,6 +17,7 @@ type StatusViewerProps = {
   onReply: (status: StatusUpdate, message: string) => void;
   onReact: (statusId: string, emoji: string) => void;
   onDeleteStatus: (statusId: string) => Promise<boolean>;
+  onRemoveReaction: (statusId: string) => void;
 };
 
 export default function StatusViewer({
@@ -26,6 +27,7 @@ export default function StatusViewer({
   onReply,
   onReact,
   onDeleteStatus,
+  onRemoveReaction
 }: StatusViewerProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isViewersOpen, setIsViewersOpen] = useState(false);
@@ -178,9 +180,7 @@ export default function StatusViewer({
     return counts;
   }, {});
 
-  const myReaction = currentUpdate.reactions?.find(
-    (reaction) => reaction.userId === CURRENT_USER_ID
-  )?.emoji;
+  const myReaction = currentUpdate.myReaction?.emoji;
 
   const hasReactions = Object.keys(reactionCounts).length > 0;
   const [viewCount, setViewCount] = useState(
@@ -374,7 +374,7 @@ useEffect(() => {
         */}
         <footer className="relative z-30 flex flex-col gap-3 bg-[#111315] px-5 pt-3 pb-5">
           {/* Reaction counts (visible to everyone) */}
-          {hasReactions && (
+          {group.isCurrentUser && hasReactions && (
             <div className="flex flex-wrap justify-center gap-2">
               {Object.entries(reactionCounts).map(([emoji, count]) => (
                 <span
@@ -426,6 +426,16 @@ useEffect(() => {
                   );
                 })}
               </div>
+
+              {myReaction && (
+                <button
+                  type="button"
+                  onClick={() => onRemoveReaction(currentUpdate.id)}
+                  className="mx-auto text-xs text-white/60 transition-colors hover:text-white"
+                >
+                  Remove your reaction
+                </button>
+              )}
 
               <form
                 onSubmit={handleReplySubmit}

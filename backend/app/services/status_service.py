@@ -581,8 +581,8 @@ class StatusService:
         *,
         status_id: uuid.UUID,
         user_id: uuid.UUID,
-    ) -> None:
-        await StatusService.get_reactable_status(
+    ) -> uuid.UUID:
+        status_update = await StatusService.get_reactable_status(
             db,
             status_id=status_id,
             user_id=user_id,
@@ -596,3 +596,5 @@ class StatusService:
 
         if not deleted:
             raise ValueError("Reaction not found.")
+
+        return status_update.user_id

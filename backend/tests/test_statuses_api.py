@@ -1349,6 +1349,58 @@ async def test_user_can_remove_status_reaction(
 
     assert result.scalar_one_or_none() is None
     
+async def test_removing_status_reaction_notifies_status_owner(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    status_id, viewer = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400741",
+        author_username="delete_event_author",
+        viewer_phone="+237699400742",
+        viewer_username="delete_event_viewer",
+    )
+
+    create_response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "🔥"},
+    )
+    assert create_response.status_code == 200
+
+    from sqlalchemy import select
+
+    owner_result = await db_session.execute(
+        select(StatusUpdate.user_id).where(
+            StatusUpdate.id == uuid.UUID(status_id)
+        )
+    )
+    owner_id = owner_result.scalar_one()
+
+    broadcast_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        "app.api.statuses.broadcast_status_event",
+        broadcast_mock,
+    )
+
+    response = await api_client.delete(
+        f"/api/v1/statuses/{status_id}/reaction"
+    )
+
+    assert response.status_code == 204
+
+    broadcast_mock.assert_awaited_once()
+
+    kwargs = broadcast_mock.await_args.kwargs
+
+    assert kwargs["recipient_id"] == owner_id
+    assert kwargs["payload"] == {
+        "event": "status.reaction.deleted",
+        "status_id": status_id,
+        "user_id": viewer["id"],
+    }
+    
 async def test_non_mutual_contact_cannot_react_to_status(api_client):
     await register_and_login(
         api_client,

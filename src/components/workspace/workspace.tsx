@@ -128,7 +128,9 @@ import {
   createStatus,
   recordStatusView,
   deleteStatus,
-  replyToStatus
+  replyToStatus,
+  reactToStatus,
+  removeStatusReaction
 } from "@/lib/statuses-api";
 
 import { mapStatusToUI } from "@/lib/status-mappers";
@@ -1276,43 +1278,86 @@ const getVisibleMyStatuses = useCallback(
 );
 
 const handleStatusReaction = useCallback(
-  (statusId: string, emoji: string) => {
-    setStatusUpdates((previousUpdates) =>
-      previousUpdates.map((status) => {
-        if (status.id !== statusId) {
-          return status;
-        }
+  async (statusId: string, emoji: string) => {
+    const status = statusUpdates.find((item) => item.id === statusId);
 
-        const existingReaction = status.reactions?.find(
-          (reaction) => reaction.userId === currentUserId
-        );
+    if (!status || status.myReaction?.emoji === emoji) {
+      return;
+    }
 
-        // Selecting the same emoji removes the reaction.
-        if (existingReaction?.emoji === emoji) {
+    try {
+      const reaction = await reactToStatus(statusId, emoji);
+
+      const updatedReaction = {
+        userId: reaction.user_id,
+        emoji: reaction.emoji,
+      };
+
+      setStatusUpdates((previousUpdates) =>
+        previousUpdates.map((item) => {
+          if (item.id !== statusId) {
+            return item;
+          }
+
+          const updatedReactions = item.authorId === currentUserId
+            ? [
+                ...(item.reactions ?? []).filter(
+                  (existing) => existing.userId !== reaction.user_id,
+                ),
+                updatedReaction,
+              ]
+            : item.reactions;
+
           return {
-            ...status,
-            reactions: status.reactions?.filter(
-              (reaction) => reaction.userId !== currentUserId
-            ),
+            ...item,
+            myReaction: updatedReaction,
+            reactions: updatedReactions,
           };
-        }
-
-        // Otherwise, add or replace the current user's reaction.
-        const otherReactions = (status.reactions ?? []).filter(
-          (reaction) => reaction.userId !== currentUserId
-        );
-
-        return {
-          ...status,
-          reactions: [
-            ...otherReactions,
-            { userId: currentUserId, emoji },
-          ],
-        };
-      })
-    );
+        }),
+      );
+    } catch (error) {
+      console.error("Failed to react to status:", error);
+      window.alert("Could not update status reaction. Please try again.");
+    }
   },
-  []
+  [currentUserId, statusUpdates],
+);
+
+const handleRemoveStatusReaction = useCallback(
+  async (statusId: string) => {
+    const status = statusUpdates.find((item) => item.id === statusId);
+
+    if (!status?.myReaction) {
+      return;
+    }
+
+    try {
+      await removeStatusReaction(statusId);
+
+      setStatusUpdates((previousUpdates) =>
+        previousUpdates.map((item) => {
+          if (item.id !== statusId) {
+            return item;
+          }
+
+          return {
+            ...item,
+            myReaction: null,
+            reactions:
+              item.authorId === currentUserId
+                ? (item.reactions ?? []).filter(
+                    (reaction) => reaction.userId !== currentUserId,
+                  )
+                : item.reactions,
+          };
+        }),
+      );
+    } catch (error) {
+      console.error("Failed to remove status reaction:", error);
+      window.alert("Could not remove status reaction. Please try again.");
+    }
+  },
+  [currentUserId, statusUpdates],
 );
 
 async function handleUpdateBroadcastRecipients(
@@ -3607,149 +3652,207 @@ useEffect(() => {
 
         break;
       }
-case "group_call.started":
-case "group_call.participant_joined":
-case "group_call.participant_left":
-case "group_call.ended":
-case "group_call.participant_declined": {
-  const conversationId = event.call.conversation_id;
+    case "group_call.started":
+    case "group_call.participant_joined":
+    case "group_call.participant_left":
+    case "group_call.ended":
+    case "group_call.participant_declined": {
+      const conversationId = event.call.conversation_id;
 
-  if (conversationId === selectedConversationIdRef.current) {
-    const requestId = ++groupCallRefreshRequestRef.current;
+      if (conversationId === selectedConversationIdRef.current) {
+        const requestId = ++groupCallRefreshRequestRef.current;
 
-    void getActiveGroupCall(conversationId)
-      .then((call) => {
-        if (
-          requestId === groupCallRefreshRequestRef.current &&
-          selectedConversationIdRef.current === conversationId
-        ) {
-          setOngoingGroupCall(call);
-        }
-      })
-      .catch((error) => {
-        console.error(
-          "Failed to refresh group call after WebSocket event:",
-          error,
-        );
-      });
-  }
+        void getActiveGroupCall(conversationId)
+          .then((call) => {
+            if (
+              requestId === groupCallRefreshRequestRef.current &&
+              selectedConversationIdRef.current === conversationId
+            ) {
+              setOngoingGroupCall(call);
+            }
+          })
+          .catch((error) => {
+            console.error(
+              "Failed to refresh group call after WebSocket event:",
+              error,
+            );
+          });
+      }
 
-  if (
-    event.event === "group_call.ended" &&
-    activeGroupCallRef.current?.id === event.call.id
-  ) {
-    setActiveGroupCall(null);
-    setGroupCallCredentials(null);
-    void refreshCallHistory();
-  }
+      if (
+        event.event === "group_call.ended" &&
+        activeGroupCallRef.current?.id === event.call.id
+      ) {
+        setActiveGroupCall(null);
+        setGroupCallCredentials(null);
+        void refreshCallHistory();
+      }
 
-  break;
-}
-
-case "group_call.invitation_missed": {
-  const conversationId = selectedConversationIdRef.current;
-
-  if (
-    conversationId &&
-    ongoingGroupCallRef.current?.id === event.call_id
-  ) {
-    const requestId = ++groupCallRefreshRequestRef.current;
-
-    void getActiveGroupCall(conversationId)
-      .then((call) => {
-        if (
-          requestId === groupCallRefreshRequestRef.current &&
-          selectedConversationIdRef.current === conversationId
-        ) {
-          setOngoingGroupCall(call);
-        }
-      })
-      .catch((error) => {
-        console.error(
-          "Failed to refresh expired group invitation:",
-          error,
-        );
-      });
-  }
-
-  break;
-}
-      
-  case "call.incoming": {
-  const call = mapCallToUI(event.call, "incoming");
-
-  if (!call) {
-    console.error("Could not map incoming call:", event.call.id);
-    break;
-  }
-
-  setIncomingCall(call);
-  navigateToSection("Calls");
-  break;
-}
-
-  case "call.accepted": {
-    const call = mapCallToUI(event.call, "outgoing");
-
-    if (!call) {
-      console.error("Could not map accepted call:", event.call.id);
       break;
     }
 
-    setActiveCall(call);
-    navigateToSection("Calls");
-    break;
-  }
+    case "group_call.invitation_missed": {
+      const conversationId = selectedConversationIdRef.current;
 
-  case "call.rejected":
-  case "call.cancelled": {
-    const call = mapCallToUI(
-      event.call,
-      event.call.initiator_id === currentUserId
-        ? "outgoing"
-        : "incoming",
-    );
+      if (
+        conversationId &&
+        ongoingGroupCallRef.current?.id === event.call_id
+      ) {
+        const requestId = ++groupCallRefreshRequestRef.current;
 
-    if (call) {
-      void refreshCallHistory();
+        void getActiveGroupCall(conversationId)
+          .then((call) => {
+            if (
+              requestId === groupCallRefreshRequestRef.current &&
+              selectedConversationIdRef.current === conversationId
+            ) {
+              setOngoingGroupCall(call);
+            }
+          })
+          .catch((error) => {
+            console.error(
+              "Failed to refresh expired group invitation:",
+              error,
+            );
+          });
+      }
+
+      break;
+    }
+          
+      case "call.incoming": {
+      const call = mapCallToUI(event.call, "incoming");
+
+      if (!call) {
+        console.error("Could not map incoming call:", event.call.id);
+        break;
+      }
+
+      setIncomingCall(call);
+      navigateToSection("Calls");
+      break;
     }
 
-    setIncomingCall((previous) =>
-      previous?.id === event.call.id ? null : previous,
-    );
+      case "call.accepted": {
+        const call = mapCallToUI(event.call, "outgoing");
 
-    setActiveCall((previous) =>
-      previous?.id === event.call.id ? null : previous,
-    );
+        if (!call) {
+          console.error("Could not map accepted call:", event.call.id);
+          break;
+        }
 
-    break;
-  }
+        setActiveCall(call);
+        navigateToSection("Calls");
+        break;
+      }
 
-  case "call.ended":
-  case "call.missed": {
-    const direction =
-      event.call.initiator_id === currentUserId
-        ? "outgoing"
-        : "incoming";
+      case "call.rejected":
+      case "call.cancelled": {
+        const call = mapCallToUI(
+          event.call,
+          event.call.initiator_id === currentUserId
+            ? "outgoing"
+            : "incoming",
+        );
 
-    const call = mapCallToUI(event.call, direction);
+        if (call) {
+          void refreshCallHistory();
+        }
 
-    if (call) {
-      void refreshCallHistory();
+        setIncomingCall((previous) =>
+          previous?.id === event.call.id ? null : previous,
+        );
+
+        setActiveCall((previous) =>
+          previous?.id === event.call.id ? null : previous,
+        );
+
+        break;
+      }
+
+      case "status.reaction": {
+        setStatusUpdates((previousUpdates) =>
+          previousUpdates.map((status) => {
+            if (status.id !== event.status_id) {
+              return status;
+            }
+
+            const updatedReaction = {
+              userId: event.reaction.user_id,
+              emoji: event.reaction.emoji,
+            };
+
+            // Replace this user's previous reaction, if one exists.
+            const updatedReactions = [
+              ...(status.reactions ?? []).filter(
+                (reaction) =>
+                  reaction.userId !== event.reaction.user_id,
+              ),
+              updatedReaction,
+            ];
+
+            return {
+              ...status,
+              reactions: updatedReactions,
+              myReaction:
+                event.reaction.user_id === currentUserId
+                  ? updatedReaction
+                  : status.myReaction,
+            };
+          }),
+        );
+
+        break;
+      }
+
+      case "status.reaction.deleted": {
+        setStatusUpdates((previousUpdates) =>
+          previousUpdates.map((status) => {
+            if (status.id !== event.status_id) {
+              return status;
+            }
+
+            return {
+              ...status,
+              reactions: (status.reactions ?? []).filter(
+                (reaction) => reaction.userId !== event.user_id,
+              ),
+              myReaction:
+                event.user_id === currentUserId
+                  ? null
+                  : status.myReaction,
+            };
+          }),
+        );
+
+        break;
+      }
+
+      case "call.ended":
+      case "call.missed": {
+        const direction =
+          event.call.initiator_id === currentUserId
+            ? "outgoing"
+            : "incoming";
+
+        const call = mapCallToUI(event.call, direction);
+
+        if (call) {
+          void refreshCallHistory();
+        }
+
+        setIncomingCall((previous) =>
+          previous?.id === event.call.id ? null : previous,
+        );
+
+        setActiveCall((previous) =>
+          previous?.id === event.call.id ? null : previous,
+        );
+
+      break;
     }
-
-    setIncomingCall((previous) =>
-      previous?.id === event.call.id ? null : previous,
-    );
-
-    setActiveCall((previous) =>
-      previous?.id === event.call.id ? null : previous,
-    );
-
-  break;
-}
-    }
-  });
+        }
+      });
 
   return () => {
     unsubscribe();
@@ -4130,6 +4233,7 @@ return (
               group={activeStatusGroup}
               onDeleteStatus={handleDeleteStatus}
               onClose={() => setSelectedStatusGroup(null)}
+              onRemoveReaction={handleRemoveStatusReaction}
             />
           )}
         </div>

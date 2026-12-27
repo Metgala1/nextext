@@ -24,5 +24,17 @@ export function mapStatusToUI(
     createdAt: status.created_at,
     expiresAt: status.expires_at,
     viewedBy: [],
+
+    myReaction: status.my_reaction
+      ? {
+          userId: status.my_reaction.user_id,
+          emoji: status.my_reaction.emoji,
+        }
+      : null,
+
+    reactions: status.reactions.map((reaction) => ({
+      userId: reaction.user_id,
+      emoji: reaction.emoji,
+    })),
   };
 }

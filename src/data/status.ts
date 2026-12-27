@@ -15,6 +15,8 @@ export type StatusUpdate = {
   viewedBy: string[];
 
   reactions?: StatusReaction[];
+  myReaction?: StatusReaction | null;
+
   background?: StatusBackground;
   audience?: StatusPrivacySettings;
 };

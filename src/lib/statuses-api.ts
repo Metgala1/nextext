@@ -18,6 +18,8 @@ export type StatusApiResponse = {
   created_at: string;
   expires_at: string;
   deleted_at: string | null;
+  my_reaction: StatusReactionApiResponse | null;
+  reactions: StatusReactionApiResponse[];
 };
 
 export type CreateStatusRequest = {
@@ -39,6 +41,17 @@ export type StatusViewerResponse = {
 
 export type StatusReplyRequest = {
   content: string;
+};
+
+export type StatusReactionApiResponse = {
+  id: string;
+  status_id: string;
+  user_id: string;
+  emoji: string;
+  username: string | null;
+  display_name: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 export type StatusReplyPreviewResponse = {
@@ -94,5 +107,21 @@ export function replyToStatus(statusId: string, request: StatusReplyRequest) {
   return apiRequest<MessageResponse>(`/api/v1/statuses/${statusId}/replies`, {
     method: "POST",
     body: JSON.stringify(request),
+  });
+}
+
+export function reactToStatus(statusId: string, emoji: string) {
+  return apiRequest<StatusReactionApiResponse>(
+    `/api/v1/statuses/${statusId}/reaction`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ emoji }),
+    },
+  );
+}
+
+export function removeStatusReaction(statusId: string) {
+  return apiRequest<void>(`/api/v1/statuses/${statusId}/reaction`, {
+    method: "DELETE",
   });
 }

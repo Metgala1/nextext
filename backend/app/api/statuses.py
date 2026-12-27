@@ -393,13 +393,23 @@ async def remove_status_reaction(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        await StatusService.remove_status_reaction(
+        status_owner_id = await StatusService.remove_status_reaction(
             db,
             status_id=status_id,
             user_id=current_user.id,
         )
 
         await db.commit()
+
+        await broadcast_status_event(
+            recipient_id=status_owner_id,
+            payload={
+                "event": "status.reaction.deleted",
+                "status_id": str(status_id),
+                "user_id": str(current_user.id),
+            },
+        )
+
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     except ValueError as error:

@@ -1,5 +1,6 @@
 import type { MessageReactionResponse } from "@/lib/messages-api";
 import type { CallApiRecord } from "@/data/call";
+import type { StatusReactionApiResponse } from "@/lib/statuses-api";
 
 export type ConnectionState =
   | "connecting"
@@ -82,6 +83,16 @@ export type WebSocketEvent =
       conversation_id: string;
       message_id: string;
       reactions: MessageReactionResponse[];
+    }
+  | {
+      event: "status.reaction";
+      status_id: string;
+      reaction: StatusReactionApiResponse;
+    }
+  | {
+      event: "status.reaction.deleted";
+      status_id: string;
+      user_id: string;
     }
   | {
       event:
