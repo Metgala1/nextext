@@ -3,7 +3,7 @@
 import AppShell from "@/components/app-shell";
 import NavigationRail from "@/components/navigation-rail";
 import ConversationList from "@/components/conversation-list";
-import { MessageSquareText, Pin, X } from "lucide-react";
+import { MessageSquareText, Pin, X, Video, Phone } from "lucide-react";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/auth-context";
@@ -42,6 +42,7 @@ import {
 } from "@/lib/broadcasts-api";
 
 import { useWebRTCCall } from "@/hooks/use-webrtc-call";
+import { useLiveKitCall } from "@/hooks/use-livekit-call";
 
 import {
   createCall,
@@ -50,6 +51,12 @@ import {
   rejectCall,
   cancelCall,
   endCall,
+  createGroupCall,
+  getActiveGroupCall,
+  joinGroupCall,
+  leaveGroupCall,
+  getGroupCallLiveKitToken,
+  declineGroupCall,
 } from "@/lib/calls-api";
 
 import type {
@@ -57,6 +64,7 @@ import type {
   CallHistoryApiRecord,
   CallType,
   CallRecord,
+  LiveKitTokenResponse,
 } from "@/data/call";
 
 import { uploadAndConfirmAttachment } from "@/lib/attachment-workflow";
@@ -113,7 +121,17 @@ import CallHistoryScreen from "@/components/call-history-screen"
 
 
 import StatusListScreen from "@/components/status-list-screen";
-import { sampleStatusUpdates } from "@/data/status-samples";
+
+import {
+  getMyStatuses,
+  getStatusFeed,
+  createStatus,
+  recordStatusView,
+  deleteStatus
+} from "@/lib/statuses-api";
+
+import { mapStatusToUI } from "@/lib/status-mappers";
+
 import { groupStatusUpdates } from "@/lib/status-utils";
 import CreateTextStatus from "@/components/create-text-status";
 import type {
@@ -160,6 +178,7 @@ import CallDetailsScreen from "@/components/call-details-screen";
 import ContactsScreen from "@/components/contacts-screen";
 import SettingsScreen from "@/components/settings-screen";
 import WorkSpaceLoader from "../loaders/workspace-loader";
+import GroupCallScreen from "@/components/group-call-screen";
 
 
 import {
@@ -258,9 +277,47 @@ const [isCreatingGroup, setIsCreatingGroup] = useState(false);
 
 selectedConversationIdRef.current = selectedConversationId;
 
-  const selectedConversation = conversations.find(
+const selectedConversation = conversations.find(
     (chat) => chat.id === selectedConversationId,
   );
+
+useEffect(() => {
+  if (
+    !selectedConversationId ||
+    selectedConversation?.type !== "group"
+  ) {
+    setOngoingGroupCall(null);
+    return;
+  }
+
+  const conversationId = selectedConversationId;
+  let isCurrent = true;
+
+  setOngoingGroupCall(null);
+
+  async function loadOngoingGroupCall() {
+    try {
+      const call = await getActiveGroupCall(conversationId);
+
+      if (isCurrent) {
+        setOngoingGroupCall(call);
+      }
+    } catch (error) {
+      if (isCurrent) {
+        console.error("Failed to load ongoing group call:", error);
+        setOngoingGroupCall(null);
+      }
+    }
+  }
+
+  void loadOngoingGroupCall();
+
+  return () => {
+    isCurrent = false;
+  };
+}, [selectedConversationId, selectedConversation?.type]);
+
+
 
   const selectedDraftName = selectedDraftContact
   ? selectedDraftContact.display_name?.trim() ||
@@ -572,7 +629,7 @@ async function handleDeleteBroadcast() {
   const [isEditBroadcastRecipientsOpen, setIsEditBroadcastRecipientsOpen] =
     useState(false);
 const [statusUpdates, setStatusUpdates] =
-  useState<StatusUpdate[]>(sampleStatusUpdates);
+  useState<StatusUpdate[]>([]);
 
 const [isCreatingTextStatus, setIsCreatingTextStatus] =
   useState(false);
@@ -612,6 +669,29 @@ const [callHistory, setCallHistory] = useState<CallRecord[]>([]);
 const [callHistoryTotal, setCallHistoryTotal] = useState(0);
 const [callHistoryOffset, setCallHistoryOffset] = useState(0);
 const [isCallHistoryLoading, setIsCallHistoryLoading] = useState(false);
+
+
+// Group-call backend state.
+const [activeGroupCall, setActiveGroupCall] =
+  useState<CallApiRecord | null>(null);
+const [ongoingGroupCall, setOngoingGroupCall] =
+  useState<CallApiRecord | null>(null);
+const [groupCallCredentials, setGroupCallCredentials] =
+  useState<LiveKitTokenResponse | null>(null);
+const [unavailableGroupCallUserIds, setUnavailableGroupCallUserIds] =
+  useState<string[]>([]);
+const [isGroupCallStarting, setIsGroupCallStarting] = useState(false);
+const ongoingGroupCallRef = useRef<CallApiRecord | null>(null);
+const activeGroupCallRef = useRef<CallApiRecord | null>(null);
+const groupCallRefreshRequestRef = useRef(0);
+
+useEffect(() => {
+  ongoingGroupCallRef.current = ongoingGroupCall;
+}, [ongoingGroupCall]);
+
+useEffect(() => {
+  activeGroupCallRef.current = activeGroupCall;
+}, [activeGroupCall]);
 
 const [incomingCall, setIncomingCall] = useState<CallRecord | null>(null);
 const [selectedCallDetails, setSelectedCallDetails] =
@@ -699,6 +779,20 @@ useEffect(() => {
   toggleMute,
   toggleCamera,
 } = useWebRTCCall({ call: activeCall });
+
+const {
+  participants: groupCallParticipants,
+  connectionState: groupCallConnectionState,
+  mediaError: groupCallMediaError,
+  isMuted: isGroupCallMuted,
+  isCameraEnabled: isGroupCallCameraEnabled,
+  toggleMute: toggleGroupCallMute,
+  toggleCamera: toggleGroupCallCamera,
+} = useLiveKitCall({
+  callId: activeGroupCall?.id ?? null,
+  callType: activeGroupCall?.call_type ?? "audio",
+  credentials: groupCallCredentials,
+});
 
 const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -848,7 +942,10 @@ async function startCall(
 }
 
 function handleStartVoiceCall() {
-  if (!selectedConversation || selectedConversation.type !== "direct") {
+  if (!selectedConversation) return;
+
+  if (selectedConversation.type === "group") {
+    void startGroupCall(selectedConversation.id, "audio");
     return;
   }
 
@@ -856,7 +953,10 @@ function handleStartVoiceCall() {
 }
 
 function handleStartVideoCall() {
-  if (!selectedConversation || selectedConversation.type !== "direct") {
+  if (!selectedConversation) return;
+
+  if (selectedConversation.type === "group") {
+    void startGroupCall(selectedConversation.id, "video");
     return;
   }
 
@@ -909,73 +1009,249 @@ async function handleEndCall(_duration: number) {
   }
 }
 
+async function activateGroupCall(call: CallApiRecord) {
+  try {
+    const credentials = await getGroupCallLiveKitToken(call.id);
+
+    setActiveGroupCall(call);
+    setGroupCallCredentials(credentials);
+    navigateToSection("Calls");
+  } catch (error) {
+    console.error("Failed to obtain group-call credentials:", error);
+
+    // The backend has already joined this participant.
+    // Release that membership if LiveKit credentials cannot be obtained.
+    try {
+      await leaveGroupCall(call.id);
+    } catch (leaveError) {
+      console.error("Failed to leave group call after token error:", leaveError);
+    }
+
+    setActiveGroupCall(null);
+    setGroupCallCredentials(null);
+  }
+}
+
+async function startGroupCall(
+  conversationId: string,
+  callType: CallType,
+) {
+  if (isGroupCallStarting) return;
+
+  setIsGroupCallStarting(true);
+
+  try {
+    const response = await createGroupCall({
+      conversationId,
+      callType,
+    });
+
+    setUnavailableGroupCallUserIds(response.unavailable_user_ids);
+
+    // The creator is already joined by the backend.
+    await activateGroupCall(response.call);
+  } catch (error) {
+    console.error("Failed to start group call:", error);
+  } finally {
+    setIsGroupCallStarting(false);
+  }
+}
+
+async function handleJoinGroupCall(call: CallApiRecord) {
+  try {
+    const joinedCall = await joinGroupCall(call.id);
+
+    await activateGroupCall(joinedCall);
+  } catch (error) {
+    console.error("Failed to join group call:", error);
+  }
+}
+
+async function handleLeaveGroupCall() {
+  if (!activeGroupCall) return;
+
+  try {
+    await leaveGroupCall(activeGroupCall.id);
+
+    setActiveGroupCall(null);
+    setGroupCallCredentials(null);
+    setUnavailableGroupCallUserIds([]);
+
+    await refreshCallHistory();
+  } catch (error) {
+    console.error("Failed to leave group call:", error);
+  }
+}
+
 
 const handlePublishTextStatus = useCallback(
-  (
+  async (
     content: string,
     background: StatusBackground,
     media: File | null
   ) => {
-    const now = Date.now();
-
-    const mediaUrl = media ? URL.createObjectURL(media) : undefined;
-
-    const newStatus: StatusUpdate = {
-      id: crypto.randomUUID(),
-      authorId: currentUserId,
-      authorName: currentUser.name,
-      authorInitials: currentUser.initials,
-      type: media
+    try {
+      const mediaType = media
         ? media.type.startsWith("video/")
           ? "video"
           : "image"
-        : "text",
-      content,
-      ...(mediaUrl ? { mediaUrl } : {}),
-      createdAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
-      viewedBy: [],
-      ...(!media ? { background } : {}),
-      audience: {
-        ...statusPrivacy,
-        excludedContactIds: [...statusPrivacy.excludedContactIds],
-        allowedContactIds: [...statusPrivacy.allowedContactIds],
-      },
-    };
+        : "text";
 
-    setStatusUpdates((previous) => [...previous, newStatus]);
-    setIsCreatingTextStatus(false);
+      // Translate frontend privacy settings into backend values.
+      const audienceMode =
+        statusPrivacy.mode === "my-contacts"
+          ? "contacts"
+          : statusPrivacy.mode === "my-contacts-except"
+            ? "contacts_except"
+            : "only_share_with";
+
+      const audienceUserIds =
+        statusPrivacy.mode === "my-contacts-except"
+          ? statusPrivacy.excludedContactIds
+          : statusPrivacy.mode === "only-share-with"
+            ? statusPrivacy.allowedContactIds
+            : [];
+
+      // Upload and confirm media before publishing the status.
+      let attachmentId: string | null = null;
+
+      if (media) {
+        const attachment = await uploadAndConfirmAttachment(media);
+        attachmentId = attachment.id;
+      }
+
+      const publishedStatus = await createStatus({
+        media_type: mediaType,
+        content: content.trim() || null,
+        attachment_id: attachmentId,
+        audience_mode: audienceMode,
+        audience_user_ids: audienceUserIds,
+      });
+
+      // Convert the API response into the frontend status model.
+      const newStatus = mapStatusToUI(publishedStatus, {
+        id: currentUserId,
+        name: currentUser.name,
+        initials: currentUser.initials,
+      });
+
+      // Preserve the selected background for this local session.
+      if (!media) {
+        newStatus.background = background;
+      }
+
+      setStatusUpdates((previous) => [
+        ...previous.filter((status) => status.id !== newStatus.id),
+        newStatus,
+      ]);
+
+      setIsCreatingTextStatus(false);
+    } catch (error) {
+      console.error("Failed to publish status:", error);
+
+      window.alert(
+        error instanceof Error
+          ? error.message
+          : "Failed to publish status. Please try again."
+      );
+    }
   },
-  [statusPrivacy]
+  [
+    statusPrivacy,
+    currentUserId,
+    currentUser.name,
+    currentUser.initials,
+  ]
 );
 
-const handleViewStatus = useCallback((statusId: string) => {
-  setStatusUpdates((previous) => {
-    const status = previous.find(
+const handleDeleteStatus = useCallback(
+  async (statusId: string): Promise<boolean> => {
+    const status = statusUpdates.find(
+      (item) => item.id === statusId
+    );
+
+    if (!status || status.authorId !== currentUserId) {
+      return false;
+    }
+
+    const confirmed = window.confirm(
+      "Delete this status? Your contacts will no longer be able to see it."
+    );
+
+    if (!confirmed) return false;
+
+    try {
+      await deleteStatus(statusId);
+
+      setStatusUpdates((previous) =>
+        previous.filter((item) => item.id !== statusId)
+      );
+
+      return true;
+    } catch (error) {
+      console.error("Failed to delete status:", error);
+
+      window.alert(
+        error instanceof Error
+          ? error.message
+          : "Failed to delete status. Please try again."
+      );
+
+      return false;
+    }
+  },
+  [statusUpdates, currentUserId]
+);
+
+const viewedStatusRequests = useRef(new Set<string>());
+
+const handleViewStatus = useCallback(
+  async (statusId: string) => {
+    const status = statusUpdates.find(
       (update) => update.id === statusId
     );
 
-    // Nothing to update if it doesn't exist or was already viewed.
     if (
+      !currentUserId ||
       !status ||
-      status.viewedBy.includes(currentUserId)
+      status.authorId === currentUserId ||
+      status.viewedBy.includes(currentUserId) ||
+      viewedStatusRequests.current.has(statusId)
     ) {
-      return previous;
+      return;
     }
 
-    return previous.map((update) =>
-      update.id === statusId
-        ? {
-            ...update,
-            viewedBy: [
-              ...update.viewedBy,
-              currentUserId,
-            ],
-          }
-        : update
-    );
-  });
-}, []);
+    // Prevent duplicate requests while this view is being recorded.
+    viewedStatusRequests.current.add(statusId);
+
+    try {
+      await recordStatusView(statusId);
+
+      // Update the UI only after the backend confirms the view.
+      setStatusUpdates((previous) =>
+        previous.map((update) =>
+          update.id === statusId
+            ? {
+                ...update,
+                viewedBy: [
+                  ...new Set([
+                    ...update.viewedBy,
+                    currentUserId,
+                  ]),
+                ],
+              }
+            : update
+        )
+      );
+    } catch (error) {
+      // Allow a future attempt if the request failed.
+      viewedStatusRequests.current.delete(statusId);
+
+      console.error("Failed to record status view:", error);
+    }
+  },
+  [statusUpdates, currentUserId]
+);
 
 const getVisibleMyStatuses = useCallback(
   (viewerId: string) => {
@@ -2585,6 +2861,84 @@ useEffect(() => {
 }, [isAuthenticated]);
 
 useEffect(() => {
+  if (!isAuthenticated || !currentUserId) {
+    setStatusUpdates([]);
+    return;
+  }
+
+  let isMounted = true;
+
+  async function loadStatuses() {
+    try {
+      const [myStatuses, contactStatuses] = await Promise.all([
+        getMyStatuses(),
+        getStatusFeed(),
+      ]);
+
+      if (!isMounted) return;
+
+      const contactMap = new Map(
+        availableContacts.map((contact) => {
+          const name =
+            contact.display_name?.trim() || contact.username;
+
+          return [
+            contact.contact_user_id,
+            {
+              id: contact.contact_user_id,
+              name,
+              initials: getInitials(name),
+            },
+          ] as const;
+        }),
+      );
+
+      const mappedStatuses = [
+        ...myStatuses.map((status) =>
+          mapStatusToUI(status, {
+            id: currentUserId,
+            name: currentUser.name,
+            initials: currentUser.initials,
+          }),
+        ),
+
+        ...contactStatuses.map((status) => {
+          const author = contactMap.get(status.user_id);
+
+          return mapStatusToUI(status, {
+            id: status.user_id,
+            name: author?.name ?? "Contact",
+            initials: author?.initials ?? "C",
+          });
+        }),
+      ];
+
+      const uniqueStatuses = Array.from(
+        new Map(
+          mappedStatuses.map((status) => [status.id, status]),
+        ).values(),
+      );
+
+      setStatusUpdates(uniqueStatuses);
+    } catch (error) {
+      console.error("Failed to load statuses:", error);
+    }
+  }
+
+  void loadStatuses();
+
+  return () => {
+    isMounted = false;
+  };
+}, [
+  isAuthenticated,
+  currentUserId,
+  currentUser.name,
+  currentUser.initials,
+  availableContacts,
+]);
+
+useEffect(() => {
   if (!isAuthenticated) {
     setBroadcastLists([]);
     setIsBroadcastsLoading(false);
@@ -3202,7 +3556,74 @@ useEffect(() => {
 
         break;
       }
+case "group_call.started":
+case "group_call.participant_joined":
+case "group_call.participant_left":
+case "group_call.ended":
+case "group_call.participant_declined": {
+  const conversationId = event.call.conversation_id;
 
+  if (conversationId === selectedConversationIdRef.current) {
+    const requestId = ++groupCallRefreshRequestRef.current;
+
+    void getActiveGroupCall(conversationId)
+      .then((call) => {
+        if (
+          requestId === groupCallRefreshRequestRef.current &&
+          selectedConversationIdRef.current === conversationId
+        ) {
+          setOngoingGroupCall(call);
+        }
+      })
+      .catch((error) => {
+        console.error(
+          "Failed to refresh group call after WebSocket event:",
+          error,
+        );
+      });
+  }
+
+  if (
+    event.event === "group_call.ended" &&
+    activeGroupCallRef.current?.id === event.call.id
+  ) {
+    setActiveGroupCall(null);
+    setGroupCallCredentials(null);
+    void refreshCallHistory();
+  }
+
+  break;
+}
+
+case "group_call.invitation_missed": {
+  const conversationId = selectedConversationIdRef.current;
+
+  if (
+    conversationId &&
+    ongoingGroupCallRef.current?.id === event.call_id
+  ) {
+    const requestId = ++groupCallRefreshRequestRef.current;
+
+    void getActiveGroupCall(conversationId)
+      .then((call) => {
+        if (
+          requestId === groupCallRefreshRequestRef.current &&
+          selectedConversationIdRef.current === conversationId
+        ) {
+          setOngoingGroupCall(call);
+        }
+      })
+      .catch((error) => {
+        console.error(
+          "Failed to refresh expired group invitation:",
+          error,
+        );
+      });
+  }
+
+  break;
+}
+      
   case "call.incoming": {
   const call = mapCallToUI(event.call, "incoming");
 
@@ -3575,55 +3996,65 @@ return (
           )}
         </div>
       ) : activeNavigationItem === "Calls" ? (
-        <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
-          {incomingCall ? (
-            <IncomingCallScreen
-              call={incomingCall}
-              onAccept={handleAcceptIncomingCall}
-              onDecline={handleDeclineIncomingCall}
-            />
-          ) : activeCall ? (
-            <ActiveCallScreen
-            call={activeCall}
-            onEnd={handleEndCall}
-            localStream={localStream}
-            remoteStream={remoteStream}
-            mediaError={mediaError}
-            isMuted={isMuted}
-            isCameraEnabled={isCameraEnabled}
-            onToggleMute={toggleMute}
-            onToggleCamera={toggleCamera}
-          />
-          ) : selectedCallDetails ? (
-            <CallDetailsScreen
-              call={selectedCallDetails}
-              onClose={() => setSelectedCallDetails(null)}
-              onCall={(call) => {
-                setSelectedCallDetails(null);
-                void startCall(call.conversationId, call.type);
-              }}
-              onViewConversation={(conversationId) => {
-                setSelectedCallDetails(null);
-                handleSelectConversation(conversationId);
-                navigateToSection("Messages");
-              }}
-            />
-          ) : (
-            <>
-             <CallHistoryScreen
-              calls={callHistory}
-              isLoading={isCallHistoryLoading}
-              hasMore={callHistory.length < callHistoryTotal}
-              onLoadMore={() => void loadMoreCallHistory()}
-              onViewDetails={setSelectedCallDetails}
-              onCall={(call) => {
-                void startCall(call.conversationId, call.type);
-              }}
-            />
-            </>
-          )}
-        </div>
-      ) : activeNavigationItem === "Status" ? (
+            <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
+              {incomingCall ? (
+                <IncomingCallScreen
+                  call={incomingCall}
+                  onAccept={handleAcceptIncomingCall}
+                  onDecline={handleDeclineIncomingCall}
+                />
+              ) : activeGroupCall ? (
+                <GroupCallScreen
+                  call={activeGroupCall}
+                  participants={groupCallParticipants}
+                  connectionState={groupCallConnectionState}
+                  mediaError={groupCallMediaError}
+                  isMuted={isGroupCallMuted}
+                  isCameraEnabled={isGroupCallCameraEnabled}
+                  onToggleMute={() => void toggleGroupCallMute()}
+                  onToggleCamera={() => void toggleGroupCallCamera()}
+                  onLeave={() => void handleLeaveGroupCall()}
+                />
+              ) : activeCall ? (
+                <ActiveCallScreen
+                  call={activeCall}
+                  onEnd={handleEndCall}
+                  localStream={localStream}
+                  remoteStream={remoteStream}
+                  mediaError={mediaError}
+                  isMuted={isMuted}
+                  isCameraEnabled={isCameraEnabled}
+                  onToggleMute={toggleMute}
+                  onToggleCamera={toggleCamera}
+                />
+              ) : selectedCallDetails ? (
+                <CallDetailsScreen
+                  call={selectedCallDetails}
+                  onClose={() => setSelectedCallDetails(null)}
+                  onCall={(call) => {
+                    setSelectedCallDetails(null);
+                    void startCall(call.conversationId, call.type);
+                  }}
+                  onViewConversation={(conversationId) => {
+                    setSelectedCallDetails(null);
+                    handleSelectConversation(conversationId);
+                    navigateToSection("Messages");
+                  }}
+                />
+              ) : (
+                <CallHistoryScreen
+                  calls={callHistory}
+                  isLoading={isCallHistoryLoading}
+                  hasMore={callHistory.length < callHistoryTotal}
+                  onLoadMore={() => void loadMoreCallHistory()}
+                  onViewDetails={setSelectedCallDetails}
+                  onCall={(call) => {
+                    void startCall(call.conversationId, call.type);
+                  }}
+                />
+              )}
+            </div>
+          ) : activeNavigationItem === "Status" ? (
         <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
           {isCreatingTextStatus ? (
             <CreateTextStatus
@@ -3646,6 +4077,7 @@ return (
               onReply={handleStatusReply}
               onViewStatus={handleViewStatus}
               group={activeStatusGroup}
+              onDeleteStatus={handleDeleteStatus}
               onClose={() => setSelectedStatusGroup(null)}
             />
           )}
@@ -3741,6 +4173,15 @@ return (
                   onDeleteConversation={requestDeleteConversation}
                   selectedConversationId={selectedConversationId}
                   currentUserId={currentUserId}
+                  ongoingGroupCall={ongoingGroupCall}
+                  activeGroupCallId={activeGroupCall?.id ?? null}
+                  isGroupCallJoining={isGroupCallStarting}
+                  onJoinGroupCall={() => {
+                    if (ongoingGroupCall) {
+                      void handleJoinGroupCall(ongoingGroupCall);
+                    }
+                  }}
+                  onReturnToGroupCall={() => navigateToSection("Calls")}
                 />
 
                 {selectedConversation.isMuted && (

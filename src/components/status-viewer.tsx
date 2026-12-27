@@ -5,6 +5,7 @@ import type { UserStatusGroup, StatusUpdate } from "@/data/status";
 import { X, MoreHorizontal, Eye, Send } from "lucide-react";
 import StatusViewersPanel from "@/components/status-viewers-panel";
 import { CURRENT_USER_ID } from "@/data/users";
+import { getStatusViewers } from "@/lib/statuses-api";
 
 const STATUS_DURATION = 5000;
 const STATUS_REACTIONS = ["❤️", "😂", "😮", "😢", "🙏", "🔥"];
@@ -15,6 +16,7 @@ type StatusViewerProps = {
   onViewStatus: (statusId: string) => void;
   onReply: (status: StatusUpdate, message: string) => void;
   onReact: (statusId: string, emoji: string) => void;
+  onDeleteStatus: (statusId: string) => Promise<boolean>;
 };
 
 export default function StatusViewer({
@@ -23,11 +25,15 @@ export default function StatusViewer({
   onViewStatus,
   onReply,
   onReact,
+  onDeleteStatus,
 }: StatusViewerProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isViewersOpen, setIsViewersOpen] = useState(false);
   const [progress, setProgress] = useState(0);
   const [replyText, setReplyText] = useState("");
+
+  const [isOptionsOpen, setIsOptionsOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Keeps track of how much of the current status has played,
   // so the timer can pause and resume without restarting.
@@ -62,6 +68,27 @@ export default function StatusViewer({
     onReply(currentUpdate, message);
     setReplyText("");
   }
+
+  async function handleDeleteCurrentStatus() {
+  if (!currentUpdate || isDeleting) return;
+
+  setIsDeleting(true);
+
+  try {
+    const deleted = await onDeleteStatus(currentUpdate.id);
+
+    setIsOptionsOpen(false);
+
+    if (!deleted) return;
+
+    // If deleting the last status, move to the previous one.
+    if (currentIndex === group.updates.length - 1) {
+      setCurrentIndex((previous) => Math.max(0, previous - 1));
+    }
+  } finally {
+    setIsDeleting(false);
+  }
+}
 
   // Reset progress (and any half-typed reply) whenever the status changes.
   // Declared before the timer effect so it runs first.
@@ -156,6 +183,35 @@ export default function StatusViewer({
   )?.emoji;
 
   const hasReactions = Object.keys(reactionCounts).length > 0;
+  const [viewCount, setViewCount] = useState(
+  currentUpdate?.viewedBy.length ?? 0
+);
+
+useEffect(() => {
+  if (!currentUpdate || !group.isCurrentUser) {
+    return;
+  }
+
+  let isMounted = true;
+
+  async function loadViewCount() {
+    try {
+      const viewers = await getStatusViewers(currentUpdate.id);
+
+      if (isMounted) {
+        setViewCount(viewers.length);
+      }
+    } catch (error) {
+      console.error("Failed to load status view count:", error);
+    }
+  }
+
+  void loadViewCount();
+
+  return () => {
+    isMounted = false;
+  };
+}, [currentUpdate?.id, group.isCurrentUser]);
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black">
@@ -203,13 +259,32 @@ export default function StatusViewer({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              aria-label="More status options"
-              className="rounded-lg p-2 text-white/80 transition-colors hover:bg-white/10"
-            >
-              <MoreHorizontal size={21} />
-            </button>
+           {group.isCurrentUser && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsOptionsOpen((previous) => !previous)}
+                  aria-label="More status options"
+                  aria-expanded={isOptionsOpen}
+                  className="rounded-lg p-2 text-white/80 transition-colors hover:bg-white/10"
+                >
+                  <MoreHorizontal size={21} />
+                </button>
+
+                {isOptionsOpen && (
+                  <div className="absolute right-0 top-full z-50 mt-2 w-44 rounded-lg border border-white/10 bg-[#202326] p-1 shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteCurrentStatus()}
+                      disabled={isDeleting}
+                      className="w-full rounded-md px-3 py-2 text-left text-sm text-red-300 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isDeleting ? "Deleting..." : "Delete status"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
               type="button"
@@ -324,7 +399,7 @@ export default function StatusViewer({
               className="mx-auto flex items-center gap-2 rounded-lg bg-white/10 px-4 py-2 text-sm text-white transition-colors hover:bg-white/20"
             >
               <Eye size={16} />
-              {currentUpdate.viewedBy.length} views
+              {viewCount} {viewCount === 1 ? "view" : "views"}
             </button>
           ) : (
             // Someone else's status: react and reply
