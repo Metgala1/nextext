@@ -1053,3 +1053,175 @@ def test_media_status_rejects_caption_over_700_characters():
             attachment_id=uuid.uuid4(),
             content="a" * 701,
         )
+
+async def test_owner_can_delete_own_status(api_client):
+    await register_and_login(
+        api_client,
+        "+237699400620",
+        "delete_status_owner",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "This status will be deleted.",
+            "audience_mode": "contacts",
+        },
+    )
+
+    assert create_response.status_code == 201
+
+    status_id = create_response.json()["id"]
+
+    delete_response = await api_client.delete(
+        f"/api/v1/statuses/{status_id}"
+    )
+
+    assert delete_response.status_code == 204
+    assert delete_response.content == b""
+
+
+async def test_deleted_status_disappears_from_my_statuses(api_client):
+    await register_and_login(
+        api_client,
+        "+237699400621",
+        "delete_status_disappear",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "This should disappear.",
+            "audience_mode": "contacts",
+        },
+    )
+
+    assert create_response.status_code == 201
+
+    status_id = create_response.json()["id"]
+
+    delete_response = await api_client.delete(
+        f"/api/v1/statuses/{status_id}"
+    )
+
+    assert delete_response.status_code == 204
+
+    mine_response = await api_client.get("/api/v1/statuses/mine")
+
+    assert mine_response.status_code == 200
+    assert all(
+        status["id"] != status_id
+        for status in mine_response.json()
+    )
+
+
+async def test_non_owner_cannot_delete_another_users_status(api_client):
+    await register_and_login(
+        api_client,
+        "+237699400622",
+        "delete_status_author",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "Only my owner can delete this.",
+            "audience_mode": "contacts",
+        },
+    )
+
+    assert create_response.status_code == 201
+
+    status_id = create_response.json()["id"]
+
+    await register_and_login(
+        api_client,
+        "+237699400623",
+        "delete_status_other_user",
+    )
+
+    delete_response = await api_client.delete(
+        f"/api/v1/statuses/{status_id}"
+    )
+
+    assert delete_response.status_code == 404
+
+
+async def test_repeated_status_deletion_returns_404(api_client):
+    await register_and_login(
+        api_client,
+        "+237699400624",
+        "delete_status_repeat",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "Delete me only once.",
+            "audience_mode": "contacts",
+        },
+    )
+
+    assert create_response.status_code == 201
+
+    status_id = create_response.json()["id"]
+
+    first_delete = await api_client.delete(
+        f"/api/v1/statuses/{status_id}"
+    )
+
+    second_delete = await api_client.delete(
+        f"/api/v1/statuses/{status_id}"
+    )
+
+    assert first_delete.status_code == 204
+    assert second_delete.status_code == 404
+
+
+async def test_expired_status_cannot_be_deleted(
+    api_client,
+    db_session,
+):
+    await register_and_login(
+        api_client,
+        "+237699400625",
+        "delete_status_expired",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "This status has expired.",
+            "audience_mode": "contacts",
+        },
+    )
+
+    assert create_response.status_code == 201
+
+    status_id = create_response.json()["id"]
+
+    status_update = await db_session.scalar(
+        select(StatusUpdate).where(
+            StatusUpdate.id == uuid.UUID(status_id)
+        )
+    )
+
+    assert status_update is not None
+
+    now = datetime.now(UTC)
+
+    status_update.created_at = now - timedelta(hours=25)
+    status_update.expires_at = now - timedelta(hours=1)
+
+    await db_session.flush()
+
+    delete_response = await api_client.delete(
+        f"/api/v1/statuses/{status_id}"
+    )
+
+    assert delete_response.status_code == 404

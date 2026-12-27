@@ -302,3 +302,27 @@ class StatusService:
             )
             for status_view, viewer in views
         ]
+    
+    @staticmethod
+    async def delete_status(
+        db: AsyncSession,
+        *,
+        status_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> None:
+        """Soft-delete an active status owned by the user."""
+
+        status_update = await StatusRepository.get_own_active_by_id(
+            db,
+            status_id=status_id,
+            user_id=user_id,
+            now=datetime.now(UTC),
+        )
+
+        if status_update is None:
+            raise ValueError("Status not found.")
+
+        await StatusRepository.soft_delete(
+            db,
+            status_update=status_update,
+        )

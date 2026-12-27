@@ -1,6 +1,6 @@
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -196,4 +196,18 @@ class StatusRepository:
         )
 
         return result.scalar_one_or_none()
+    
+    @staticmethod
+    async def soft_delete(
+        db: AsyncSession,
+        *,
+        status_update: StatusUpdate,
+    ) -> StatusUpdate:
+        """Mark a status as deleted without deleting its media."""
+
+        status_update.deleted_at = datetime.now(UTC)
+
+        await db.flush()
+
+        return status_update
 
