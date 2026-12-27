@@ -16,6 +16,7 @@ from app.models.pinned_message import PinnedMessage
 from app.models.session import Session
 from app.models.starred_message import StarredMessage
 from app.models.status_audience import StatusAudience
+from app.models.status_reaction import StatusReaction
 from app.models.status_reply import StatusReply
 from app.models.status_update import StatusUpdate
 from app.models.status_view import StatusView
@@ -41,6 +42,7 @@ __all__ = [
     "Session",
     "StarredMessage",
     "StatusAudience",
+    "StatusReaction",
     "StatusReply",
     "StatusUpdate",
     "StatusView",

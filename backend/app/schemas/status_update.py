@@ -10,6 +10,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.schemas.status_reaction import StatusReactionResponse
+
 
 class StatusUpdateCreate(BaseModel):
     media_type: Literal["text", "image", "video"]
@@ -84,5 +86,10 @@ class StatusUpdateResponse(BaseModel):
     created_at: datetime
     expires_at: datetime
     deleted_at: datetime | None
+    
+    my_reaction: StatusReactionResponse | None = None
+    reactions: list[StatusReactionResponse] = Field(
+        default_factory=list,
+    )
 
     model_config = ConfigDict(from_attributes=True)

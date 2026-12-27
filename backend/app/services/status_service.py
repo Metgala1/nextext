@@ -11,10 +11,14 @@ from app.models.status_update import StatusUpdate
 from app.models.user import User
 from app.repositories.attachment_repository import AttachmentRepository
 from app.repositories.contact_repository import ContactRepository
+from app.repositories.status_reaction_repository import (
+    StatusReactionRepository,
+)
 from app.repositories.status_reply_repository import (
     StatusReplyRepository,
 )
 from app.repositories.status_repository import StatusRepository
+from app.schemas.status_reaction import StatusReactionResponse
 from app.schemas.status_update import StatusUpdateResponse
 from app.schemas.status_view import StatusViewResponse
 from app.services.conversation_service import ConversationService
@@ -169,11 +173,40 @@ class StatusService:
             now=now,
         )
 
+        status_ids = [
+            status_update.id
+            for status_update in statuses
+        ]
+
+        reaction_rows = (
+            await StatusReactionRepository.get_reactions_for_statuses(
+                db,
+                status_ids=status_ids,
+            )
+        )
+
+        reactions_by_status: dict[
+            uuid.UUID,
+            list[tuple],
+        ] = {}
+
+        for reaction, reactor in reaction_rows:
+            reactions_by_status.setdefault(
+                reaction.status_id,
+                [],
+            ).append((reaction, reactor))
+
         responses = []
 
         for status_update in statuses:
             response = await StatusService.build_status_response(
-                status_update
+                db,
+                status_update=status_update,
+                requester_id=user_id,
+                reaction_rows=reactions_by_status.get(
+                    status_update.id,
+                    [],
+                ),
             )
             responses.append(response)
 
@@ -212,22 +245,90 @@ class StatusService:
             if status_update.user_id in eligible_author_ids
         ]
 
+        status_ids = [
+            status_update.id
+            for status_update in authorized_statuses
+        ]
+
+        reaction_rows = (
+            await StatusReactionRepository.get_reactions_for_statuses(
+                db,
+                status_ids=status_ids,
+            )
+        )
+
+        reactions_by_status: dict[
+            uuid.UUID,
+            list[tuple],
+        ] = {}
+
+        for reaction, reactor in reaction_rows:
+            reactions_by_status.setdefault(
+                reaction.status_id,
+                [],
+            ).append((reaction, reactor))
+
         responses = []
 
         for status_update in authorized_statuses:
             response = await StatusService.build_status_response(
-                status_update
+                db,
+                status_update=status_update,
+                requester_id=viewer_id,
+                reaction_rows=reactions_by_status.get(
+                    status_update.id,
+                    [],
+                ),
             )
             responses.append(response)
 
         return responses
-    
-    
+
     @staticmethod
     async def build_status_response(
-        status_update,
+        db: AsyncSession,
+        *,
+        status_update: StatusUpdate,
+        requester_id: uuid.UUID,
+        reaction_rows: list[tuple] | None = None,
     ) -> StatusUpdateResponse:
         response = StatusUpdateResponse.model_validate(status_update)
+
+        if reaction_rows is None:
+            reaction_rows = (
+                await StatusReactionRepository.get_status_reactions(
+                    db,
+                    status_id=status_update.id,
+                )
+            )
+
+        my_reaction = None
+        owner_reactions = []
+
+        for reaction, reactor in reaction_rows:
+            reaction_response = StatusReactionResponse(
+                id=reaction.id,
+                status_id=reaction.status_id,
+                user_id=reaction.user_id,
+                emoji=reaction.emoji,
+                username=reactor.username,
+                display_name=reactor.display_name,
+                created_at=reaction.created_at,
+                updated_at=reaction.updated_at,
+            )
+
+            if status_update.user_id == requester_id:
+                owner_reactions.append(reaction_response)
+
+            elif reaction.user_id == requester_id:
+                my_reaction = reaction_response
+
+        response = response.model_copy(
+            update={
+                "my_reaction": my_reaction,
+                "reactions": owner_reactions,
+            }
+        )
 
         if status_update.media_type in {"image", "video"}:
             download_url = await StorageService.create_signed_download_url(
@@ -411,3 +512,87 @@ class StatusService:
         )
 
         return message, status_reply, status_update, status_author
+    
+    @staticmethod
+    async def get_reactable_status(
+        db: AsyncSession,
+        *,
+        status_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> StatusUpdate:
+        status_update = await StatusRepository.get_visible_status_by_id(
+            db,
+            status_id=status_id,
+            viewer_id=user_id,
+            now=datetime.now(UTC),
+        )
+
+        if status_update is None:
+            raise ValueError("Status not found.")
+
+        mutual_contact_ids = set(
+            await ContactRepository.get_mutual_contact_ids(db, user_id)
+        )
+
+        if status_update.user_id not in mutual_contact_ids:
+            raise ValueError("Status not found.")
+
+        return status_update
+    
+    
+    @staticmethod
+    async def react_to_status(
+        db: AsyncSession,
+        *,
+        status_id: uuid.UUID,
+        user: User,
+        emoji: str,
+    ) -> tuple[StatusReactionResponse, uuid.UUID]:
+        status_update = await StatusService.get_reactable_status(
+            db,
+            status_id=status_id,
+            user_id=user.id,
+        )
+
+        reaction = await StatusReactionRepository.upsert_reaction(
+            db,
+            status_id=status_id,
+            user_id=user.id,
+            emoji=emoji,
+        )
+
+        response = StatusReactionResponse(
+            id=reaction.id,
+            status_id=reaction.status_id,
+            user_id=reaction.user_id,
+            emoji=reaction.emoji,
+            username=user.username,
+            display_name=user.display_name,
+            created_at=reaction.created_at,
+            updated_at=reaction.updated_at,
+        )
+
+        return response, status_update.user_id
+
+
+    @staticmethod
+    async def remove_status_reaction(
+        db: AsyncSession,
+        *,
+        status_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> None:
+        await StatusService.get_reactable_status(
+            db,
+            status_id=status_id,
+            user_id=user_id,
+        )
+
+        deleted = await StatusReactionRepository.delete_reaction(
+            db,
+            status_id=status_id,
+            user_id=user_id,
+        )
+
+        if not deleted:
+            raise ValueError("Reaction not found.")

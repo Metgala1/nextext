@@ -8,6 +8,10 @@ from app.db.database import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
 from app.schemas.message import MessageResponse
+from app.schemas.status_reaction import (
+    StatusReactionCreate,
+    StatusReactionResponse,
+)
 from app.schemas.status_reply import StatusReplyCreate
 from app.schemas.status_update import (
     StatusUpdateCreate,
@@ -31,6 +35,7 @@ from app.services.status_service import (
 from app.websockets.router import (
     broadcast_conversation_event,
     broadcast_inbox_event,
+    broadcast_status_event,
 )
 
 router = APIRouter(
@@ -65,7 +70,11 @@ async def create_status(
         await db.commit()
         await db.refresh(status_update)
 
-        return await StatusService.build_status_response(status_update)
+        return await StatusService.build_status_response(
+            db,
+            status_update=status_update,
+            requester_id=current_user.id,
+        )
 
     except InvalidStatusAttachmentError as error:
         await db.rollback()
@@ -327,4 +336,80 @@ async def reply_to_status(
     except Exception:
         await db.rollback()
         logger.exception("Failed to reply to status.")
+        raise
+    
+
+@router.put(
+    "/{status_id}/reaction",
+    response_model=StatusReactionResponse,
+)
+async def react_to_status(
+    status_id: uuid.UUID,
+    request: StatusReactionCreate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        response, status_owner_id = await StatusService.react_to_status(
+            db,
+            status_id=status_id,
+            user=current_user,
+            emoji=request.emoji,
+        )
+
+        await db.commit()
+
+        await broadcast_status_event(
+            recipient_id=status_owner_id,
+            payload={
+                "event": "status.reaction",
+                "status_id": str(status_id),
+                "reaction": response.model_dump(mode="json"),
+            },
+        )
+
+        return response
+
+    except ValueError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=404,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        logger.exception("Failed to react to status.")
+        raise
+
+    
+@router.delete(
+    "/{status_id}/reaction",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def remove_status_reaction(
+    status_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        await StatusService.remove_status_reaction(
+            db,
+            status_id=status_id,
+            user_id=current_user.id,
+        )
+
+        await db.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    except ValueError as error:
+        await db.rollback()
+        raise HTTPException(
+            status_code=404,
+            detail=str(error),
+        ) from error
+
+    except Exception:
+        await db.rollback()
+        logger.exception("Failed to remove status reaction.")
         raise

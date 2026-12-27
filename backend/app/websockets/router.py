@@ -65,6 +65,26 @@ async def broadcast_presence_event(
         except (WebSocketDisconnect, RuntimeError, OSError):
             # A recipient may disconnect while we are sending.
             continue
+        
+
+async def broadcast_status_event(
+    recipient_id: UUID,
+    payload: dict,
+) -> None:
+    if not manager.is_connected(recipient_id):
+        return
+
+    try:
+        await manager.send_personal_message(
+            message=payload,
+            user_id=recipient_id,
+        )
+    except (WebSocketDisconnect, RuntimeError, OSError):
+        logger.warning(
+            "Could not send status event to user %s",
+            recipient_id,
+        )
+
 
 async def handle_call_signaling_event(
     websocket: WebSocket,

@@ -213,6 +213,7 @@ async def test_create_media_status_rejects_mismatched_media_type(
 
 @pytest.mark.asyncio
 async def test_image_status_response_includes_signed_download_url(
+    db_session,
     monkeypatch,
 ):
     user_id = uuid.uuid4()
@@ -227,7 +228,11 @@ async def test_image_status_response_includes_signed_download_url(
         create_url,
     )
 
-    response = await StatusService.build_status_response(status_update)
+    response = await StatusService.build_status_response(
+        db_session,
+        status_update=status_update,
+        requester_id=user_id,
+    )
 
     assert response.media_type == "image"
     assert response.download_url == expected_url
@@ -237,9 +242,9 @@ async def test_image_status_response_includes_signed_download_url(
         storage_key=attachment.storage_key,
     )
 
-
 @pytest.mark.asyncio
 async def test_video_status_response_includes_signed_download_url(
+    db_session,
     monkeypatch,
 ):
     user_id = uuid.uuid4()
@@ -254,22 +259,32 @@ async def test_video_status_response_includes_signed_download_url(
         create_url,
     )
 
-    response = await StatusService.build_status_response(status_update)
+    response = await StatusService.build_status_response(
+        db_session,
+        status_update=status_update,
+        requester_id=user_id,
+    )
 
     assert response.media_type == "video"
     assert response.download_url == expected_url
-    create_url.assert_awaited_once()
+
+    create_url.assert_awaited_once_with(
+        bucket="nextext-media",
+        storage_key=attachment.storage_key,
+    )
 
 
 @pytest.mark.asyncio
 async def test_text_status_response_does_not_generate_download_url(
+    db_session,
     monkeypatch,
 ):
     now = datetime.now(UTC)
+    user_id = uuid.uuid4()
 
     status_update = SimpleNamespace(
         id=uuid.uuid4(),
-        user_id=uuid.uuid4(),
+        user_id=user_id,
         content="Hello from NexText!",
         media_type="text",
         mime_type=None,
@@ -286,34 +301,45 @@ async def test_text_status_response_does_not_generate_download_url(
         create_url,
     )
 
-    response = await StatusService.build_status_response(status_update)
+    response = await StatusService.build_status_response(
+        db_session,
+        status_update=status_update,
+        requester_id=user_id,
+    )
 
     assert response.content == "Hello from NexText!"
     assert response.download_url is None
+
     create_url.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_status_response_uses_configured_storage_bucket(
+    db_session,
     monkeypatch,
 ):
     from app.core.config import settings
 
+    user_id = uuid.uuid4()
     attachment = create_test_attachment(media_type="image")
-    status_update = create_test_status(uuid.uuid4(), attachment)
+    status_update = create_test_status(user_id, attachment)
 
     create_url = AsyncMock(
         return_value="https://storage.example/image.jpg?token=test"
     )
+
     monkeypatch.setattr(
         "app.services.status_service.StorageService.create_signed_download_url",
         create_url,
     )
 
-    await StatusService.build_status_response(status_update)
+    await StatusService.build_status_response(
+        db_session,
+        status_update=status_update,
+        requester_id=user_id,
+    )
 
     create_url.assert_awaited_once_with(
         bucket=settings.SUPABASE_STORAGE_BUCKET,
         storage_key=attachment.storage_key,
     )
-

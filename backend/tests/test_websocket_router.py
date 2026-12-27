@@ -2213,3 +2213,35 @@ async def test_call_signaling_reports_delivery_failure(monkeypatch):
         "code": "call_signaling_delivery_failed",
     })
 
+
+async def test_status_broadcast_skips_offline_recipient(monkeypatch):
+    recipient_id = uuid4()
+    sent_messages = []
+
+    def fake_is_connected(user_id):
+        assert user_id == recipient_id
+        return False
+
+    async def fake_send_personal_message(message, user_id):
+        sent_messages.append((user_id, message))
+
+    monkeypatch.setattr(
+        manager,
+        "is_connected",
+        fake_is_connected,
+    )
+    monkeypatch.setattr(
+        manager,
+        "send_personal_message",
+        fake_send_personal_message,
+    )
+
+    await websocket_routes.broadcast_status_event(
+        recipient_id=recipient_id,
+        payload={
+            "event": "status.reaction",
+            "status_id": str(uuid4()),
+        },
+    )
+
+    assert sent_messages == []

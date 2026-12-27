@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.models.attachment import Attachment
+from app.models.status_reaction import StatusReaction
 from app.models.status_update import StatusUpdate
 from app.schemas.status_update import StatusUpdateCreate
 from app.services.storage_service import StorageService
@@ -1225,3 +1226,455 @@ async def test_expired_status_cannot_be_deleted(
     )
 
     assert delete_response.status_code == 404
+    
+async def test_user_can_react_to_visible_status(
+    api_client,
+    db_session,
+):
+    status_id, viewer = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400701",
+        author_username="reaction_author",
+        viewer_phone="+237699400702",
+        viewer_username="reaction_viewer",
+    )
+
+    response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "❤️"},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["emoji"] == "❤️"
+    assert data["user_id"] == viewer["id"]
+    assert data["username"] == "reaction_viewer"
+
+    # The owner should see the reaction on their status.
+    await login_user(api_client, "+237699400701")
+
+    my_statuses = await api_client.get("/api/v1/statuses/mine")
+
+    assert my_statuses.status_code == 200
+
+    status = next(
+        item for item in my_statuses.json()
+        if item["id"] == status_id
+    )
+
+    assert len(status["reactions"]) == 1
+    assert status["reactions"][0]["emoji"] == "❤️"
+    assert status["reactions"][0]["user_id"] == viewer["id"]
+
+    # Verify that the reaction was persisted.
+    result = await db_session.execute(
+        select(StatusReaction).where(
+            StatusReaction.status_id == uuid.UUID(status_id),
+            StatusReaction.user_id == uuid.UUID(viewer["id"]),
+        )
+    )
+
+    assert result.scalar_one_or_none() is not None
+    
+async def test_reacting_again_updates_existing_reaction(
+    api_client,
+    db_session,
+):
+    status_id, viewer = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400703",
+        author_username="update_reaction_author",
+        viewer_phone="+237699400704",
+        viewer_username="update_reaction_viewer",
+    )
+
+    first_response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "❤️"},
+    )
+
+    second_response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "😂"},
+    )
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert second_response.json()["emoji"] == "😂"
+
+    result = await db_session.execute(
+        select(StatusReaction).where(
+            StatusReaction.status_id == uuid.UUID(status_id),
+            StatusReaction.user_id == uuid.UUID(viewer["id"]),
+        )
+    )
+
+    reactions = result.scalars().all()
+
+    assert len(reactions) == 1
+    assert reactions[0].emoji == "😂"
+    
+async def test_user_can_remove_status_reaction(
+    api_client,
+    db_session,
+):
+    status_id, viewer = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400705",
+        author_username="remove_reaction_author",
+        viewer_phone="+237699400706",
+        viewer_username="remove_reaction_viewer",
+    )
+
+    create_response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "🔥"},
+    )
+
+    assert create_response.status_code == 200
+
+    delete_response = await api_client.delete(
+        f"/api/v1/statuses/{status_id}/reaction"
+    )
+
+    assert delete_response.status_code == 204
+
+    result = await db_session.execute(
+        select(StatusReaction).where(
+            StatusReaction.status_id == uuid.UUID(status_id),
+            StatusReaction.user_id == uuid.UUID(viewer["id"]),
+        )
+    )
+
+    assert result.scalar_one_or_none() is None
+    
+async def test_non_mutual_contact_cannot_react_to_status(api_client):
+    await register_and_login(
+        api_client,
+        "+237699400707",
+        "private_reaction_author",
+    )
+
+    await register_user(
+        api_client,
+        "+237699400708",
+        "private_reaction_viewer",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "Only mutual contacts can see this.",
+            "audience_mode": "contacts",
+        },
+    )
+
+    assert create_response.status_code == 201
+
+    status_id = create_response.json()["id"]
+
+    await login_user(api_client, "+237699400708")
+
+    response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "❤️"},
+    )
+
+    assert response.status_code == 404
+    
+async def test_user_cannot_react_to_own_status(api_client):
+    await register_and_login(
+        api_client,
+        "+237699400709",
+        "own_reaction_author",
+    )
+
+    create_response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "My own status.",
+            "audience_mode": "contacts",
+        },
+    )
+
+    assert create_response.status_code == 201
+
+    status_id = create_response.json()["id"]
+
+    response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "❤️"},
+    )
+
+    assert response.status_code == 404
+    
+
+async def test_expired_status_cannot_receive_reaction(
+    api_client,
+    db_session,
+):
+    status_id, _ = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400710",
+        author_username="expired_reaction_author",
+        viewer_phone="+237699400711",
+        viewer_username="expired_reaction_viewer",
+    )
+
+    status_update = await db_session.scalar(
+        select(StatusUpdate).where(
+            StatusUpdate.id == uuid.UUID(status_id)
+        )
+    )
+
+    assert status_update is not None
+
+    now = datetime.now(UTC)
+    status_update.created_at = now - timedelta(hours=25)
+    status_update.expires_at = now - timedelta(hours=1)
+
+    await db_session.flush()
+
+    response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "❤️"},
+    )
+
+    assert response.status_code == 404
+
+
+async def test_deleted_status_cannot_receive_reaction(
+    api_client,
+    db_session,
+):
+    status_id, _ = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400712",
+        author_username="deleted_reaction_author",
+        viewer_phone="+237699400713",
+        viewer_username="deleted_reaction_viewer",
+    )
+
+    status_update = await db_session.scalar(
+        select(StatusUpdate).where(
+            StatusUpdate.id == uuid.UUID(status_id)
+        )
+    )
+
+    assert status_update is not None
+
+    status_update.deleted_at = datetime.now(UTC)
+    await db_session.flush()
+
+    response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "🔥"},
+    )
+
+    assert response.status_code == 404
+
+
+async def test_excluded_mutual_contact_cannot_react_to_status(
+    api_client,
+):
+    author_phone = "+237699400714"
+    viewer_phone = "+237699400715"
+
+    await register_and_login(
+        api_client,
+        author_phone,
+        "excluded_reaction_author",
+    )
+
+    viewer = await register_user(
+        api_client,
+        viewer_phone,
+        "excluded_reaction_viewer",
+    )
+
+    # Establish a mutual contact relationship.
+    await add_contact(api_client, viewer_phone)
+
+    await login_user(api_client, viewer_phone)
+    await add_contact(api_client, author_phone)
+
+    # Author excludes the viewer from this status.
+    await login_user(api_client, author_phone)
+
+    create_response = await api_client.post(
+        "/api/v1/statuses",
+        json={
+            "media_type": "text",
+            "content": "Not shared with this contact.",
+            "audience_mode": "contacts_except",
+            "audience_user_ids": [viewer["id"]],
+        },
+    )
+
+    assert create_response.status_code == 201
+
+    status_id = create_response.json()["id"]
+
+    await login_user(api_client, viewer_phone)
+
+    response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "❤️"},
+    )
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "emoji",
+    [
+        "",
+        "   ",
+        "a" * 33,
+    ],
+)
+async def test_invalid_reaction_emoji_is_rejected(
+    api_client,
+    emoji,
+):
+    status_id, _ = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400716",
+        author_username="invalid_emoji_author",
+        viewer_phone="+237699400717",
+        viewer_username="invalid_emoji_viewer",
+    )
+
+    response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": emoji},
+    )
+
+    assert response.status_code == 422
+
+
+async def test_user_cannot_remove_another_users_reaction(
+    api_client,
+    db_session,
+):
+    status_id, viewer = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400718",
+        author_username="reaction_owner_author",
+        viewer_phone="+237699400719",
+        viewer_username="reaction_owner_viewer",
+    )
+
+    create_response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "😂"},
+    )
+
+    assert create_response.status_code == 200
+
+    # The status owner cannot delete the viewer's reaction.
+    await login_user(api_client, "+237699400718")
+
+    delete_response = await api_client.delete(
+        f"/api/v1/statuses/{status_id}/reaction"
+    )
+
+    assert delete_response.status_code == 404
+
+    result = await db_session.execute(
+        select(StatusReaction).where(
+            StatusReaction.status_id == uuid.UUID(status_id),
+            StatusReaction.user_id == uuid.UUID(viewer["id"]),
+        )
+    )
+
+    reaction = result.scalar_one_or_none()
+
+    assert reaction is not None
+    assert reaction.emoji == "😂"
+    
+
+async def test_reacting_to_status_notifies_status_owner(
+    api_client,
+    db_session,
+    monkeypatch,
+):
+    status_id, viewer = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400721",
+        author_username="notify_reaction_author",
+        viewer_phone="+237699400722",
+        viewer_username="notify_reaction_viewer",
+    )
+
+    # Retrieve the actual owner of the status.
+    result = await db_session.execute(
+        select(StatusUpdate.user_id).where(
+            StatusUpdate.id == uuid.UUID(status_id)
+        )
+    )
+    owner_id = result.scalar_one()
+
+    broadcast_mock = AsyncMock()
+
+    monkeypatch.setattr(
+        "app.api.statuses.broadcast_status_event",
+        broadcast_mock,
+    )
+
+    response = await api_client.put(
+        f"/api/v1/statuses/{status_id}/reaction",
+        json={"emoji": "🔥"},
+    )
+
+    assert response.status_code == 200
+
+    broadcast_mock.assert_awaited_once()
+
+    kwargs = broadcast_mock.await_args.kwargs
+    payload = kwargs["payload"]
+
+    assert kwargs["recipient_id"] == owner_id
+    assert payload["event"] == "status.reaction"
+    assert payload["status_id"] == status_id
+    assert payload["reaction"]["emoji"] == "🔥"
+    assert payload["reaction"]["user_id"] == viewer["id"]
+    
+async def test_status_reaction_is_not_broadcast_when_commit_fails(
+    api_client,
+    monkeypatch,
+):
+    status_id, _ = await create_mutual_contact_status(
+        api_client,
+        author_phone="+237699400731",
+        author_username="failed_commit_author",
+        viewer_phone="+237699400732",
+        viewer_username="failed_commit_viewer",
+    )
+
+    broadcast_mock = AsyncMock()
+
+    async def fail_commit(self):
+        raise RuntimeError("Database commit failed")
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    monkeypatch.setattr(AsyncSession, "commit", fail_commit)
+    monkeypatch.setattr(
+        "app.api.statuses.broadcast_status_event",
+        broadcast_mock,
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Database commit failed",
+    ):
+        await api_client.put(
+            f"/api/v1/statuses/{status_id}/reaction",
+            json={"emoji": "🔥"},
+        )
+
+    broadcast_mock.assert_not_awaited()
