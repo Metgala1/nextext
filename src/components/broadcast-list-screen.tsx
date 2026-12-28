@@ -1,7 +1,7 @@
-
 "use client";
 
-import { RadioTower, Plus, Users, ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { RadioTower, Plus, Search } from "lucide-react";
 import type { BroadcastList } from "@/data/broadcast";
 
 type BroadcastListScreenProps = {
@@ -10,91 +10,110 @@ type BroadcastListScreenProps = {
   onSelectBroadcast: (broadcastId: string) => void;
 };
 
+function pluralize(count: number, word: string) {
+  return `${count} ${count === 1 ? word : `${word}s`}`;
+}
+
 export default function BroadcastListScreen({
   broadcastLists,
   onCreateBroadcast,
   onSelectBroadcast,
 }: BroadcastListScreenProps) {
-  return (
-    <section className="flex h-full min-h-0 flex-col bg-background">
-      {/* Header */}
-      <header className="flex shrink-0 items-center justify-between border-b border-border px-6 py-5">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">
-            Broadcast
-          </h1>
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
-          <p className="mt-1 text-sm text-text-secondary">
-            Send messages to multiple contacts privately.
-          </p>
+  const query = searchQuery.trim().toLowerCase();
+  const visibleLists = broadcastLists.filter((list) =>
+    list.name.toLowerCase().includes(query),
+  );
+
+  return (
+    <section
+      aria-labelledby="broadcasts-heading"
+      className="flex h-full min-h-0 w-full shrink-0 flex-col border-r border-border bg-background md:w-[420px]"
+    >
+      <header className="px-4 pt-6">
+        <div className="flex items-center justify-between gap-3 px-2">
+          <div>
+            <h1 id="broadcasts-heading" className="text-[26px] font-bold leading-tight text-foreground">
+              Broadcasts
+            </h1>
+            <p className="text-[13px] text-text-secondary">
+              {pluralize(broadcastLists.length, "list")}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onCreateBroadcast}
+            className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-accent px-4 text-sm font-semibold text-[#08161c] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            <Plus size={17} aria-hidden="true" />
+            New broadcast
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onCreateBroadcast}
-          className="flex items-center gap-2 rounded-default bg-accent px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
-        >
-          <Plus size={17} />
-          New broadcast
-        </button>
+        <div className="relative my-5">
+          <Search
+            size={17}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-text-secondary"
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search broadcasts"
+            aria-label="Search broadcasts"
+            className="h-[46px] w-full rounded-xl border border-border bg-surface pl-11 pr-4 text-sm text-foreground outline-none placeholder:text-text-secondary focus:border-accent"
+          />
+        </div>
       </header>
 
-      {/* Broadcast lists */}
-      <div className="flex-1 overflow-y-auto p-6">
-        {broadcastLists.length === 0 ? (
-          <div className="flex h-full min-h-[400px] flex-col items-center justify-center text-center">
-            <div className="mb-5 flex size-16 items-center justify-center rounded-2xl bg-accent/10 text-accent">
-              <RadioTower size={30} strokeWidth={1.6} />
-            </div>
-
-            <h2 className="text-lg font-semibold text-foreground">
-              No broadcast lists yet
-            </h2>
-
-            <p className="mt-2 max-w-sm text-sm leading-6 text-text-secondary">
-              Create a broadcast list to send the same message
-              privately to multiple contacts.
-            </p>
-
-            <button
-              type="button"
-              onClick={onCreateBroadcast}
-              className="mt-6 flex items-center gap-2 rounded-default bg-accent px-5 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
-            >
-              <Plus size={17} />
-              Create your first list
-            </button>
-          </div>
-        ) : (
-          <div className="mx-auto max-w-3xl space-y-3">
-            {broadcastLists.map((list) => (
-              <button
-                key={list.id}
-                type="button"
-                onClick={() => onSelectBroadcast(list.id)}
-                className="flex w-full items-center gap-4 rounded-xl border border-border bg-surface p-4 text-left transition-colors hover:bg-elevated"
-              >
-                <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent">
-                  <RadioTower size={21} />
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-sm font-semibold text-foreground">
-                    {list.name}
-                  </h3>
-
-                  <p className="mt-1 flex items-center gap-1.5 text-xs text-text-secondary">
-                    <Users size={13} />
-                    {list.recipientIds.length} recipients
-                  </p>
-                </div>
-
-                <ChevronRight
-                  size={18}
-                  className="shrink-0 text-text-secondary"
-                />
-              </button>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+        {visibleLists.length > 0 ? (
+          <ul className="space-y-1">
+            {visibleLists.map((list) => (
+              <li key={list.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(list.id);
+                    onSelectBroadcast(list.id);
+                  }}
+                  aria-current={selectedId === list.id ? "true" : undefined}
+                  className={`flex w-full items-center gap-3.5 rounded-[14px] p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+                    selectedId === list.id ? "bg-accent/20" : "hover:bg-surface"
+                  }`}
+                >
+                  <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent/25 text-accent">
+                    <RadioTower size={21} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold text-foreground">
+                      {list.name}
+                    </span>
+                    <span className="block text-[13px] text-text-secondary">
+                      {pluralize(list.recipientIds.length, "recipient")}
+                    </span>
+                  </span>
+                </button>
+              </li>
             ))}
+          </ul>
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+            <div className="mb-4 flex size-14 items-center justify-center rounded-full bg-surface text-text-secondary">
+              <RadioTower size={26} aria-hidden="true" />
+            </div>
+            <h2 className="text-base font-semibold text-foreground">
+              {broadcastLists.length === 0 ? "No broadcast lists yet" : "No lists found"}
+            </h2>
+            <p className="mt-2 max-w-xs text-sm text-text-secondary">
+              {broadcastLists.length === 0
+                ? "Create a list to send the same message privately to several contacts."
+                : "Try a different list name."}
+            </p>
           </div>
         )}
       </div>
