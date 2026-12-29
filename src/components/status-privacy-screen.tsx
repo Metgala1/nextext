@@ -1,14 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import {
-  ArrowLeft,
-  Search,
-  Check,
-  Users,
-  UserX,
-  UserCheck,
-} from "lucide-react";
+import { ArrowLeft, Search, Check, Users, UserX, UserCheck } from "lucide-react";
 import type { StatusUpdate } from "@/data/status";
 import type { StatusPrivacySettings } from "@/data/status";
 
@@ -47,6 +40,15 @@ const privacyOptions = [
   },
 ] as const;
 
+const AVATAR_COLORS = [
+  "bg-[#f2c28b] text-[#3a2206]",
+  "bg-[#9fd8b4] text-[#0c2e1b]",
+  "bg-[#c9b8f5] text-[#21163f]",
+  "bg-[#f4b4c4] text-[#3d1220]",
+];
+
+const CARD_CLASS = "divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface";
+
 export default function StatusPrivacyScreen({
   settings,
   contacts,
@@ -55,12 +57,8 @@ export default function StatusPrivacyScreen({
   getVisibleStatuses,
 }: StatusPrivacyScreenProps) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [previewContactId, setPreviewContactId] = useState(
-    contacts[0]?.id ?? "",
-  );
-
-  const [draftSettings, setDraftSettings] =
-    useState<StatusPrivacySettings>(settings);
+  const [previewContactId, setPreviewContactId] = useState(contacts[0]?.id ?? "");
+  const [draftSettings, setDraftSettings] = useState<StatusPrivacySettings>(settings);
 
   function handleSave() {
     if (
@@ -87,20 +85,13 @@ export default function StatusPrivacyScreen({
 
     setDraftSettings((previous) => ({
       ...previous,
-      excludedContactIds: isExclusionMode
-        ? updatedIds
-        : previous.excludedContactIds,
-      allowedContactIds: isExclusionMode
-        ? previous.allowedContactIds
-        : updatedIds,
+      excludedContactIds: isExclusionMode ? updatedIds : previous.excludedContactIds,
+      allowedContactIds: isExclusionMode ? previous.allowedContactIds : updatedIds,
     }));
   }
 
   function handleModeChange(mode: StatusPrivacySettings["mode"]) {
-    setDraftSettings((previous) => ({
-      ...previous,
-      mode,
-    }));
+    setDraftSettings((previous) => ({ ...previous, mode }));
   }
 
   const filteredContacts = contacts.filter((contact) =>
@@ -118,227 +109,202 @@ export default function StatusPrivacyScreen({
     draftSettings.mode === "only-share-with" &&
     draftSettings.allowedContactIds.length === 0;
 
-  const previewContact = contacts.find(
-    (contact) => contact.id === previewContactId,
-  );
-
-  const visibleStatuses = previewContactId
-    ? getVisibleStatuses(previewContactId)
-    : [];
+  const previewContact = contacts.find((contact) => contact.id === previewContactId);
+  const visibleStatuses = previewContactId ? getVisibleStatuses(previewContactId) : [];
 
   return (
-    <div className="flex h-full flex-col bg-[#0b0c0e] text-[#f2f4f6]">
-      <header className="flex items-center gap-3 border-b border-white/10 px-5 py-4">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
+      <header className="flex shrink-0 items-center gap-4 border-b border-border px-6 py-5">
         <button
           type="button"
           onClick={onBack}
           aria-label="Go back"
-          className="rounded-lg p-2 transition hover:bg-white/10"
+          className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface hover:bg-surface-elevated"
         >
-          <ArrowLeft size={20} />
+          <ArrowLeft size={19} />
         </button>
 
         <div>
-          <h1 className="text-lg font-semibold">Status privacy</h1>
-          <p className="text-xs text-[#a3aab3]">
-            Choose who can see your updates
-          </p>
+          <h1 className="text-[22px] font-bold leading-tight">Status privacy</h1>
+          <p className="text-[13px] text-text-secondary">Choose who can see your updates</p>
         </div>
       </header>
 
-      <main className="flex-1 overflow-y-auto px-5 py-6">
-        <p className="mb-5 text-sm text-[#a3aab3]">
-          Your changes apply to future status updates. Previously published
-          updates keep their existing audience.
-        </p>
-
-        <div className="space-y-2">
-          {privacyOptions.map((option) => {
-            const Icon = option.icon;
-            const selected = draftSettings.mode === option.mode;
-
-            return (
-              <button
-                key={option.mode}
-                type="button"
-                onClick={() => handleModeChange(option.mode)}
-                aria-pressed={selected}
-                className={`flex w-full items-center gap-4 rounded-xl border p-4 text-left transition ${
-                  selected
-                    ? "border-[#4BA6C6] bg-[#4BA6C6]/10"
-                    : "border-white/10 hover:bg-white/[0.04]"
-                }`}
-              >
-                <Icon
-                  size={21}
-                  className={selected ? "text-[#4BA6C6]" : "text-[#a3aab3]"}
-                />
-
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">{option.title}</p>
-                  <p className="mt-1 text-xs leading-relaxed text-[#a3aab3]">
-                    {option.description}
-                  </p>
-                </div>
-
-                <div className="flex size-5 shrink-0 items-center justify-center rounded-full border border-white/30">
-                  {selected && <Check size={13} className="text-[#4BA6C6]" />}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {showContactPicker && (
-          <section className="mt-8">
-            <div className="mb-4">
-              <h2 className="text-sm font-semibold">
-                {draftSettings.mode === "my-contacts-except"
-                  ? "Exclude contacts"
-                  : "Share with"}
-              </h2>
-
-              <p className="mt-1 text-xs text-[#a3aab3]">
-                {selectedContactIds.length} selected
-              </p>
-
-              {isInvalid && (
-                <p className="mt-2 text-xs text-amber-400">
-                  Select at least one contact to share your status.
-                </p>
-              )}
-            </div>
-
-            <div className="mb-3 flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3">
-              <Search size={17} className="text-[#a3aab3]" />
-
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search contacts"
-                className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[#747d87]"
-              />
-            </div>
-
-            <div className="divide-y divide-white/[0.06]">
-              {filteredContacts.map((contact) => {
-                const selected = selectedContactIds.includes(contact.id);
+      <main className="min-h-0 flex-1 overflow-y-auto px-6 py-8">
+        <div className="mx-auto w-full max-w-[560px] space-y-8">
+          <section>
+            <div className={CARD_CLASS}>
+              {privacyOptions.map((option) => {
+                const Icon = option.icon;
+                const selected = draftSettings.mode === option.mode;
 
                 return (
                   <button
-                    key={contact.id}
+                    key={option.mode}
                     type="button"
-                    onClick={() => handleContactToggle(contact.id)}
+                    onClick={() => handleModeChange(option.mode)}
                     aria-pressed={selected}
-                    className="flex w-full items-center gap-3 py-3 text-left transition hover:bg-white/[0.03]"
+                    className={`flex w-full items-center gap-3.5 px-5 py-4 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
+                      selected ? "bg-accent/15" : "hover:bg-surface-elevated"
+                    }`}
                   >
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#252b31] text-xs font-semibold text-[#dce2e8]">
-                      {contact.initials}
-                    </div>
-
-                    <span className="flex-1 text-sm font-medium">
-                      {contact.name}
+                    <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent/15 text-accent">
+                      <Icon size={20} />
                     </span>
 
-                    <div
-                      className={`flex size-5 items-center justify-center rounded-full border ${
-                        selected
-                          ? "border-[#4BA6C6] bg-[#4BA6C6]"
-                          : "border-white/30"
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold">{option.title}</span>
+                      <span className="block text-[13px] text-text-secondary">{option.description}</span>
+                    </span>
+
+                    <span
+                      className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${
+                        selected ? "border-accent bg-accent" : "border-text-secondary/50"
                       }`}
                     >
-                      {selected && (
-                        <Check size={13} className="text-[#0b0c0e]" />
-                      )}
-                    </div>
+                      {selected && <Check size={13} className="text-[#08161c]" />}
+                    </span>
                   </button>
                 );
               })}
-
-              {filteredContacts.length === 0 && (
-                <p className="py-8 text-center text-sm text-[#a3aab3]">
-                  No contacts found.
-                </p>
-              )}
             </div>
-          </section>
-        )}
-        <section className="mt-8 border-t border-white/10 pt-6">
-          <div className="mb-4">
-            <h2 className="text-sm font-semibold">Status audience preview</h2>
 
-            <p className="mt-1 text-xs text-[#a3aab3]">
-              Check which of your published statuses a contact can see.
+            <p className="mt-3 px-1 text-[13px] leading-5 text-text-secondary">
+              Your changes apply to future status updates. Previously published updates keep
+              their existing audience.
             </p>
-          </div>
+          </section>
 
-          <select
-            value={previewContactId}
-            onChange={(event) => setPreviewContactId(event.target.value)}
-            className="h-11 w-full rounded-xl border border-white/10 bg-[#14171a] px-3 text-sm outline-none focus:border-[#4BA6C6]"
-          >
-            {contacts.map((contact) => (
-              <option key={contact.id} value={contact.id}>
-                {contact.name}
-              </option>
-            ))}
-          </select>
-
-          {previewContact && (
-            <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium">
-                  {previewContact.name}
-                </span>
-
-                <span className="text-xs text-[#4BA6C6]">
-                  {visibleStatuses.length} visible
-                </span>
+          {showContactPicker && (
+            <section>
+              <div className="mb-3 flex items-baseline justify-between px-1">
+                <h2 className="text-[15px] font-bold">
+                  {draftSettings.mode === "my-contacts-except" ? "Exclude contacts" : "Share with"}
+                </h2>
+                <p className="text-[13px] text-text-secondary">{selectedContactIds.length} selected</p>
               </div>
 
-              {visibleStatuses.length > 0 ? (
-                <div className="mt-3 space-y-3">
-                  {visibleStatuses.map((status) => (
-                    <div
-                      key={status.id}
-                      className="rounded-lg bg-white/[0.04] p-3"
-                    >
-                      <p className="text-xs text-[#a3aab3]">
-                        {status.type} status
-                      </p>
-
-                      <p className="mt-1 text-sm">
-                        {status.content || "Media status"}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-3 text-xs text-[#a3aab3]">
-                  This contact cannot see any of your active statuses.
+              {isInvalid && (
+                <p className="mb-3 px-1 text-[13px] text-amber-500">
+                  Select at least one contact to share your status.
                 </p>
               )}
-            </div>
+
+              <div className="mb-3 flex items-center gap-3 rounded-xl border border-border bg-surface px-4 focus-within:border-accent">
+                <Search size={17} className="text-text-secondary" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="Search contacts"
+                  aria-label="Search contacts"
+                  className="h-[46px] min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-text-secondary"
+                />
+              </div>
+
+              <div className={CARD_CLASS}>
+                {filteredContacts.map((contact) => {
+                  const selected = selectedContactIds.includes(contact.id);
+
+                  return (
+                    <button
+                      key={contact.id}
+                      type="button"
+                      onClick={() => handleContactToggle(contact.id)}
+                      aria-pressed={selected}
+                      className="flex w-full items-center gap-3.5 px-5 py-3 text-left transition-colors hover:bg-surface-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+                    >
+                      <span
+                        className={`flex size-11 shrink-0 items-center justify-center rounded-full text-[15px] font-bold ${
+                          AVATAR_COLORS[(contact.name.toUpperCase().charCodeAt(0) || 0) % AVATAR_COLORS.length]
+                        }`}
+                      >
+                        {contact.initials}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate font-semibold">{contact.name}</span>
+                      <span
+                        className={`flex size-5 shrink-0 items-center justify-center rounded-md border ${
+                          selected ? "border-accent bg-accent" : "border-text-secondary/50"
+                        }`}
+                      >
+                        {selected && <Check size={13} className="text-[#08161c]" />}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {filteredContacts.length === 0 && (
+                  <p className="py-8 text-center text-sm text-text-secondary">No contacts found.</p>
+                )}
+              </div>
+            </section>
           )}
 
-          {contacts.length === 0 && (
-            <p className="mt-3 text-xs text-[#a3aab3]">
-              No contacts available for preview.
-            </p>
-          )}
-        </section>
+          <section>
+            <div className="mb-3 px-1">
+              <h2 className="text-[15px] font-bold">Status audience preview</h2>
+              <p className="text-[13px] text-text-secondary">
+                Check which of your published statuses a contact can see.
+              </p>
+            </div>
+
+            <select
+              value={previewContactId}
+              onChange={(event) => setPreviewContactId(event.target.value)}
+              aria-label="Preview contact"
+              className="h-[46px] w-full rounded-xl border border-border bg-surface px-4 text-sm outline-none focus:border-accent"
+            >
+              {contacts.map((contact) => (
+                <option key={contact.id} value={contact.id}>
+                  {contact.name}
+                </option>
+              ))}
+            </select>
+
+            {previewContact && (
+              <div className={`mt-3 ${CARD_CLASS}`}>
+                <div className="flex items-center justify-between gap-3 px-5 py-4">
+                  <span className="truncate text-sm font-semibold">{previewContact.name}</span>
+                  <span className="shrink-0 rounded-full bg-accent/15 px-3 py-1 text-xs font-semibold text-accent">
+                    {visibleStatuses.length} visible
+                  </span>
+                </div>
+
+                {visibleStatuses.length > 0 ? (
+                  visibleStatuses.map((status) => (
+                    <div key={status.id} className="px-5 py-4">
+                      <p className="text-sm">{status.content || "Media status"}</p>
+                      <p className="text-[13px] capitalize text-text-secondary">{status.type} status</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="px-5 py-4 text-[13px] text-text-secondary">
+                    This contact cannot see any of your active statuses.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {contacts.length === 0 && (
+              <p className="mt-3 px-1 text-[13px] text-text-secondary">
+                No contacts available for preview.
+              </p>
+            )}
+          </section>
+        </div>
       </main>
 
-      <footer className="border-t border-white/10 p-5">
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={isInvalid}
-          className="w-full rounded-xl bg-[#4BA6C6] px-4 py-3 text-sm font-semibold text-[#0b0c0e] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          Save privacy settings
-        </button>
+      <footer className="shrink-0 border-t border-border px-6 py-4">
+        <div className="mx-auto flex w-full max-w-[560px] justify-end">
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={isInvalid}
+            className="h-11 w-full rounded-xl bg-accent px-6 text-sm font-semibold text-[#08161c] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
+          >
+            Save privacy settings
+          </button>
+        </div>
       </footer>
     </div>
   );

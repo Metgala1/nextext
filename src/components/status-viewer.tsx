@@ -213,285 +213,285 @@ useEffect(() => {
   };
 }, [currentUpdate?.id, group.isCurrentUser]);
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black">
-      <div className="relative flex h-full w-full max-w-3xl flex-col overflow-hidden bg-[#111315] md:h-[92vh] md:rounded-2xl">
-        {/* Progress indicators */}
-        <div className="absolute top-0 right-0 left-0 z-20 flex gap-1 px-3 pt-3">
-          {group.updates.map((update, index) => (
+  
+return (
+  <div className="relative flex h-full min-h-0 w-full min-w-0 flex-1 items-center justify-center overflow-hidden bg-background">
+    <div className="relative flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-surface">
+      {/* Progress indicators */}
+      <div className="absolute top-0 right-0 left-0 z-20 flex gap-1 px-3 pt-3">
+        {group.updates.map((update, index) => (
+          <div
+            key={update.id}
+            className="h-1 flex-1 overflow-hidden rounded-full bg-white/30"
+          >
             <div
-              key={update.id}
-              className="h-1 flex-1 overflow-hidden rounded-full bg-white/30"
-            >
-              <div
-                className="h-full rounded-full bg-white"
-                style={{
-                  width:
-                    index < currentIndex
-                      ? "100%"
-                      : index === currentIndex
+              className="h-full rounded-full bg-white"
+              style={{
+                width:
+                  index < currentIndex
+                    ? "100%"
+                    : index === currentIndex
                       ? `${progress * 100}%`
                       : "0%",
-                }}
-              />
-            </div>
-          ))}
+              }}
+            />
+          </div>
+        ))}
+      </div>
+
+      {/* Header */}
+      <header className="relative z-20 flex items-center justify-between px-4 pt-7 pb-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-sm font-semibold text-foreground">
+            {group.authorInitials}
+          </div>
+
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-foreground">
+              {group.authorName}
+            </p>
+            <p className="text-xs text-text-secondary">
+              {new Date(currentUpdate.createdAt).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </p>
+          </div>
         </div>
 
-        {/* Header */}
-        <header className="relative z-20 flex items-center justify-between px-4 pt-7 pb-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/15 text-sm font-semibold text-white">
-              {group.authorInitials}
-            </div>
+        <div className="flex items-center gap-2">
+          {group.isCurrentUser && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsOptionsOpen((previous) => !previous)}
+                aria-label="More status options"
+                aria-expanded={isOptionsOpen}
+                className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+              >
+                <MoreHorizontal size={21} />
+              </button>
 
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-white">
-                {group.authorName}
-              </p>
-              <p className="text-xs text-white/60">
-                {new Date(currentUpdate.createdAt).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-           {group.isCurrentUser && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setIsOptionsOpen((previous) => !previous)}
-                  aria-label="More status options"
-                  aria-expanded={isOptionsOpen}
-                  className="rounded-lg p-2 text-white/80 transition-colors hover:bg-white/10"
-                >
-                  <MoreHorizontal size={21} />
-                </button>
-
-                {isOptionsOpen && (
-                  <div className="absolute right-0 top-full z-50 mt-2 w-44 rounded-lg border border-white/10 bg-[#202326] p-1 shadow-xl">
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteCurrentStatus()}
-                      disabled={isDeleting}
-                      className="w-full rounded-md px-3 py-2 text-left text-sm text-red-300 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isDeleting ? "Deleting..." : "Delete status"}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close status viewer"
-              className="rounded-lg p-2 text-white/80 transition-colors hover:bg-white/10"
-            >
-              <X size={21} />
-            </button>
-          </div>
-        </header>
-
-        {/* Status content */}
-        <main
-          className="relative flex min-h-0 flex-1 items-center justify-center px-8 py-10"
-          style={{
-            backgroundColor: currentUpdate.background?.background ?? "#111315",
-            color: currentUpdate.background?.foreground ?? "#FFFFFF",
-          }}
-        >
-          {currentUpdate.type === "text" ? (
-            <div
-                className="flex h-full w-full items-center justify-center p-8"
-                style={{
-                backgroundColor:
-                    currentUpdate.background?.background ?? "#173F5F",
-                color:
-                    currentUpdate.background?.foreground ?? "#FFFFFF",
-                }}
-            >
-                <p className="max-w-xl text-center text-2xl font-semibold leading-relaxed">
-                {currentUpdate.content}
-                </p>
-            </div>
-            ) : currentUpdate.type === "image" ? (
-            <div className="relative flex h-full w-full items-center justify-center bg-black">
-                {currentUpdate.mediaUrl && (
-                    <img
-                    src={currentUpdate.mediaUrl}
-                    alt={currentUpdate.content || "Status image"}
-                    className="max-h-full max-w-full object-contain"
-                    />
-                )}
-
-                {currentUpdate.content && (
-                    <div className="absolute inset-x-0 bottom-20 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-6 pb-5 pt-12">
-                    <p className="mx-auto max-w-xl text-center text-base font-medium text-white">
-                        {currentUpdate.content}
-                    </p>
-                    </div>
-                )}
+              {isOptionsOpen && (
+                <div className="absolute right-0 top-full z-50 mt-2 w-44 rounded-lg border border-border bg-surface-elevated p-1 text-foreground shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteCurrentStatus()}
+                    disabled={isDeleting}
+                    className="w-full rounded-md px-3 py-2 text-left text-sm text-red-500 transition-colors hover:bg-background disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isDeleting ? "Deleting..." : "Delete status"}
+                  </button>
                 </div>
-            ) : (
-           <div className="relative flex h-full w-full items-center justify-center bg-black">
-            {currentUpdate.mediaUrl && (
-                <video
-                    src={currentUpdate.mediaUrl}
-                    autoPlay
-                    playsInline
-                    controls
-                    onTimeUpdate={(event) => {
-                        const video = event.currentTarget;
+              )}
+            </div>
+          )}
 
-                        if (Number.isFinite(video.duration) && video.duration > 0) {
-                        setProgress(video.currentTime / video.duration);
-                        }
-                    }}
-                    onEnded={handleNext}
-                    className="max-h-full max-w-full object-contain"
-                    />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close status viewer"
+            className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+          >
+            <X size={21} />
+          </button>
+        </div>
+      </header>
+
+      {/* Status content */}
+      <main
+        className="relative flex min-h-0 flex-1 items-center justify-center px-8 py-10"
+        style={{
+          backgroundColor: currentUpdate.background?.background ?? "#111315",
+          color: currentUpdate.background?.foreground ?? "#FFFFFF",
+        }}
+      >
+        {currentUpdate.type === "text" ? (
+          <div
+            className="flex h-full w-full items-center justify-center p-8"
+            style={{
+              backgroundColor:
+                currentUpdate.background?.background ?? "#173F5F",
+              color: currentUpdate.background?.foreground ?? "#FFFFFF",
+            }}
+          >
+            <p className="max-w-xl text-center text-2xl font-semibold leading-relaxed">
+              {currentUpdate.content}
+            </p>
+          </div>
+        ) : currentUpdate.type === "image" ? (
+          <div className="relative flex h-full w-full items-center justify-center bg-black">
+            {currentUpdate.mediaUrl && (
+              <img
+                src={currentUpdate.mediaUrl}
+                alt={currentUpdate.content || "Status image"}
+                className="max-h-full max-w-full object-contain"
+              />
             )}
 
             {currentUpdate.content && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-20 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-6 pb-5 pt-12">
+              <div className="absolute inset-x-0 bottom-20 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-6 pb-5 pt-12">
                 <p className="mx-auto max-w-xl text-center text-base font-medium text-white">
-                    {currentUpdate.content}
+                  {currentUpdate.content}
                 </p>
-                </div>
-            )}
-            </div>
-            )}
-        </main>
-
-        {/*
-          Footer: lives in the normal flex flow (so the status content shrinks
-          to make room) and sits above the navigation zones with z-30.
-        */}
-        <footer className="relative z-30 flex flex-col gap-3 bg-[#111315] px-5 pt-3 pb-5">
-          {/* Reaction counts (visible to everyone) */}
-          {group.isCurrentUser && hasReactions && (
-            <div className="flex flex-wrap justify-center gap-2">
-              {Object.entries(reactionCounts).map(([emoji, count]) => (
-                <span
-                  key={emoji}
-                  className={`rounded-full px-3 py-1 text-sm text-white ${
-                    emoji === myReaction
-                      ? "bg-[#4BA6C6]/25 ring-1 ring-[#4BA6C6]"
-                      : "bg-white/10"
-                  }`}
-                >
-                  {emoji} {count}
-                </span>
-              ))}
-            </div>
-          )}
-
-          {group.isCurrentUser ? (
-            // Your own status: show the views button
-            <button
-              type="button"
-              onClick={() => setIsViewersOpen(true)}
-              className="mx-auto flex items-center gap-2 rounded-lg bg-white/10 px-4 py-2 text-sm text-white transition-colors hover:bg-white/20"
-            >
-              <Eye size={16} />
-              {viewCount} {viewCount === 1 ? "view" : "views"}
-            </button>
-          ) : (
-            // Someone else's status: react and reply
-            <>
-              <div className="flex items-center justify-center gap-3">
-                {STATUS_REACTIONS.map((emoji) => {
-                  const isSelected = emoji === myReaction;
-
-                  return (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => onReact(currentUpdate.id, emoji)}
-                      aria-label={`React with ${emoji}`}
-                      aria-pressed={isSelected}
-                      className={`flex size-10 items-center justify-center rounded-full text-xl transition ${
-                        isSelected
-                          ? "scale-110 bg-[#4BA6C6]/25 ring-2 ring-[#4BA6C6]"
-                          : "bg-white/10 hover:bg-white/20"
-                      }`}
-                    >
-                      {emoji}
-                    </button>
-                  );
-                })}
               </div>
+            )}
+          </div>
+        ) : (
+          <div className="relative flex h-full w-full items-center justify-center bg-black">
+            {currentUpdate.mediaUrl && (
+              <video
+                src={currentUpdate.mediaUrl}
+                autoPlay
+                playsInline
+                controls
+                onTimeUpdate={(event) => {
+                  const video = event.currentTarget;
 
-              {myReaction && (
-                <button
-                  type="button"
-                  onClick={() => onRemoveReaction(currentUpdate.id)}
-                  className="mx-auto text-xs text-white/60 transition-colors hover:text-white"
-                >
-                  Remove your reaction
-                </button>
-              )}
+                  if (
+                    Number.isFinite(video.duration) &&
+                    video.duration > 0
+                  ) {
+                    setProgress(video.currentTime / video.duration);
+                  }
+                }}
+                onEnded={handleNext}
+                className="max-h-full max-w-full object-contain"
+              />
+            )}
 
-              <form
-                onSubmit={handleReplySubmit}
-                className="flex items-center gap-3"
-              >
-                <input
-                  type="text"
-                  value={replyText}
-                  onChange={(event) => setReplyText(event.target.value)}
-                  placeholder="Reply to status..."
-                  maxLength={1000}
-                  className="h-12 min-w-0 flex-1 rounded-xl border border-white/20 bg-white/10 px-4 text-sm text-white outline-none placeholder:text-white/60 focus:border-white/50"
-                />
-
-                <button
-                  type="submit"
-                  disabled={!replyText.trim()}
-                  aria-label="Send reply"
-                  className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[#4BA6C6] text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <Send size={18} />
-                </button>
-              </form>
-            </>
-          )}
-        </footer>
-
-        {/* Navigation zones (z-10, below header and footer) */}
-        <div className="absolute inset-0 z-10 flex">
-          <button
-            type="button"
-            aria-label="Previous status"
-            onClick={handlePrevious}
-            className="h-full w-1/3"
-          />
-
-          <div className="h-full flex-1" />
-
-          <button
-            type="button"
-            aria-label="Next status"
-            onClick={handleNext}
-            className="h-full w-1/3"
-          />
-        </div>
-
-        {/* Viewers panel */}
-        {isViewersOpen && (
-          <div className="absolute inset-0 z-40 bg-background">
-            <StatusViewersPanel
-              status={currentUpdate}
-              onBack={() => setIsViewersOpen(false)}
-            />
+            {currentUpdate.content && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-20 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-6 pb-5 pt-12">
+                <p className="mx-auto max-w-xl text-center text-base font-medium text-white">
+                  {currentUpdate.content}
+                </p>
+              </div>
+            )}
           </div>
         )}
+      </main>
+
+      {/* Footer */}
+      <footer className="relative z-30 flex flex-col gap-3 border-t border-border bg-surface px-5 pt-3 pb-5">
+        {/* Reaction counts */}
+        {group.isCurrentUser && hasReactions && (
+          <div className="flex flex-wrap justify-center gap-2">
+            {Object.entries(reactionCounts).map(([emoji, count]) => (
+              <span
+                key={emoji}
+                className={`rounded-full border border-border px-3 py-1 text-sm text-foreground ${
+                  emoji === myReaction
+                    ? "bg-accent/15 ring-1 ring-accent"
+                    : "bg-surface-elevated"
+                }`}
+              >
+                {emoji} {count}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {group.isCurrentUser ? (
+          /* Your own status: show views */
+          <button
+            type="button"
+            onClick={() => setIsViewersOpen(true)}
+            className="mx-auto flex items-center gap-2 rounded-lg border border-border bg-surface-elevated px-4 py-2 text-sm text-foreground transition-colors hover:bg-background"
+          >
+            <Eye size={16} />
+            {viewCount} {viewCount === 1 ? "view" : "views"}
+          </button>
+        ) : (
+          /* Someone else's status: react and reply */
+          <>
+            <div className="flex items-center justify-center gap-3">
+              {STATUS_REACTIONS.map((emoji) => {
+                const isSelected = emoji === myReaction;
+
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => onReact(currentUpdate.id, emoji)}
+                    aria-label={`React with ${emoji}`}
+                    aria-pressed={isSelected}
+                    className={`flex size-10 items-center justify-center rounded-full text-xl transition ${
+                      isSelected
+                        ? "scale-110 bg-accent/15 ring-2 ring-accent"
+                        : "bg-surface-elevated hover:bg-background"
+                    }`}
+                  >
+                    {emoji}
+                  </button>
+                );
+              })}
+            </div>
+
+            {myReaction && (
+              <button
+                type="button"
+                onClick={() => onRemoveReaction(currentUpdate.id)}
+                className="mx-auto text-xs text-text-secondary transition-colors hover:text-foreground"
+              >
+                Remove your reaction
+              </button>
+            )}
+
+            <form
+              onSubmit={handleReplySubmit}
+              className="flex items-center gap-3"
+            >
+              <input
+                type="text"
+                value={replyText}
+                onChange={(event) => setReplyText(event.target.value)}
+                placeholder="Reply to status..."
+                maxLength={1000}
+                className="h-12 min-w-0 flex-1 rounded-xl border border-border bg-background px-4 text-sm text-foreground outline-none placeholder:text-text-secondary focus:border-accent"
+              />
+
+              <button
+                type="submit"
+                disabled={!replyText.trim()}
+                aria-label="Send reply"
+                className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-accent text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Send size={18} />
+              </button>
+            </form>
+          </>
+        )}
+      </footer>
+
+      {/* Navigation zones */}
+      <div className="absolute inset-0 z-10 flex">
+        <button
+          type="button"
+          aria-label="Previous status"
+          onClick={handlePrevious}
+          className="h-full w-1/3"
+        />
+
+        <div className="h-full flex-1" />
+
+        <button
+          type="button"
+          aria-label="Next status"
+          onClick={handleNext}
+          className="h-full w-1/3"
+        />
       </div>
+
+      {/* Viewers panel */}
+      {isViewersOpen && (
+        <div className="absolute inset-0 z-40 bg-background">
+          <StatusViewersPanel
+            status={currentUpdate}
+            onBack={() => setIsViewersOpen(false)}
+          />
+        </div>
+      )}
     </div>
-  );
+  </div>
+);
 }

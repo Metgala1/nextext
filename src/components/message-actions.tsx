@@ -3,7 +3,6 @@
 import {
   Copy,
   Forward,
-  MoreHorizontal,
   Reply,
   SmilePlus,
   Star,
@@ -57,7 +56,7 @@ export default function MessageActionsMenu({
   return (
     <div
       role="menu"
-      className="absolute right-0 top-full z-50 mt-2 w-48 rounded-default border border-border bg-surface p-1 shadow-xl"
+      className="absolute right-0 top-full z-50 mt-2 w-52 rounded-2xl border border-foreground/10 bg-surface/60 p-1.5 shadow-2xl shadow-black/40 ring-1 ring-inset ring-white/5 backdrop-blur-2xl backdrop-saturate-150"
     >
       {visibleActions.map((action) => {
         const Icon = action.icon;
@@ -69,11 +68,13 @@ export default function MessageActionsMenu({
             type="button"
             role="menuitem"
             onClick={() => onAction(action.id)}
-            className={`flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors hover:bg-surface-elevated ${
-              isDelete ? "text-red-400" : "text-foreground"
+            className={`flex h-10 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
+              isDelete
+                ? "text-red-500 hover:bg-red-500/15"
+                : "text-foreground hover:bg-foreground/10"
             }`}
           >
-            <Icon size={16} />
+            <Icon size={16} aria-hidden="true" />
             {action.label}
           </button>
         );

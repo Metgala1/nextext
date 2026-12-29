@@ -7,9 +7,9 @@ import {
   LogOut,
   Bell,
   BellOff,
+  Camera,
+  Search,
 } from "lucide-react";
-
-import { Search } from "lucide-react";
 import { useState } from "react";
 
 import type { ConversationParticipant } from "@/data/conversation";
@@ -35,6 +35,24 @@ type GroupDetailsProps = {
   onDemoteMember: (participantId: string) => void;
 };
 
+const AVATAR_COLORS = [
+  "bg-[#f2c28b] text-[#3a2206]",
+  "bg-[#9fd8b4] text-[#0c2e1b]",
+  "bg-[#c9b8f5] text-[#21163f]",
+  "bg-[#f4b4c4] text-[#3d1220]",
+];
+
+function getAvatarColor(value: string) {
+  return AVATAR_COLORS[(value.toUpperCase().charCodeAt(0) || 0) % AVATAR_COLORS.length];
+}
+
+const glassCard =
+  "rounded-2xl border border-foreground/10 bg-foreground/5 ring-1 ring-inset ring-white/5 backdrop-blur-xl";
+const iconButton =
+  "flex size-9 shrink-0 items-center justify-center rounded-xl bg-foreground/5 transition-colors hover:bg-foreground/10 focus-visible:outline-2 focus-visible:outline-accent";
+const chipButton =
+  "rounded-lg bg-foreground/5 px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-foreground/10 focus-visible:outline-2 focus-visible:outline-accent";
+
 export default function GroupDetails({
   name,
   initials,
@@ -53,7 +71,7 @@ export default function GroupDetails({
   isMuted,
   onToggleMute,
   currentUserId,
-  onDemoteMember
+  onDemoteMember,
 }: GroupDetailsProps) {
   const isCurrentUserAdmin = participants.some(
     (participant) =>
@@ -62,224 +80,189 @@ export default function GroupDetails({
 
   const [participantSearch, setParticipantSearch] = useState("");
   const filteredParticipants = participants.filter((participant) =>
-  participant.name
-    .toLowerCase()
-    .includes(participantSearch.trim().toLowerCase()));
+    participant.name.toLowerCase().includes(participantSearch.trim().toLowerCase()),
+  );
 
   return (
     <aside
       aria-label="Group details"
-      className="flex h-full w-80 shrink-0 flex-col border-l border-border bg-surface"
+      className="relative isolate flex h-full w-80 shrink-0 flex-col border-l border-foreground/10 bg-surface/50 backdrop-blur-2xl backdrop-saturate-150"
     >
-      <header className="flex h-[76px] shrink-0 items-center justify-between border-b border-border px-5">
-        <h2 className="text-sm font-semibold">Group details</h2>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-72 bg-[radial-gradient(ellipse_at_top,var(--color-accent),transparent_70%)] opacity-25" />
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close group details"
-          className="flex size-9 items-center justify-center rounded-default text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
-        >
+      <header className="flex h-[76px] shrink-0 items-center justify-between border-b border-foreground/10 px-5">
+        <h2 className="text-[15px] font-bold text-foreground">Group details</h2>
+
+        <button type="button" onClick={onClose} aria-label="Close group details" className={`${iconButton} text-text-secondary`}>
           <X size={18} aria-hidden="true" />
         </button>
       </header>
 
-      <div className="flex flex-col items-center gap-3 border-b border-border px-5 py-8">
-        <div className="mx-auto flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-elevated text-2xl font-semibold text-foreground">
-          {photoUrl ? (
-            <img
-              src={photoUrl}
-              alt={`${name} group photo`}
-              className="block size-full rounded-full object-cover"
-            />
-          ) : (
-            <span>{initials}</span>
-          )}
-        </div>
-
-        {createdBy === currentUserId && (
-          <button
-            type="button"
-            onClick={onEditPhoto}
-            className="mt-2 text-sm font-medium text-accent transition-colors hover:opacity-80"
-          >
-            Edit photo
-          </button>
-        )}
-
-        <h3 className="text-base font-semibold">{name}</h3>
-
-        {isCurrentUserAdmin && (
-          <button
-            type="button"
-            onClick={onEditName}
-            className="inline-flex items-center gap-1 text-sm font-medium text-[#4BA6C6] transition-colors hover:text-[#69B9D4]"
-          >
-            <Pencil size={14} aria-hidden="true" />
-            Edit
-          </button>
-        )}
-
-        <p className="text-xs text-text-secondary">
-          {participants.length} members
-        </p>
-      </div>
-
-      <div className="border-b border-border px-5 py-3">
-        <button
-          type="button"
-          onClick={onToggleMute}
-          aria-pressed={isMuted}
-          className="flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-surface-elevated"
-        >
-          {isMuted ? (
-            <Bell size={16} aria-hidden="true" />
-          ) : (
-            <BellOff size={16} aria-hidden="true" />
-          )}
-          {isMuted ? "Unmute notifications" : "Mute notifications"}
-        </button>
-      </div>
-
-      <div className="border-b border-border p-5">
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
-            Description
-          </h3>
-
-          {isCurrentUserAdmin && (
-          <button
-            type="button"
-            onClick={onEditDescription}
-              className="text-sm font-medium text-[#4BA6C6] transition-colors hover:text-[#69B9D4]"
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col items-center px-5 pb-5 pt-7">
+          <div className="relative">
+            <div
+              className={`flex size-24 items-center justify-center overflow-hidden rounded-full text-3xl font-bold shadow-xl shadow-black/30 ring-4 ring-foreground/10 ${getAvatarColor(name)}`}
             >
-              Edit
-            </button>
-          )}
-        </div>
-
-        <p className="text-sm leading-6 text-text-secondary">
-          {description || "No group description yet."}
-        </p>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
-            Members
-          </h3>
-
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1 text-xs text-text-secondary">
-              <Users size={14} aria-hidden="true" />
-              {participants.length}
-            </span>
-
-            <button
-              type="button"
-              onClick={onAddMembers}
-              aria-label="Add members"
-              title="Add members"
-              className="text-[#4BA6C6] transition-colors hover:text-[#69B9D4]"
-            >
-              <UserPlus className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-          <div className="relative mb-4">
-          <Search
-            size={16}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-secondary"
-          />
-
-          <input
-            type="text"
-            value={participantSearch}
-            onChange={(event) => setParticipantSearch(event.target.value)}
-            placeholder="Search participants"
-            className="w-full rounded-lg border border-border bg-elevated py-2.5 pl-9 pr-3 text-sm text-foreground outline-none transition-colors focus:border-accent"
-          />
-        </div>
-
-        {filteredParticipants.length === 0 && (
-          <p className="py-6 text-center text-sm text-secondary">
-            No participants found.
-          </p>
-        )}
-        <div className="space-y-3">
-          {filteredParticipants.map((participant) => (
-            <div key={participant.id} className="flex items-center gap-3">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-xs font-semibold text-foreground">
-                {participant.initials}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-foreground">
-                  {participant.name}
-                </p>
-
-                {participant.id === createdBy && (
-                  <p className="mt-0.5 text-xs text-text-secondary">
-                    Group creator
-                  </p>
-                )}
-              </div>
-
-              {participant.role === "admin" && (
-                <span className="rounded-md bg-accent/10 px-2 py-1 text-xs font-medium text-accent">
-                  Admin
-                </span>
+              {photoUrl ? (
+                <img src={photoUrl} alt={`${name} group photo`} className="size-full object-cover" />
+              ) : (
+                <span>{initials}</span>
               )}
-
-              {isCurrentUserAdmin &&
-                participant.id !== currentUserId &&
-                participant.role === "member" && (
-                  <button
-                    type="button"
-                    onClick={() => onPromoteMember(participant.id)}
-                    className="text-sm font-medium text-[#4BA6C6] transition-colors hover:text-[#69B9D4]"
-                  >
-                    Make admin
-                  </button>
-                )}
-
-              {isCurrentUserAdmin &&
-                participant.id !== currentUserId &&
-                participant.role === "admin" &&
-                (currentUserId === createdBy) && (
-                  <button
-                    type="button"
-                    onClick={() => onDemoteMember(participant.id)}
-                    className="text-sm font-medium text-text-secondary transition-colors hover:text-foreground"
-                  >
-                    Demote
-                  </button>
-                )}
-
-              {isCurrentUserAdmin &&
-                participant.id !== currentUserId &&
-                participant.id !== createdBy && (
-                  <button
-                    type="button"
-                    onClick={() => onRemoveMember(participant.id)}
-                    aria-label={`Remove ${participant.name}`}
-                    title="Remove member"
-                    className="text-red-500 transition-colors hover:text-red-400"
-                  >
-                    <UserMinus size={18} aria-hidden="true" />
-                  </button>
-                )}
             </div>
-          ))}
+
+            {createdBy === currentUserId && (
+              <button
+                type="button"
+                onClick={onEditPhoto}
+                aria-label="Edit photo"
+                title="Edit photo"
+                className="absolute -bottom-1 -right-1 flex size-9 items-center justify-center rounded-full bg-accent text-[#08161c] shadow-lg hover:opacity-90"
+              >
+                <Camera size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="mt-4 flex max-w-full items-center gap-2">
+            <h3 className="min-w-0 truncate text-[22px] font-bold text-foreground">{name}</h3>
+
+            {isCurrentUserAdmin && (
+              <button type="button" onClick={onEditName} aria-label="Edit group name" title="Edit name" className={`${iconButton} text-accent`}>
+                <Pencil size={15} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <p className="text-[13px] text-text-secondary">
+            {participants.length} {participants.length === 1 ? "member" : "members"}
+          </p>
+        </div>
+
+        <div className="space-y-3 px-4 pb-4">
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-pressed={isMuted}
+            className={`flex h-12 w-full items-center justify-center gap-2 text-sm font-semibold text-foreground transition-colors hover:bg-foreground/10 ${glassCard}`}
+          >
+            {isMuted ? <Bell size={16} aria-hidden="true" /> : <BellOff size={16} aria-hidden="true" />}
+            {isMuted ? "Unmute notifications" : "Mute notifications"}
+          </button>
+
+          <section className={`p-4 ${glassCard}`}>
+            <div className="mb-1 flex items-center justify-between">
+              <h3 className="text-[13px] font-semibold text-text-secondary">Description</h3>
+
+              {isCurrentUserAdmin && (
+                <button type="button" onClick={onEditDescription} className={`${chipButton} text-accent`}>
+                  Edit
+                </button>
+              )}
+            </div>
+
+            <p className="break-words text-sm leading-6 text-foreground">
+              {description || "No group description yet."}
+            </p>
+          </section>
+
+          <section className={`p-3 ${glassCard}`}>
+            <div className="mb-3 flex items-center justify-between px-1">
+              <h3 className="flex items-center gap-2 text-[13px] font-semibold text-text-secondary">
+                <Users size={14} aria-hidden="true" />
+                Members ({participants.length})
+              </h3>
+
+              <button type="button" onClick={onAddMembers} aria-label="Add members" title="Add members" className={`${iconButton} text-accent`}>
+                <UserPlus size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="relative mb-2">
+              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary" />
+              <input
+                type="text"
+                value={participantSearch}
+                onChange={(event) => setParticipantSearch(event.target.value)}
+                placeholder="Search participants"
+                aria-label="Search participants"
+                className="h-10 w-full rounded-xl border border-foreground/10 bg-background/40 pl-9 pr-3 text-sm text-foreground outline-none focus:border-accent"
+              />
+            </div>
+
+            {filteredParticipants.length === 0 && (
+              <p className="py-6 text-center text-sm text-text-secondary">No participants found.</p>
+            )}
+
+            <ul className="space-y-1">
+              {filteredParticipants.map((participant) => {
+                const canManage = isCurrentUserAdmin && participant.id !== currentUserId;
+                const canPromote = canManage && participant.role === "member";
+                const canDemote = canManage && participant.role === "admin" && currentUserId === createdBy;
+
+                return (
+                  <li key={participant.id} className="flex items-center gap-3 rounded-xl p-1.5 hover:bg-foreground/5">
+                    <span
+                      className={`flex size-10 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${getAvatarColor(participant.name)}`}
+                    >
+                      {participant.initials}
+                    </span>
+
+                    {/* Actions sit under the name, so long names keep their space */}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-foreground">{participant.name}</p>
+
+                      {participant.id === createdBy && (
+                        <p className="text-xs text-text-secondary">Group creator</p>
+                      )}
+
+                      {(canPromote || canDemote) && (
+                        <div className="mt-1">
+                          {canPromote && (
+                            <button type="button" onClick={() => onPromoteMember(participant.id)} className={`${chipButton} text-accent`}>
+                              Make admin
+                            </button>
+                          )}
+                          {canDemote && (
+                            <button type="button" onClick={() => onDemoteMember(participant.id)} className={`${chipButton} text-text-secondary`}>
+                              Demote
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {participant.role === "admin" && (
+                      <span className="shrink-0 rounded-full bg-accent/15 px-2.5 py-1 text-[11px] font-bold text-accent">
+                        Admin
+                      </span>
+                    )}
+
+                    {canManage && participant.id !== createdBy && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveMember(participant.id)}
+                        aria-label={`Remove ${participant.name}`}
+                        title="Remove member"
+                        className={`${iconButton} text-red-500`}
+                      >
+                        <UserMinus size={16} aria-hidden="true" />
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
         </div>
       </div>
 
       {createdBy !== currentUserId && (
-        <div className="shrink-0 border-t border-border p-5">
+        <div className="shrink-0 border-t border-foreground/10 p-4">
           <button
             type="button"
             onClick={onLeaveGroup}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/30 px-4 py-3 text-sm font-medium text-red-500 transition-colors hover:bg-red-500/10"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 text-sm font-semibold text-red-500 transition-colors hover:bg-red-500/20"
           >
             <LogOut size={16} aria-hidden="true" />
             Leave group

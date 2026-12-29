@@ -4019,54 +4019,78 @@ export default function Workspace() {
             )}
           </div>
         ) : activeNavigationItem === "Status" ? (
-          <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-            {isCreatingTextStatus ? (
-              <CreateTextStatus
-                onBack={() => setIsCreatingTextStatus(false)}
-                onPublish={handlePublishTextStatus}
-              />
-            ) : (
-              <StatusListScreen
-                statusGroups={statusGroups}
-                currentUserId={currentUserId}
-                onCreateStatus={() => setIsCreatingTextStatus(true)}
-                onSelectStatus={setSelectedStatusGroup}
-                onOpenPrivacy={() => setIsStatusPrivacyOpen(true)}
-              />
-            )}
+            <div className="flex h-screen min-w-0 flex-1 overflow-hidden">
+              {/* Left panel: Status list */}
+              <div className="flex w-[30rem] max-w-[38%] min-w-0 shrink-0 overflow-hidden">
+                {isCreatingTextStatus ? (
+                  <CreateTextStatus
+                    onBack={() => setIsCreatingTextStatus(false)}
+                    onPublish={handlePublishTextStatus}
+                  />
+                ) : (
+                  <StatusListScreen
+                    statusGroups={statusGroups}
+                    currentUserId={currentUserId}
+                    onCreateStatus={() => setIsCreatingTextStatus(true)}
+                    onSelectStatus={setSelectedStatusGroup}
+                    onOpenPrivacy={() => setIsStatusPrivacyOpen(true)}
+                  />
+                )}
+              </div>
 
-            {activeStatusGroup !== null && (
-              <StatusViewer
-                onReact={handleStatusReaction}
-                onReply={handleStatusReply}
-                onViewStatus={handleViewStatus}
-                group={activeStatusGroup}
-                onDeleteStatus={handleDeleteStatus}
-                onClose={() => setSelectedStatusGroup(null)}
-                onRemoveReaction={handleRemoveStatusReaction}
+              {/* Right panel: Status viewer */}
+              <div className="flex min-w-0 flex-1 overflow-hidden">
+                {activeStatusGroup !== null ? (
+                  <StatusViewer
+                    onReact={handleStatusReaction}
+                    onReply={handleStatusReply}
+                    onViewStatus={handleViewStatus}
+                    group={activeStatusGroup}
+                    onDeleteStatus={handleDeleteStatus}
+                    onClose={() => setSelectedStatusGroup(null)}
+                    onRemoveReaction={handleRemoveStatusReaction}
+                  />
+                ) : (
+                  <div className="flex min-w-0 flex-1 items-center justify-center text-sm text-text-secondary">
+                    Select a status to view updates.
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : activeNavigationItem === "Broadcast" ? (
+          <div className="flex h-screen min-w-0 flex-1 overflow-hidden">
+            {/* Left panel: Broadcast lists */}
+            <div className="flex w-[30rem] max-w-[38%] min-w-0 shrink-0 overflow-hidden">
+              <BroadcastListScreen
+                broadcastLists={broadcastLists}
+                onCreateBroadcast={() => setIsCreateBroadcastOpen(true)}
+                onSelectBroadcast={(broadcastId) => {
+                  setSelectedBroadcastId(broadcastId);
+                }}
               />
-            )}
-          </div>
-        ) : activeNavigationItem === "Broadcast" && selectedBroadcast ? (
-          <BroadcastDetailScreen
-            onDelete={() => setIsDeleteBroadcastOpen(true)}
-            onManageRecipients={() => setIsEditBroadcastRecipientsOpen(true)}
-            onRename={() => setIsRenameBroadcastOpen(true)}
-            broadcast={selectedBroadcast}
-            recipients={selectedBroadcastRecipients}
-            messages={broadcastMessages[selectedBroadcast.id] ?? []}
-            onSendMessage={handleSendBroadcastMessage}
-            onBack={() => setSelectedBroadcastId(null)}
-          />
-        ) : activeNavigationItem === "Broadcast" ? (
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <BroadcastListScreen
-              broadcastLists={broadcastLists}
-              onCreateBroadcast={() => setIsCreateBroadcastOpen(true)}
-              onSelectBroadcast={(broadcastId) => {
-                setSelectedBroadcastId(broadcastId);
-              }}
-            />
+            </div>
+
+            {/* Right panel: Selected broadcast */}
+            <div className="flex min-w-0 flex-1 overflow-hidden">
+              {selectedBroadcast ? (
+                <BroadcastDetailScreen
+                  onDelete={() => setIsDeleteBroadcastOpen(true)}
+                  onManageRecipients={() =>
+                    setIsEditBroadcastRecipientsOpen(true)
+                  }
+                  onRename={() => setIsRenameBroadcastOpen(true)}
+                  broadcast={selectedBroadcast}
+                  recipients={selectedBroadcastRecipients}
+                  messages={broadcastMessages[selectedBroadcast.id] ?? []}
+                  onSendMessage={handleSendBroadcastMessage}
+                  onBack={() => setSelectedBroadcastId(null)}
+                />
+              ) : (
+                <div className="flex min-w-0 flex-1 items-center justify-center text-sm text-text-secondary">
+                  Select a broadcast list to view its messages.
+                </div>
+              )}
+            </div>
           </div>
         ) : activeNavigationItem === "Settings" ? (
           <SettingsScreen />

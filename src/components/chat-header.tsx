@@ -1,4 +1,3 @@
-
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -42,7 +41,15 @@ type ChatHeaderProps = {
 };
 
 const actionClass =
-  "flex size-10 items-center justify-center rounded-xl border border-transparent text-text-secondary transition-colors duration-150 hover:border-border hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+  "flex size-11 items-center justify-center rounded-xl border border-border bg-surface text-foreground transition-colors duration-150 hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
+// Same palette and rule as the lists, so each person keeps one colour
+const AVATAR_COLORS = [
+  "bg-[#f2c28b] text-[#3a2206]",
+  "bg-[#9fd8b4] text-[#0c2e1b]",
+  "bg-[#c9b8f5] text-[#21163f]",
+  "bg-[#f4b4c4] text-[#3d1220]",
+];
 
 export default function ChatHeader({
   name,
@@ -118,10 +125,7 @@ export default function ChatHeader({
     if (isOnline) {
       return (
         <span className="flex items-center gap-1.5 text-online">
-          <span
-            aria-hidden="true"
-            className="size-1.5 rounded-full bg-online"
-          />
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-online" />
           Online
         </span>
       );
@@ -131,15 +135,17 @@ export default function ChatHeader({
   }
 
   return (
-    <header className="absolute inset-x-0 top-0 z-30 flex h-[76px] items-center gap-4 border-b border-border/50 bg-background/50 px-5 backdrop-blur-sm">
+    <header className="absolute inset-x-0 top-0 z-30 flex h-[76px] items-center gap-4 border-b border-border px-7 before:absolute before:inset-0 before:-z-10 before:bg-background/70 before:backdrop-blur-md">
       <button
         type="button"
         onClick={onNameClick}
-        className="group flex min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+        className="flex min-w-0 items-center gap-3.5 rounded-[14px] p-1.5 pr-3 text-left transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
         <span
           aria-hidden="true"
-          className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent/15 text-sm font-semibold text-accent ring-1 ring-border"
+          className={`flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full text-[15px] font-bold ${
+            AVATAR_COLORS[(name.toUpperCase().charCodeAt(0) || 0) % AVATAR_COLORS.length]
+          }`}
         >
           {photoUrl ? (
             <img src={photoUrl} alt="" className="size-full object-cover" />
@@ -149,27 +155,20 @@ export default function ChatHeader({
         </span>
 
         <span className="min-w-0">
-          <span className="block truncate text-[15px] font-semibold leading-tight tracking-tight text-foreground transition-colors group-hover:text-accent">
+          <span className="block truncate text-lg font-bold leading-tight text-foreground">
             {name}
           </span>
 
-          <span
-            aria-live="polite"
-            className="mt-1 block truncate text-xs leading-tight text-text-secondary"
-          >
+          <span aria-live="polite" className="block truncate text-[13px] text-text-secondary">
             {renderStatus()}
           </span>
         </span>
       </button>
 
       {isGroup && ongoingGroupCall && (
-        <div className="ml-auto flex min-w-0 shrink items-center gap-3 rounded-lg border border-border bg-surface px-3 py-2">
-          <span className="flex shrink-0 items-center gap-2 text-sm font-medium text-foreground">
-            {ongoingGroupCall.call_type === "video" ? (
-              <Video size={17} />
-            ) : (
-              <Phone size={17} />
-            )}
+        <div className="ml-auto flex min-w-0 shrink items-center gap-3 rounded-xl border border-accent/40 bg-accent/15 py-1.5 pl-3 pr-1.5">
+          <span className="flex shrink-0 items-center gap-2 text-sm font-semibold text-foreground">
+            {ongoingGroupCall.call_type === "video" ? <Video size={17} /> : <Phone size={17} />}
             <span className="hidden lg:inline">Call in progress</span>
           </span>
 
@@ -181,7 +180,7 @@ export default function ChatHeader({
                 ? onReturnToGroupCall
                 : onJoinGroupCall
             }
-            className="shrink-0 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-8 shrink-0 rounded-lg bg-accent px-4 text-xs font-bold text-[#08161c] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isGroupCallJoining
               ? "Joining..."
@@ -192,7 +191,7 @@ export default function ChatHeader({
         </div>
       )}
 
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={onStartVoiceCall}
@@ -200,7 +199,7 @@ export default function ChatHeader({
           title="Voice call"
           className={actionClass}
         >
-          <Phone size={19} strokeWidth={1.8} aria-hidden="true" />
+          <Phone size={18} aria-hidden="true" />
         </button>
 
         <button
@@ -210,10 +209,8 @@ export default function ChatHeader({
           title="Video call"
           className={actionClass}
         >
-          <Video size={20} strokeWidth={1.8} aria-hidden="true" />
+          <Video size={19} aria-hidden="true" />
         </button>
-
-        <div className="mx-2 h-6 w-px bg-border" />
 
         <div ref={menuRef} className="relative">
           <button
@@ -225,11 +222,7 @@ export default function ChatHeader({
             onClick={() => setIsMenuOpen((open) => !open)}
             className={actionClass}
           >
-            <EllipsisVertical
-              size={20}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
+            <EllipsisVertical size={19} aria-hidden="true" />
           </button>
 
           {isMenuOpen &&
