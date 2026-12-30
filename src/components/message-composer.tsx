@@ -756,7 +756,7 @@ return (
         (!draft.trim() && selectedFiles.length === 0)
       }
       aria-label={editingMessage ? "Save changes" : "Send message"}
-     className={`flex size-12 shrink-0 items-center justify-center rounded-full bg-accent text-[#06141A] transition-colors duration-[180ms] hover:brightness-110 ${disabledControlClass}`}
+     className={`flex size-12 shrink-0 items-center justify-center rounded-full border border-white/30 bg-accent/70 bg-linear-to-b from-white/25 via-white/5 to-transparent text-[#06141A] shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_8px_20px_-6px_rgba(0,0,0,0.5)] backdrop-blur-md transition-all duration-[180ms] hover:bg-accent/85 hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_10px_24px_-6px_rgba(0,0,0,0.6)] ${disabledControlClass}`}
     >
       {editingMessage ? (
         <Save size={21} />

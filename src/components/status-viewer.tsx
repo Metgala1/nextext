@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { UserStatusGroup, StatusUpdate } from "@/data/status";
-import { X, MoreHorizontal, Eye, Send } from "lucide-react";
+import { ArrowLeft, X, MoreHorizontal, Eye, Send } from "lucide-react";
 import StatusViewersPanel from "@/components/status-viewers-panel";
-import { CURRENT_USER_ID } from "@/data/users";
 import { getStatusViewers } from "@/lib/statuses-api";
 
 const STATUS_DURATION = 5000;
@@ -288,13 +287,14 @@ return (
           )}
 
           <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close status viewer"
-            className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
-          >
-            <X size={21} />
-          </button>
+          type="button"
+          onClick={onClose}
+          aria-label="Back to status list"
+          className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+        >
+          <ArrowLeft size={21} className="lg:hidden" />
+          <X size={21} className="hidden lg:block" />
+        </button>
         </div>
       </header>
 

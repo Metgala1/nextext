@@ -47,3 +47,6 @@ backend/**/*.py[cod]
 backend/.env
 !backend/.env.example
 backend/logs/
+
+# Database backups
+/backups/

@@ -41,7 +41,7 @@ export default function ConversationList({
   return (
     <section
       aria-label="Conversations"
-      className="flex h-screen min-h-0 w-[350px] shrink-0 flex-col overflow-hidden border-r border-border bg-background"
+      className="flex h-full min-h-0 w-full shrink-0 flex-col overflow-hidden border-r border-border bg-background lg:w-[350px]"
     >
       <header className="border-b border-border px-4 pb-4 pt-6">
         <div className="mb-5 flex items-center justify-between gap-3">

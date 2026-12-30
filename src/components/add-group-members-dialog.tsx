@@ -21,50 +21,50 @@ export default function AddGroupMembersDialog({
   existingMemberIds,
   onClose,
   onAddMembers,
-  isAdding
+  isAdding,
 }: AddGroupMembersDialogProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const availableContacts = contacts.filter(
-    (contact) => !existingMemberIds.includes(contact.id)
+    (contact) => !existingMemberIds.includes(contact.id),
   );
 
   function handleToggleContact(contactId: string) {
     setSelectedIds((previous) =>
       previous.includes(contactId)
         ? previous.filter((id) => id !== contactId)
-        : [...previous, contactId]
+        : [...previous, contactId],
     );
   }
 
-async function handleSubmit() {
-  if (selectedIds.length === 0 || isAdding) return;
+  async function handleSubmit() {
+    if (selectedIds.length === 0 || isAdding) return;
 
-  setFeedback(null);
+    setFeedback(null);
 
-  try {
-    const result = await onAddMembers(selectedIds);
+    try {
+      const result = await onAddMembers(selectedIds);
 
-    if (result.skipped_user_ids.length > 0) {
-      setSelectedIds(result.skipped_user_ids);
+      if (result.skipped_user_ids.length > 0) {
+        setSelectedIds(result.skipped_user_ids);
 
-      setFeedback(
-        "Some members couldn't be added because they are no longer eligible contacts or are already group members.",
-      );
+        setFeedback(
+          "Some members couldn't be added because they are no longer eligible contacts or are already group members.",
+        );
 
-      return;
+        return;
+      }
+
+      onClose();
+    } catch {
+      setFeedback("Couldn't add members. Please try again.");
     }
-
-    onClose();
-  } catch {
-    setFeedback("Couldn't add members. Please try again.");
   }
-}
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-3 sm:p-4"
       onClick={() => {
         if (!isAdding) onClose();
       }}
@@ -73,11 +73,11 @@ async function handleSubmit() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-members-title"
-        className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-xl"
+        className="my-auto flex max-h-[calc(100dvh-1.5rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-xl sm:max-h-[calc(100dvh-2rem)] sm:p-5"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="mb-5 flex items-center justify-between">
-          <div>
+        <div className="mb-4 flex shrink-0 items-center justify-between gap-3 sm:mb-5">
+          <div className="min-w-0">
             <h2
               id="add-members-title"
               className="text-lg font-semibold text-[var(--foreground)]"
@@ -96,13 +96,13 @@ async function handleSubmit() {
             }}
             disabled={isAdding}
             aria-label="Close dialog"
-            className="rounded-lg px-3 py-2 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--elevated)]"
+            className="shrink-0 rounded-lg px-3 py-2 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--elevated)] disabled:opacity-40"
           >
             ✕
           </button>
         </div>
 
-        <div className="max-h-80 space-y-2 overflow-y-auto">
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain">
           {availableContacts.length > 0 ? (
             availableContacts.map((contact) => {
               const isSelected = selectedIds.includes(contact.id);
@@ -117,14 +117,14 @@ async function handleSubmit() {
                     disabled={isAdding}
                     checked={isSelected}
                     onChange={() => handleToggleContact(contact.id)}
-                    className="h-4 w-4 accent-[#4BA6C6]"
+                    className="h-4 w-4 shrink-0 accent-[#4BA6C6]"
                   />
 
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--elevated)] text-sm font-semibold text-[var(--foreground)]">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--elevated)] text-sm font-semibold text-[var(--foreground)]">
                     {contact.initials}
                   </div>
 
-                  <span className="text-sm font-medium text-[var(--foreground)]">
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--foreground)]">
                     {contact.name}
                   </span>
                 </label>
@@ -137,12 +137,21 @@ async function handleSubmit() {
           )}
         </div>
 
-        <div className="mt-5 flex justify-end gap-3">
+        {feedback && (
+          <p
+            role="status"
+            className="mt-3 shrink-0 text-sm text-amber-500"
+          >
+            {feedback}
+          </p>
+        )}
+
+        <div className="mt-4 flex shrink-0 justify-end gap-2 border-t border-[var(--border)] pt-4 sm:mt-5 sm:gap-3">
           <button
             type="button"
             onClick={onClose}
             disabled={isAdding}
-            className="rounded-lg px-4 py-2 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--elevated)]"
+            className="flex-1 rounded-lg px-4 py-3 text-sm text-[var(--secondary)] transition-colors hover:bg-[var(--elevated)] disabled:opacity-40 sm:flex-none sm:py-2"
           >
             Cancel
           </button>
@@ -151,19 +160,11 @@ async function handleSubmit() {
             type="button"
             onClick={handleSubmit}
             disabled={selectedIds.length === 0 || isAdding}
-            className="rounded-lg bg-[#4BA6C6] px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex-1 rounded-lg bg-[#4BA6C6] px-4 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none sm:py-2"
           >
             {isAdding ? "Adding members..." : `Add ${selectedIds.length} members`}
           </button>
         </div>
-        {feedback && (
-          <p
-            role="status"
-            className="mt-3 text-sm text-amber-500"
-          >
-            {feedback}
-          </p>
-        )}
       </section>
     </div>
   );

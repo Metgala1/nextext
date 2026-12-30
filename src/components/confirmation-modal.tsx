@@ -1,3 +1,4 @@
+
 "use client";
 
 import { AlertTriangle, X } from "lucide-react";
@@ -32,6 +33,7 @@ export default function ConfirmationModal({
   // Keep the latest onCancel without re-running the focus effect when the
   // parent passes a new function on every render.
   const onCancelRef = useRef(onCancel);
+
   useEffect(() => {
     onCancelRef.current = onCancel;
   }, [onCancel]);
@@ -57,6 +59,7 @@ export default function ConfirmationModal({
 
       const focusable =
         dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+
       const first = focusable?.[0];
       const last = focusable?.[focusable.length - 1];
 
@@ -87,7 +90,7 @@ export default function ConfirmationModal({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/60 p-3 sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCancel();
       }}
@@ -99,7 +102,7 @@ export default function ConfirmationModal({
         aria-labelledby="confirmation-title"
         aria-describedby="confirmation-description"
         tabIndex={-1}
-        className="w-full max-w-md rounded-default border border-border bg-surface p-6 shadow-2xl"
+        className="my-auto w-full max-w-md rounded-default border border-border bg-surface p-4 shadow-2xl sm:p-6"
       >
         <div className="mb-5 flex items-start justify-between">
           <div
@@ -133,12 +136,12 @@ export default function ConfirmationModal({
           {description}
         </p>
 
-        <div className="mt-7 flex justify-end gap-3">
+        <div className="mt-6 flex justify-end gap-2 sm:mt-7 sm:gap-3">
           <button
             type="button"
             ref={cancelButtonRef}
             onClick={onCancel}
-            className="rounded-default border border-border px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-surface-elevated"
+            className="flex-1 rounded-default border border-border px-4 py-3 text-sm font-medium text-foreground transition-colors hover:bg-surface-elevated sm:flex-none sm:py-2.5"
           >
             Cancel
           </button>
@@ -146,7 +149,7 @@ export default function ConfirmationModal({
           <button
             type="button"
             onClick={onConfirm}
-            className={`rounded-default px-4 py-2.5 text-sm font-medium text-white transition-colors ${
+            className={`flex-1 rounded-default px-4 py-3 text-sm font-medium text-white transition-colors sm:flex-none sm:py-2.5 ${
               destructive
                 ? "bg-red-600 hover:bg-red-700"
                 : "bg-accent hover:opacity-90"

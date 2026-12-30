@@ -3,7 +3,7 @@
 import AppShell from "@/components/app-shell";
 import NavigationRail from "@/components/navigation-rail";
 import ConversationList from "@/components/conversation-list";
-import { MessageSquareText, Pin, X, Video, Phone } from "lucide-react";
+import { MessageSquareText, Pin, X, Video, Phone, ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/auth-context";
@@ -3753,7 +3753,18 @@ export default function Workspace() {
   if (isLoading || !isAuthenticated || !minDelayDone) {
     return (
       <AppShell>
-        <main className="flex h-screen items-center justify-center">
+        <main
+          className={`flex h-dvh overflow-hidden ${
+          hasActiveChat ||
+          (activeNavigationItem === "Contacts" && Boolean(selectedContactDetails)) ||
+          (activeNavigationItem === "Calls" && Boolean(selectedCallDetails)) ||
+          (activeNavigationItem === "Status" &&
+            (activeStatusGroup !== null || isCreatingTextStatus)) ||
+          (activeNavigationItem === "Broadcast" && Boolean(selectedBroadcast))
+            ? "pb-0"
+            : "pb-[calc(4rem+env(safe-area-inset-bottom))]"
+        } lg:pb-0`}
+        >
           {isLoading || !minDelayDone ? (
             <WorkSpaceLoader />
           ) : (
@@ -3782,7 +3793,14 @@ export default function Workspace() {
 
   return (
     <AppShell>
-      <main className="flex h-screen overflow-hidden">
+      <main
+        className={`flex h-dvh overflow-hidden ${
+          hasActiveChat ||
+          (activeNavigationItem === "Broadcast" && Boolean(selectedBroadcast))
+            ? "pb-0"
+            : "pb-[calc(4rem+env(safe-area-inset-bottom))]"
+        } lg:pb-0`}
+      >
         <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
 
         <ConfirmationModal
@@ -3881,7 +3899,7 @@ export default function Workspace() {
           </div>
         )}
 
-        <NavigationRail
+       <NavigationRail
           onCreateGroup={() => setIsCreateGroupOpen(true)}
           activeItem={activeNavigationItem}
           onNavigate={(item) => {
@@ -3894,8 +3912,15 @@ export default function Workspace() {
             navigateToSection(item);
           }}
           onOpenStarredMessages={handleOpenStarredMessages}
+          hideMobile={
+          (activeNavigationItem === "Messages" && hasActiveChat) ||
+          (activeNavigationItem === "Contacts" && Boolean(selectedContactDetails)) ||
+          (activeNavigationItem === "Calls" && Boolean(selectedCallDetails)) ||
+          (activeNavigationItem === "Status" &&
+            (activeStatusGroup !== null || isCreatingTextStatus)) ||
+          (activeNavigationItem === "Broadcast" && Boolean(selectedBroadcast))
+        }
         />
-
         {activeNavigationItem === "Starred Messages" ? (
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
             <StarredMessages
@@ -3912,15 +3937,25 @@ export default function Workspace() {
             />
           </div>
         ) : activeNavigationItem === "Contacts" ? (
-          <div className="flex min-w-0 flex-1 overflow-hidden">
+        <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div
+            className={`h-full min-h-0 shrink-0 overflow-hidden ${
+              selectedContactDetails
+                ? "hidden lg:flex"
+                : "flex w-full lg:w-auto"
+            }`}
+          >
             <ContactsScreen
               onViewDetails={setSelectedContactDetails}
               refreshKey={contactsRefreshKey}
             />
+          </div>
 
-            {selectedContactDetails ? (
+          {selectedContactDetails ? (
+            <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
               <ContactProfile
                 contact={selectedContactDetails}
+                onBack={() => setSelectedContactDetails(null)}
                 onMessage={() => {
                   handleSelectDirectContact(
                     selectedContactDetails.contact_user_id,
@@ -3939,14 +3974,15 @@ export default function Workspace() {
                   );
                 }}
               />
-            ) : (
-              <div className="flex min-w-0 flex-1 items-center justify-center text-sm text-text-secondary">
-                Select a contact to view their profile.
-              </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="hidden min-w-0 flex-1 items-center justify-center text-sm text-text-secondary lg:flex">
+              Select a contact to view their profile.
+            </div>
+          )}
+        </div>
         ) : activeNavigationItem === "Calls" ? (
-          <div className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
             {incomingCall ? (
               <IncomingCallScreen
                 call={incomingCall}
@@ -3978,50 +4014,65 @@ export default function Workspace() {
                 onToggleCamera={toggleCamera}
               />
             ) : (
-              <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-                {/* Left panel: Call history */}
-                <div className="flex w-[30rem] max-w-[38%] min-w-0 shrink-0 overflow-hidden">
-                  <CallHistoryScreen
-                    calls={callHistory}
-                    isLoading={isCallHistoryLoading}
-                    hasMore={callHistory.length < callHistoryTotal}
-                    selectedCallId={selectedCallDetails?.id ?? null}
-                    onLoadMore={() => void loadMoreCallHistory()}
-                    onViewDetails={setSelectedCallDetails}
-                    onCall={(call) => {
-                      void startCall(call.conversationId, call.type);
-                    }}
-                  />
-                </div>
+              
+          <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+            {/* Left panel: Call history */}
+            <div
+              className={`h-full min-h-0 shrink-0 overflow-hidden ${
+                selectedCallDetails
+                  ? "hidden lg:flex"
+                  : "flex w-full lg:w-[30rem] lg:max-w-[38%]"
+              }`}
+            >
+              <CallHistoryScreen
+                calls={callHistory}
+                isLoading={isCallHistoryLoading}
+                hasMore={callHistory.length < callHistoryTotal}
+                selectedCallId={selectedCallDetails?.id ?? null}
+                onLoadMore={() => void loadMoreCallHistory()}
+                onViewDetails={setSelectedCallDetails}
+                onCall={(call) => {
+                  void startCall(call.conversationId, call.type);
+                }}
+              />
+            </div>
 
-                {/* Right panel: Selected call details */}
-                <div className="flex min-w-0 flex-1 overflow-hidden">
-                  {selectedCallDetails ? (
-                    <CallDetailsScreen
-                      call={selectedCallDetails}
-                      onClose={() => setSelectedCallDetails(null)}
-                      onCall={(call) => {
-                        void startCall(call.conversationId, call.type);
-                      }}
-                      onViewConversation={(conversationId) => {
-                        setSelectedCallDetails(null);
-                        handleSelectConversation(conversationId);
-                        navigateToSection("Messages");
-                      }}
-                    />
-                  ) : (
-                    <div className="flex flex-1 items-center justify-center text-sm text-text-secondary">
-                      Select a call to view its details.
-                    </div>
-                  )}
-                </div>
+            {/* Right panel: Selected call details */}
+            {selectedCallDetails ? (
+              <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+                <CallDetailsScreen
+                  call={selectedCallDetails}
+                  onClose={() => setSelectedCallDetails(null)}
+                  onCall={(call) => {
+                    void startCall(call.conversationId, call.type);
+                  }}
+                  onViewConversation={(conversationId) => {
+                    setSelectedCallDetails(null);
+                    handleSelectConversation(conversationId);
+                    navigateToSection("Messages");
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="hidden min-w-0 flex-1 items-center justify-center text-sm text-text-secondary lg:flex">
+                Select a call to view its details.
               </div>
             )}
           </div>
-        ) : activeNavigationItem === "Status" ? (
-            <div className="flex h-screen min-w-0 flex-1 overflow-hidden">
-              {/* Left panel: Status list */}
-              <div className="flex w-[30rem] max-w-[38%] min-w-0 shrink-0 overflow-hidden">
+
+            )}
+          </div>
+        
+          ) : activeNavigationItem === "Status" ? (
+            <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+              {/* Left panel: Status list or text status creation */}
+              <div
+                className={`h-full min-h-0 shrink-0 overflow-hidden ${
+                  activeStatusGroup !== null || isCreatingTextStatus
+                    ? "hidden lg:flex"
+                    : "flex w-full lg:w-[30rem] lg:max-w-[38%]"
+                }`}
+              >
                 {isCreatingTextStatus ? (
                   <CreateTextStatus
                     onBack={() => setIsCreatingTextStatus(false)}
@@ -4039,8 +4090,8 @@ export default function Workspace() {
               </div>
 
               {/* Right panel: Status viewer */}
-              <div className="flex min-w-0 flex-1 overflow-hidden">
-                {activeStatusGroup !== null ? (
+              {activeStatusGroup !== null ? (
+                <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
                   <StatusViewer
                     onReact={handleStatusReaction}
                     onReply={handleStatusReply}
@@ -4050,17 +4101,24 @@ export default function Workspace() {
                     onClose={() => setSelectedStatusGroup(null)}
                     onRemoveReaction={handleRemoveStatusReaction}
                   />
-                ) : (
-                  <div className="flex min-w-0 flex-1 items-center justify-center text-sm text-text-secondary">
-                    Select a status to view updates.
-                  </div>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className="hidden min-w-0 flex-1 items-center justify-center text-sm text-text-secondary lg:flex">
+                  Select a status to view updates.
+                </div>
+              )}
             </div>
-          ) : activeNavigationItem === "Broadcast" ? (
-          <div className="flex h-screen min-w-0 flex-1 overflow-hidden">
+          
+        ) : activeNavigationItem === "Broadcast" ? (
+          <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
             {/* Left panel: Broadcast lists */}
-            <div className="flex w-[30rem] max-w-[38%] min-w-0 shrink-0 overflow-hidden">
+            <div
+              className={`h-full min-h-0 shrink-0 overflow-hidden ${
+                selectedBroadcast
+                  ? "hidden lg:flex"
+                  : "flex w-full lg:w-[30rem] lg:max-w-[38%]"
+              }`}
+            >
               <BroadcastListScreen
                 broadcastLists={broadcastLists}
                 onCreateBroadcast={() => setIsCreateBroadcastOpen(true)}
@@ -4071,8 +4129,8 @@ export default function Workspace() {
             </div>
 
             {/* Right panel: Selected broadcast */}
-            <div className="flex min-w-0 flex-1 overflow-hidden">
-              {selectedBroadcast ? (
+            {selectedBroadcast ? (
+              <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
                 <BroadcastDetailScreen
                   onDelete={() => setIsDeleteBroadcastOpen(true)}
                   onManageRecipients={() =>
@@ -4085,18 +4143,26 @@ export default function Workspace() {
                   onSendMessage={handleSendBroadcastMessage}
                   onBack={() => setSelectedBroadcastId(null)}
                 />
-              ) : (
-                <div className="flex min-w-0 flex-1 items-center justify-center text-sm text-text-secondary">
-                  Select a broadcast list to view its messages.
-                </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="hidden min-w-0 flex-1 items-center justify-center text-sm text-text-secondary lg:flex">
+                Select a broadcast list to view its messages.
+              </div>
+            )}
           </div>
         ) : activeNavigationItem === "Settings" ? (
+
           <SettingsScreen />
         ) : (
           <>
-            <ConversationList
+              <div
+                className={`h-full min-h-0 shrink-0 overflow-hidden ${
+                  selectedConversation || selectedDraftContact
+                    ? "hidden lg:flex"
+                    : "flex w-full lg:w-auto"
+                }`}
+              >
+              <ConversationList
               onNewConversation={() => setIsNewConversationOpen(true)}
               selectedConversationId={selectedConversationId}
               onSelectConversation={handleSelectConversation}
@@ -4105,8 +4171,12 @@ export default function Workspace() {
               error={conversationsError}
               onRetry={() => void loadConversations()}
             />
-
-            <section className="flex h-screen min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-6">
+            </div>
+            <section
+                className={`h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-0 lg:flex lg:p-6 ${
+                  hasActiveChat ? "flex" : "hidden"
+                }`}
+              >
               {selectedConversation ? (
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background bg-[url('/chat-wallpaper.svg')] bg-repeat">
                   <ChatHeader
@@ -4169,6 +4239,7 @@ export default function Workspace() {
                       }
                     }}
                     onReturnToGroupCall={() => navigateToSection("Calls")}
+                    onBack={() => router.push("/messages")}
                   />
 
                   {selectedConversation.isMuted && (
@@ -4318,21 +4389,31 @@ export default function Workspace() {
               ) : selectedDraftContact ? (
                 <div className="flex flex-1 flex-col overflow-hidden">
                   {/* Draft chat header */}
-                  <div className="flex items-center gap-3 border-b border-border px-5 py-4">
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent/10 text-sm font-semibold text-accent">
-                      {selectedDraftInitials}
-                    </div>
+                  {/* Draft chat header */}
+                <div className="flex items-center gap-3 border-b border-border px-4 py-4 sm:px-5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDraftContact(null)}
+                    aria-label="Back to conversations"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground lg:hidden"
+                  >
+                    <ArrowLeft size={21} aria-hidden="true" />
+                  </button>
 
-                    <div className="min-w-0">
-                      <h2 className="truncate text-sm font-semibold text-text">
-                        {selectedDraftName}
-                      </h2>
-
-                      <p className="text-xs text-text-secondary">
-                        Start a new conversation
-                      </p>
-                    </div>
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent/10 text-sm font-semibold text-accent">
+                    {selectedDraftInitials}
                   </div>
+
+                  <div className="min-w-0">
+                    <h2 className="truncate text-sm font-semibold text-text">
+                      {selectedDraftName}
+                    </h2>
+
+                    <p className="text-xs text-text-secondary">
+                      Start a new conversation
+                    </p>
+                  </div>
+                </div>
 
                   {/* Empty draft conversation */}
                   <div className="flex flex-1 items-center justify-center">
