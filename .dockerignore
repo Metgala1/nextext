@@ -1,0 +1,38 @@
+
+# Git
+.git
+.gitignore
+
+# Node.js
+node_modules
+.next
+out
+coverage
+
+# Python
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/*.egg-info
+
+# Environment files and secrets
+.env
+.env.*
+**/.env
+**/.env.*
+
+
+# Database backups
+backups
+
+# Logs
+**/logs
+*.log
+
+# macOS
+.DS_Store
+
+# TypeScript
+*.tsbuildinfo
