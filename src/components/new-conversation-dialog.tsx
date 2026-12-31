@@ -1,3 +1,6 @@
+
+"use client";
+
 import { UserRound, Users, ChevronRight } from "lucide-react";
 
 type NewConversationDialogProps = {
@@ -10,15 +13,15 @@ export default function NewConversationDialog({
   onSelectType,
 }: NewConversationDialogProps) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-3 sm:p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-conversation-title"
-        className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-2xl"
+        className="my-auto w-full max-w-md rounded-2xl border border-border bg-surface p-4 shadow-2xl sm:p-6"
       >
-        <div className="mb-6 flex items-start justify-between">
-          <div>
+        <div className="mb-6 flex items-start justify-between gap-3">
+          <div className="min-w-0">
             <h2
               id="new-conversation-title"
               className="text-lg font-semibold text-foreground"
@@ -35,7 +38,7 @@ export default function NewConversationDialog({
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+            className="shrink-0 rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
           >
             ✕
           </button>
@@ -45,7 +48,7 @@ export default function NewConversationDialog({
           <button
             type="button"
             onClick={() => onSelectType("direct")}
-            className="flex w-full items-center gap-4 rounded-xl border border-border p-4 text-left transition-colors hover:border-accent hover:bg-surface-elevated"
+            className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left transition-colors hover:border-accent hover:bg-surface-elevated sm:gap-4 sm:p-4"
           >
             <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-surface-elevated text-accent">
               <UserRound size={21} />
@@ -66,7 +69,7 @@ export default function NewConversationDialog({
           <button
             type="button"
             onClick={() => onSelectType("group")}
-            className="flex w-full items-center gap-4 rounded-xl border border-border p-4 text-left transition-colors hover:border-accent hover:bg-surface-elevated"
+            className="flex w-full items-center gap-3 rounded-xl border border-border p-3 text-left transition-colors hover:border-accent hover:bg-surface-elevated sm:gap-4 sm:p-4"
           >
             <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-surface-elevated text-accent">
               <Users size={21} />
@@ -88,3 +91,4 @@ export default function NewConversationDialog({
     </div>
   );
 }
+

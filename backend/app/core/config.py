@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     LIVEKIT_URL: str | None = None
     LIVEKIT_API_KEY: str | None = None
     LIVEKIT_API_SECRET: str | None = None
+    
+    OTP_TESTING_MODE: bool = False
+    OTP_TEST_PHONE_NUMBERS: list[str] = []
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -1,7 +1,7 @@
 
 "use client";
 
-import { MessageSquare, Phone, Video } from "lucide-react";
+import { ArrowLeft, MessageSquare, Phone, Video } from "lucide-react";
 import type { ContactResponse } from "@/lib/contacts-api";
 
 type ContactProfileProps = {
@@ -9,6 +9,7 @@ type ContactProfileProps = {
   onMessage: () => void;
   onVoiceCall: () => void;
   onVideoCall: () => void;
+  onBack: () => void;
 };
 
 export default function ContactProfile({
@@ -16,6 +17,7 @@ export default function ContactProfile({
   onMessage,
   onVoiceCall,
   onVideoCall,
+  onBack,
 }: ContactProfileProps) {
   const name = contact.display_name?.trim() || contact.username;
 
@@ -27,13 +29,29 @@ export default function ContactProfile({
     .toUpperCase();
 
   return (
-    <section className="flex min-w-0 flex-1 flex-col items-center justify-center overflow-y-auto px-8 py-10">
-      <div className="flex w-full max-w-xl flex-col items-center">
+    <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-5 py-6 lg:items-center lg:justify-center lg:px-8 lg:py-10">
+      {/* Mobile header */}
+      <header className="mb-6 flex h-12 shrink-0 items-center lg:hidden">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back to contacts"
+          className="flex size-10 items-center justify-center rounded-xl text-foreground transition-colors hover:bg-surface-elevated"
+        >
+          <ArrowLeft size={21} />
+        </button>
+
+        <h2 className="ml-3 text-base font-semibold text-foreground">
+          Contact profile
+        </h2>
+      </header>
+
+      <div className="mx-auto flex w-full max-w-xl flex-col items-center">
         <div className="flex size-32 items-center justify-center rounded-full bg-[#d9c9f2] text-3xl font-semibold text-[#493765]">
           {initials}
         </div>
 
-        <h1 className="mt-5 text-3xl font-semibold tracking-tight text-text">
+        <h1 className="mt-5 text-center text-3xl font-semibold tracking-tight text-text">
           {name}
         </h1>
 

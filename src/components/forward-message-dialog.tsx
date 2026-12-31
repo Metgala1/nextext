@@ -69,7 +69,7 @@ export default function ForwardMessageDialog({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-black/40 p-3 sm:p-4"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -79,7 +79,7 @@ export default function ForwardMessageDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="forward-dialog-title"
-        className="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-foreground/10 bg-surface/60 shadow-2xl shadow-black/50 ring-1 ring-inset ring-white/5 backdrop-blur-2xl backdrop-saturate-150"
+       className="my-auto flex max-h-[calc(100dvh-1.5rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-foreground/10 bg-surface/60 shadow-2xl shadow-black/50 ring-1 ring-inset ring-white/5 backdrop-blur-2xl backdrop-saturate-150 sm:max-h-[calc(100dvh-2rem)] sm:rounded-3xl"
       >
         <header className="flex items-center justify-between px-5 pb-3 pt-5">
           <h2 id="forward-dialog-title" className="text-lg font-bold text-foreground">
@@ -112,7 +112,7 @@ export default function ForwardMessageDialog({
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Search contacts"
               aria-label="Search contacts"
-              className="h-11 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-text-secondary"
+              className="h-11 min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-text-secondary sm:text-sm"
             />
           </div>
 
@@ -174,7 +174,7 @@ export default function ForwardMessageDialog({
           )}
         </div>
 
-        <footer className="flex items-center justify-between border-t border-foreground/10 px-5 py-4">
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-foreground/10 px-4 py-3 sm:px-5 sm:py-4">
           <span className="text-[13px] text-text-secondary">
             {selectedContactUserIds.length} selected
           </span>

@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useRef, useState } from "react";
-import { Phone, Video, EllipsisVertical } from "lucide-react";
+import { Phone, Video, EllipsisVertical, ArrowLeft } from "lucide-react";
 import type { CallApiRecord } from "@/data/call";
 
 import ConversationMenu from "@/components/conversation-menu";
@@ -38,6 +38,7 @@ type ChatHeaderProps = {
   isGroupCallJoining: boolean;
   onJoinGroupCall: () => void;
   onReturnToGroupCall: () => void;
+  onBack?: () => void;
 };
 
 const actionClass =
@@ -80,6 +81,7 @@ export default function ChatHeader({
   isGroupCallJoining,
   onJoinGroupCall,
   onReturnToGroupCall,
+  onBack
 }: ChatHeaderProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -136,6 +138,16 @@ export default function ChatHeader({
 
   return (
     <header className="absolute inset-x-0 top-0 z-30 flex h-[76px] items-center gap-4 border-b border-border px-7 before:absolute before:inset-0 before:-z-10 before:bg-background/70 before:backdrop-blur-md">
+        {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back to conversations"
+          className="flex size-10 shrink-0 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent lg:hidden"
+        >
+          <ArrowLeft size={21} aria-hidden="true" />
+        </button>
+      )}
       <button
         type="button"
         onClick={onNameClick}

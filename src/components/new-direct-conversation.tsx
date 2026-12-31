@@ -1,4 +1,6 @@
 
+"use client";
+
 import type { ContactResponse } from "@/lib/contacts-api";
 
 type NewDirectConversationDialogProps = {
@@ -27,15 +29,15 @@ export default function NewDirectConversationDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-3 sm:p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-direct-conversation-title"
-        className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-2xl"
+        className="my-auto flex max-h-[calc(100dvh-1.5rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-2xl sm:max-h-[calc(100dvh-2rem)] sm:p-6"
       >
-        <div className="mb-6 flex items-center justify-between">
-          <div>
+        <div className="mb-5 flex shrink-0 items-center justify-between gap-3 sm:mb-6">
+          <div className="min-w-0">
             <h2
               id="new-direct-conversation-title"
               className="text-lg font-semibold text-foreground"
@@ -52,33 +54,39 @@ export default function NewDirectConversationDialog({
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
+            className="shrink-0 rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-elevated hover:text-foreground"
           >
             ✕
           </button>
         </div>
 
-        <div className="max-h-80 space-y-1 overflow-y-auto">
-          {contacts.map((contact) => {
-            const name = getContactName(contact);
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain">
+          {contacts.length === 0 ? (
+            <p className="py-8 text-center text-sm text-text-secondary">
+              You haven't added any NexText contacts yet.
+            </p>
+          ) : (
+            contacts.map((contact) => {
+              const name = getContactName(contact);
 
-            return (
-              <button
-                key={contact.id}
-                type="button"
-                onClick={() => onSelectContact(contact.contact_user_id)}
-                className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition-colors hover:bg-surface-elevated"
-              >
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-sm font-semibold text-foreground">
-                  {getInitials(name)}
-                </div>
+              return (
+                <button
+                  key={contact.id}
+                  type="button"
+                  onClick={() => onSelectContact(contact.contact_user_id)}
+                  className="flex w-full items-center gap-3 rounded-xl p-3 text-left transition-colors hover:bg-surface-elevated"
+                >
+                  <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-sm font-semibold text-foreground">
+                    {getInitials(name)}
+                  </div>
 
-                <span className="flex-1 truncate text-sm font-medium text-foreground">
-                  {name}
-                </span>
-              </button>
-            );
-          })}
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                    {name}
+                  </span>
+                </button>
+              );
+            })
+          )}
         </div>
       </div>
     </div>

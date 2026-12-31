@@ -1,3 +1,4 @@
+from app.core.config import settings
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -346,3 +347,58 @@ async def test_login_rejects_inactive_user(db_session):
     )
 
     assert session is None
+    
+async def test_production_otp_testing_logs_code_for_approved_number(
+    db_session,
+    monkeypatch,
+    caplog,
+):
+    phone_number = "+237699999991"
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "OTP_TESTING_MODE", True)
+    monkeypatch.setattr(
+        settings,
+        "OTP_TEST_PHONE_NUMBERS",
+        [phone_number],
+    )
+
+    caplog.set_level("WARNING", logger="app.services.auth_service")
+
+    response = await AuthService.request_otp(
+        db_session,
+        phone_number,
+        "registration",
+    )
+
+    assert "development_code" not in response
+    assert "OTP_TEST_CODE" in caplog.text
+    assert phone_number in caplog.text
+    assert response["verification_id"] in caplog.text
+
+
+async def test_production_otp_testing_does_not_log_unapproved_number(
+    db_session,
+    monkeypatch,
+    caplog,
+):
+    phone_number = "+237699999992"
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(settings, "OTP_TESTING_MODE", True)
+    monkeypatch.setattr(
+        settings,
+        "OTP_TEST_PHONE_NUMBERS",
+        ["+237699999991"],
+    )
+
+    caplog.set_level("WARNING", logger="app.services.auth_service")
+
+    response = await AuthService.request_otp(
+        db_session,
+        phone_number,
+        "registration",
+    )
+
+    assert "development_code" not in response
+    assert "OTP_TEST_CODE" not in caplog.text
