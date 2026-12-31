@@ -3911,15 +3911,20 @@ export default function Workspace() {
 
             navigateToSection(item);
           }}
-          onOpenStarredMessages={handleOpenStarredMessages}
+          onOpenStarredMessages={handleOpenStarredMessages}      
           hideMobile={
-          (activeNavigationItem === "Messages" && hasActiveChat) ||
-          (activeNavigationItem === "Contacts" && Boolean(selectedContactDetails)) ||
-          (activeNavigationItem === "Calls" && Boolean(selectedCallDetails)) ||
-          (activeNavigationItem === "Status" &&
-            (activeStatusGroup !== null || isCreatingTextStatus)) ||
-          (activeNavigationItem === "Broadcast" && Boolean(selectedBroadcast))
-        }
+            (activeNavigationItem === "Messages" && hasActiveChat) ||
+            (activeNavigationItem === "Contacts" && Boolean(selectedContactDetails)) ||
+            (activeNavigationItem === "Calls" &&
+              (Boolean(selectedCallDetails) ||
+                Boolean(incomingCall) ||
+                Boolean(activeCall) ||
+                Boolean(activeGroupCall))) ||
+            (activeNavigationItem === "Status" &&
+              (activeStatusGroup !== null || isCreatingTextStatus)) ||
+            (activeNavigationItem === "Broadcast" && Boolean(selectedBroadcast))
+          }
+
         />
         {activeNavigationItem === "Starred Messages" ? (
           <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
