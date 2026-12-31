@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -23,6 +24,8 @@ from app.services.user_service import UserService
 OTP_EXPIRY_MINUTES = 5
 MAX_OTP_ATTEMPTS = 5
 SESSION_EXPIRY_DAYS = 30
+
+logger = logging.getLogger(__name__)
 
 VerificationPurpose = Literal["registration", "login"]
 
@@ -90,8 +93,23 @@ class AuthService:
         }
 
         # Never expose the development OTP in production.
+        # Development: return the OTP to the development login panel.
         if settings.ENVIRONMENT == "development":
             response["development_code"] = code
+
+        # Production: log OTPs only for explicitly approved test numbers.
+        elif (
+            settings.ENVIRONMENT == "production"
+            and settings.OTP_TESTING_MODE
+            and phone_number in settings.OTP_TEST_PHONE_NUMBERS
+        ):
+            logger.warning(
+                "OTP_TEST_CODE phone=%s purpose=%s verification_id=%s code=%s",
+                phone_number,
+                purpose,
+                verification.id,
+                code,
+            )
 
         return response
     
