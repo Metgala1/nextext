@@ -149,7 +149,7 @@ async def login(
             path="/api/v1",
             httponly=True,
             secure=settings.ENVIRONMENT == "production",
-            samesite="lax",
+            samesite="none" if settings.ENVIRONMENT == "production" else "lax",
         )
 
         # Set the new cookie for both REST and WebSocket requests.
@@ -158,7 +158,7 @@ async def login(
             value=result["access_token"],
             httponly=True,
             secure=settings.ENVIRONMENT == "production",
-            samesite="lax",
+            samesite="none" if settings.ENVIRONMENT == "production" else "lax",
             max_age=30 * 24 * 60 * 60,
             path="/",
         )
@@ -202,7 +202,7 @@ async def logout(
         path="/",
         httponly=True,
         secure=settings.ENVIRONMENT == "production",
-        samesite="lax",
+        samesite="none" if settings.ENVIRONMENT == "production" else "lax",
     )
 
     # Also remove any old cookie scoped to /api/v1.
@@ -211,5 +211,5 @@ async def logout(
         path="/api/v1",
         httponly=True,
         secure=settings.ENVIRONMENT == "production",
-        samesite="lax",
+        samesite="none" if settings.ENVIRONMENT == "production" else "lax",
     )
