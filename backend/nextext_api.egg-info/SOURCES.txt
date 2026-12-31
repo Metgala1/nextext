@@ -11,6 +11,7 @@ app/api/contacts.py
 app/api/conversations.py
 app/api/health.py
 app/api/messages.py
+app/api/statuses.py
 app/api/users.py
 app/core/__init__.py
 app/core/config.py
@@ -41,6 +42,7 @@ app/models/pinned_message.py
 app/models/session.py
 app/models/starred_message.py
 app/models/status_audience.py
+app/models/status_reaction.py
 app/models/status_reply.py
 app/models/status_update.py
 app/models/status_view.py
@@ -62,6 +64,9 @@ app/repositories/phone_verification_repository.py
 app/repositories/pinned_message_repository.py
 app/repositories/session_repository.py
 app/repositories/starred_message_repository.py
+app/repositories/status_reaction_repository.py
+app/repositories/status_reply_repository.py
+app/repositories/status_repository.py
 app/repositories/user_block_repository.py
 app/repositories/user_repository.py
 app/schemas/__init__.py
@@ -82,6 +87,7 @@ app/schemas/phone_verification.py
 app/schemas/saved_message.py
 app/schemas/session.py
 app/schemas/status_audience.py
+app/schemas/status_reaction.py
 app/schemas/status_reply.py
 app/schemas/status_update.py
 app/schemas/status_view.py
@@ -99,8 +105,10 @@ app/services/contact_service.py
 app/services/conversation_authorization_service.py
 app/services/conversation_service.py
 app/services/group_call_service.py
+app/services/livekit_service.py
 app/services/message_response_service.py
 app/services/message_service.py
+app/services/status_service.py
 app/services/storage_service.py
 app/services/turn_service.py
 app/services/user_block_service.py
@@ -138,6 +146,7 @@ tests/test_contacts_api.py
 tests/test_conversation_member_repository.py
 tests/test_conversations_api.py
 tests/test_database_connection.py
+tests/test_livekit_service.py
 tests/test_message_cursor.py
 tests/test_message_receipt_repository.py
 tests/test_message_response_service.py
@@ -147,6 +156,8 @@ tests/test_phone_numbers.py
 tests/test_phone_verification_repository.py
 tests/test_security.py
 tests/test_session_repository.py
+tests/test_status_service.py
+tests/test_statuses_api.py
 tests/test_storage_service.py
 tests/test_turn_service.py
 tests/test_user_deactivation.py
